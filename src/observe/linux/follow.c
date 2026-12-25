@@ -29,9 +29,9 @@ static void send(rt_tracer *t, const rt_process *process, rt_event *e) {
     rt_queue_event(&t->queue, e);
 }
 
-static void send_gap(rt_tracer *t, const rt_process *process, rt_gap_reason reason,
-                     unsigned lost) {
+static void send_gap(rt_tracer *t, rt_process *process, rt_gap_reason reason, unsigned lost) {
     rt_event e = {.type = RT_EVENT_GAP};
+    process->gaps[reason] |= (unsigned char)lost;
     e.u.gap.reason = reason;
     e.u.gap.lost = lost;
     e.u.gap.what = program_path(process);
@@ -53,31 +53,33 @@ static void announce(rt_tracer *t, rt_process *process) {
     e.u.process.argv = process->program ? process->program->argv : NULL;
     send(t, process, &e);
     if (process->program && process->program->foreign) {
-        process->gaps |= 1u << RT_GAP_ARCH;
         send_gap(t, process, RT_GAP_ARCH, RT_LOST_FILES);
     }
 }
 
-/* Each reason is reported once for each program. */
+/* The same is reported only once for each program. */
 static void gap(rt_tracer *t, rt_process *process, rt_gap_reason reason, unsigned lost) {
     if (process->starting) return;
     announce(t, process);
-    if (process->gaps & 1u << reason) return;
-    process->gaps |= 1u << reason;
+    if ((process->gaps[reason] & lost) == lost) return;
     send_gap(t, process, reason, lost);
 }
 
-static uint64_t file(rt_tracer *t, rt_process *process, rt_file_op op, rt_result result,
-                     const char *path, const char *to) {
+static uint64_t file_at(rt_tracer *t, rt_process *process, uint64_t time_us, rt_file_op op,
+                        rt_result result, const char *path, const char *to) {
     if (!path || (op == RT_FILE_RENAME && !to)) return 0;
-    announce(t, process);
-    rt_event e = {.type = RT_EVENT_FILE, .proc = (uint64_t)process->pid};
-    e.time_us = rt_shared_now(t->shared);
+    rt_event e = {.type = RT_EVENT_FILE, .proc = (uint64_t)process->pid, .time_us = time_us};
     e.u.file.op = op;
     e.u.file.result = result;
     e.u.file.path = path;
     e.u.file.to = to;
     return rt_queue_event(&t->queue, &e);
+}
+
+static void file(rt_tracer *t, rt_process *process, rt_file_op op, rt_result result,
+                 const char *path, const char *to) {
+    if (path) announce(t, process);
+    file_at(t, process, rt_shared_now(t->shared), op, result, path, to);
 }
 
 /* ---- Paths ---- */
@@ -108,26 +110,31 @@ static bool may_not_look(int error) {
  * Returns the absolute path, or NULL if there is none to report. An empty path means
  * the descriptor itself, which the program has opened before.
  */
-static char *argument(rt_task *task, uint64_t address, int dir, bool below_dir) {
+static char *argument(rt_tracer *t, rt_task *task, uint64_t address, int dir,
+                      bool below_dir) {
     char path[PATH_MAX], base[RT_LINK_SIZE];
     if (address == 0) return NULL;
     bool ok = rt_remote_path(task->tid, address, path);
     if (ok && path[0] == '\0') return NULL;
     if (ok && path[0] == '/' && !below_dir) {
-        if (!task->process->own_root) return strdup(path);
-        ok = rt_remote_link(task->tid, "root", base);
+        base[0] = '\0';
+        ok = !task->process->own_root || rt_remote_link(task->tid, "root", base);
     } else if (ok) {
         ok = dir == AT_FDCWD ? rt_remote_link(task->tid, "cwd", base)
                              : rt_remote_descriptor(task->tid, dir, base);
     }
-    if (ok) return join(base, path);
-    if (may_not_look(errno)) task->hidden = true;
-    return NULL;
+    if (!ok) {
+        if (may_not_look(errno)) task->hidden = true;
+        return NULL;
+    }
+    char *joined = join(base, path);
+    if (!joined) t->queue.dropped = true;
+    return joined;
 }
 
-static char *call_path(rt_task *task, const uint64_t *args, int dir, int path) {
+static char *call_path(rt_tracer *t, rt_task *task, const uint64_t *args, int dir, int path) {
     if (path < 0) return NULL;
-    return argument(task, args[path], dir < 0 ? AT_FDCWD : (int)args[dir], false);
+    return argument(t, task, args[path], dir < 0 ? AT_FDCWD : (int)args[dir], false);
 }
 
 /* ---- Files opened for reading ---- */
@@ -176,7 +183,7 @@ static void mapped(rt_tracer *t, rt_task *task, rt_result result) {
 bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uint64_t *args) {
     rt_process *process = task->process;
     rt_task_forget_call(task);
-    if (process->gaps & 1u << RT_GAP_ARCH) return false;
+    if (process->gaps[RT_GAP_ARCH]) return false;
     if (process->starting && call->kind != RT_CALL_EXEC) return false;
 
     task->flags = call->flags < 0 ? 0 : args[call->flags];
@@ -186,7 +193,10 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
         struct {
             uint64_t flags, mode, resolve;
         } how;
-        if (!rt_remote_read(task->tid, args[call->flags], &how, sizeof how)) return false;
+        if (!rt_remote_read(task->tid, args[call->flags], &how, sizeof how)) {
+            if (may_not_look(errno)) gap(t, process, RT_GAP_PROTECTED, RT_LOST_FILES);
+            return false;
+        }
         task->flags = how.flags;
         below_dir = how.resolve & 0x10; /* RESOLVE_IN_ROOT */
         break;
@@ -201,7 +211,7 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
         task->flags = args[1];
         break;
     case RT_CALL_SUBMIT:
-        if (process->gaps & 1u << RT_GAP_TRACE) return false;
+        if (process->gaps[RT_GAP_TRACE] & RT_LOST_FILES) return false;
         if (args[3] & IORING_ENTER_REGISTERED_RING ||
             !rt_remote_ring_is_harmless(task->tid, (int)args[0])) {
             gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
@@ -216,11 +226,11 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
         break;
     }
     if (below_dir) {
-        task->path = argument(task, args[call->path], (int)args[call->dir], true);
+        task->path = argument(t, task, args[call->path], (int)args[call->dir], true);
     } else {
-        task->path = call_path(task, args, call->dir, call->path);
+        task->path = call_path(t, task, args, call->dir, call->path);
     }
-    task->to = call_path(task, args, call->to_dir, call->to);
+    task->to = call_path(t, task, args, call->to_dir, call->to);
     task->call = call;
     if (call->kind == RT_CALL_EXEC) return true; /* if it works, the program will be known */
     if (task->hidden) gap(t, process, RT_GAP_PROTECTED, RT_LOST_FILES);
@@ -283,11 +293,13 @@ static void opened(rt_tracer *t, rt_task *task, int64_t value) {
         file(t, process, RT_FILE_LIST, result, path, NULL);
         return;
     }
+    if (path) announce(t, process);
+    uint64_t now = rt_shared_now(t->shared);
+    if (writes) file_at(t, process, now, RT_FILE_WRITE, result, path, NULL);
     if (reads) {
-        uint64_t position = file(t, process, RT_FILE_READ, result, path, NULL);
+        uint64_t position = file_at(t, process, now, RT_FILE_READ, result, path, NULL);
         if (fd >= 0 && !writes) remember(process, fd, position, false);
     }
-    if (writes) file(t, process, RT_FILE_WRITE, result, path, NULL);
 }
 
 void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
@@ -313,6 +325,7 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         file(t, process, RT_FILE_PROBE, to_probe_result(value), task->path, NULL);
         break;
     case RT_CALL_CHDIR: /* otherwise it shows in the paths that follow */
+        if (value == -ENOTDIR) result = RT_RESULT_ERROR; /* it may be a file */
         if (result != RT_RESULT_OK) file(t, process, RT_FILE_PROBE, result, task->path, NULL);
         break;
     case RT_CALL_WRITE:
@@ -331,7 +344,6 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         }
         break;
     case RT_CALL_LINK: /* a second name for the file */
-        if (result == RT_RESULT_OK) file(t, process, RT_FILE_PROBE, result, task->path, NULL);
         file(t, process, RT_FILE_WRITE, result, task->to, NULL);
         break;
     case RT_CALL_CHROOT:
@@ -430,7 +442,7 @@ void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
     process->program = program;
     if (program) program->foreign = foreign;
     for (size_t i = 0; i < RT_OPENED; i++) process->opened[i].fd = -1;
-    process->gaps = 0;
+    memset(process->gaps, 0, sizeof process->gaps);
     process->starting = false;
     process->announced = false;
     announce(t, process);

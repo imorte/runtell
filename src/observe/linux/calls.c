@@ -39,7 +39,7 @@ static const rt_call calls[] = {
     {SYS_open_by_handle_at, RT_CALL_OPEN_HANDLE, -1, -1, 2, -1, -1},
     {SYS_renameat, RT_CALL_RENAME, 0, 1, -1, 2, 3},
     {SYS_renameat2, RT_CALL_RENAME, 0, 1, 4, 2, 3},
-    {SYS_linkat, RT_CALL_LINK, 0, 1, -1, 2, 3},
+    {SYS_linkat, RT_CALL_LINK, -1, -1, -1, 2, 3},
     AT(newfstatat, PROBE, 0, 1),
     AT(statx, PROBE, 0, 1),
     AT(faccessat, PROBE, 0, 1),
@@ -83,7 +83,7 @@ static const rt_call calls[] = {
 #ifdef __x86_64__
     {SYS_open, RT_CALL_OPEN, -1, 0, 1, -1, -1},
     {SYS_rename, RT_CALL_RENAME, -1, 0, -1, -1, 1},
-    {SYS_link, RT_CALL_LINK, -1, 0, -1, -1, 1},
+    {SYS_link, RT_CALL_LINK, -1, -1, -1, -1, 1},
     PATH(creat, CREAT, 0),
     PATH(stat, PROBE, 0),
     PATH(lstat, PROBE, 0),

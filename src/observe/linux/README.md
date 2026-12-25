@@ -39,8 +39,7 @@ program has ended, even if Runtell is killed.
 - A process that was forked is reported when it does something itself. Usually it starts
   another program right away, and only that one is reported.
 - Opening a directory is `list`. Changing a file by its path (`chmod`, `chown`,
-  `utimensat`, extended attributes, links) is `write`. A second name for a file is a
-  `probe` of the old one and a `write` of the new one.
+  `utimensat`, extended attributes) is `write`, and so is a new link.
 - `chdir` is reported only if it fails. A failed attempt to start a program is a `probe`.
 - Changes through a descriptor that is already open are not reported again. Mounting is
   not reported.

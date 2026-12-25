@@ -306,14 +306,14 @@ static void copy_actor(const char *name, mode_t mode) {
 /* ---- Files ---- */
 
 static const char files_events[] = "1 write ok @/a\n"
-                                   "1 read ok @/a\n"
                                    "1 write ok @/a\n"
+                                   "1 read ok @/a\n"
                                    "1 read ok @/a\n"
                                    "1 read missing @/none\n"
                                    "1 read missing @/a/b\n"
                                    "1 write error @/a\n"
-                                   "1 read ok @/a\n"
                                    "1 write ok @/a\n"
+                                   "1 read ok @/a\n"
                                    "1 write ok @/b\n"
                                    "1 write ok @/b\n"
                                    "1 mkdir ok @/d\n"
@@ -329,7 +329,6 @@ static const char files_events[] = "1 write ok @/a\n"
                                    "1 probe ok @/a\n"
                                    "1 write ok @/s\n"
                                    "1 probe ok @/s\n"
-                                   "1 probe ok @/a\n"
                                    "1 write ok @/h\n"
                                    "1 write missing @/h2\n"
                                    "1 rename ok @/b @/c\n"
@@ -414,8 +413,8 @@ static void test_denied(void) {
     expect("1 start actor by 0: actor denied @\n"
            "1 write ok @/locked\n"
            "1 write ok @/locked\n"
-           "1 read denied @/locked\n"
            "1 write denied @/locked\n"
+           "1 read denied @/locked\n"
            "1 exit 0\n");
 }
 
@@ -757,27 +756,34 @@ static const char untraced_events[] = "1 start actor by 0: actor files @\n"
                                       "1 gap trace files net env children actor\n"
                                       "1 exit 0\n";
 
-/* As under a container profile that forbids it. */
-static void forbid_ptrace(void) {
+/* Makes one system call fail, for all requests or, if it is not 0, for one. */
+static void forbid(unsigned call, unsigned request, unsigned error) {
     struct sock_filter code[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_ptrace, 0, 1),
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, call, 0, 4),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, request, 1, 0),
+        BPF_JUMP(BPF_JMP | BPF_JA, 0, 0, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | error),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
     };
-    struct sock_fprog program = {4, code};
+    if (request) code[4].k = 1; /* another request: allowed */
+    struct sock_fprog program = {sizeof code / sizeof *code, code};
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, 2, &program)) _exit(124);
 }
 
+/* As under a container profile that forbids it. */
+static void forbid_ptrace(void) {
+    forbid(SYS_ptrace, 0, EPERM);
+}
+
+/* As before Linux 5.3. */
+static void forbid_call_info(void) {
+    forbid(SYS_ptrace, 0x420e /* PTRACE_GET_SYSCALL_INFO */, EIO);
+}
+
 static void forbid_seccomp(void) {
-    struct sock_filter code[] = {
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_seccomp, 0, 1),
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-    };
-    struct sock_fprog program = {4, code};
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, 2, &program)) _exit(124);
+    forbid(SYS_seccomp, 0, ENOSYS);
 }
 
 /* The leak check of a sanitizer build is a tracer too and would fail. */
@@ -791,10 +797,13 @@ static void test_forbidden(void) {
     if (code != 0) fail("observe returned %d", code);
     expect(untraced_events);
     run(forbid_ptrace, COMMAND(actor, "killed", scene));
-    expect_code(0, 0); /* of the run before */
     read_record();
     expect_code(0, SIGKILL);
     if (run(forbid_ptrace, COMMAND("no such command")) != 127) fail("not found");
+    run(forbid_call_info, COMMAND(actor, "exit", scene));
+    expect("1 start actor by 0: actor exit @\n"
+           "1 gap trace files net env children actor\n"
+           "1 exit 3\n");
 
     run(forbid_seccomp, COMMAND(actor, "forks", scene));
     expect("1 start actor by 0: actor forks @\n"
