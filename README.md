@@ -64,7 +64,17 @@ incomplete, Runtell says so on stderr and still exits with the code of the comma
 
 ## Limits
 
-The goal is to work without root or administrator rights.
+No root or administrator rights are needed. What cannot be seen differs between systems:
+
+| System | Not seen from the inside |
+| --- | --- |
+| [macOS](src/observe/macos/README.md) | Programs that come with macOS, such as `cat` or `zsh`, and apps that are signed to refuse libraries. `sh` and `bash` are seen |
+| [Linux](src/observe/linux/README.md) | 32-bit programs. `sudo` inside a script fails, as it does under `strace` |
+| [Windows](src/observe/windows/README.md) | Programs started by a service, for example with "Run as administrator". ARM64 is not supported yet |
+
+So far it has been tested on macOS 26 and 27 with Apple Silicon, on Debian and Ubuntu, and
+on Windows Server 2025, but not yet on Windows 10 or 11, in WSL or on Macs with Intel
+processors.
 
 Runtell sees that a file was opened, not what was done with it afterwards. A file that was
 opened for reading and writing, as databases do, is listed as "maybe changed".
@@ -72,13 +82,20 @@ opened for reading and writing, as databases do, is listed as "maybe changed".
 Runtell is not a sandbox and does not protect you from malware: it forbids nothing, and
 a program that wants to hide can.
 
-## Build
+## Install
+
+There are no packages yet. You need CMake 3.20 or newer and a C compiler, on Windows
+Visual Studio 2022 or newer.
 
 ```sh
 cmake -B build
-cmake --build build
-./build/bin/runtell --help
+cmake --build build --config Release
+cmake --install build --config Release --prefix ~/.local
+~/.local/bin/runtell --help
 ```
+
+To try it without installing, use `build/bin/runtell`. The program needs the files in
+`lib/runtell` next to its `bin` directory, so do not copy it on its own.
 
 ## More
 

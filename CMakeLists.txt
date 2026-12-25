@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(runtell VERSION 0.0.1 LANGUAGES C)
+project(runtell VERSION 0.1.0 LANGUAGES C)
 
 option(RUNTELL_WERROR "Treat compiler warnings as errors" OFF)
 option(RUNTELL_SANITIZE "Build with address and undefined behaviour sanitizers" OFF)
