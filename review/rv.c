@@ -11,6 +11,8 @@
 #include <string.h>
 #include <wchar.h>
 
+#pragma comment(lib, "ntdll.lib")
+
 static wchar_t self[MAX_PATH * 4];
 
 static void show(const wchar_t *text) {

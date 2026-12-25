@@ -107,6 +107,13 @@ def compare(name, command, cwd=None, prepare=None, timeout=60, show=False, norma
     return same, r
 
 
+def summary(name, command, prepare):
+    d = fresh()
+    prepare(d)
+    code, out, err, _ = launch(f'"{RUNTELL}" -- {command}', d)
+    print(f"summary of {name}\n" + clean(err))
+
+
 def section(function):
     print(f"\n######## {function.__name__}: {function.__doc__}")
     try:
@@ -123,6 +130,11 @@ def quoting():
     def files(d):
         (d / "f.txt").write_text("foo bar\nbaz\n")
         (d / "p.cmd").write_text("@echo off\necho 1[%1] 2[%2] all[%*]\n")
+        (d / "e1.cmd").write_text("@cmd /c exit 7\n")
+        (d / "e2.cmd").write_text("@call :s\n@exit /b\n:s\n@exit /b 8\n")
+        (d / "e3.cmd").write_text("@no-such-program 2>nul\n")
+        (d / "e4.cmd").write_text("@exit 9\n")
+        (d / "e5.cmd").write_text("@exit /b -1\n")
         (d / "p0.cmd").write_text("@echo off\necho 0[%0] f0[%~nx0] line[%cmdcmdline%]\n")
     for c in ['find "foo" f.txt', 'cmd /c echo "ab"', 'cmd /c if ""=="" echo empty',
               'cmd /c "echo "a b" & echo c"', 'cmd /c echo a^&b', 'cmd /c "echo a & echo b"',
@@ -135,7 +147,7 @@ def quoting():
               f'"{RV}" raw a "b" "c d" e"f g"h /x="y z" "" \'q\' "tab\t"',
               f'"{RV}" raw "a\\\\" b\\"c "d""e"', 'cscript //nologo x.js "a"',
               '.\\p.cmd a b', '.\\p.cmd "a b"', '.\\p.cmd a=b c,d', '.\\p.cmd -Dx=y', '.\\p.cmd caf\u00e9',
-              '.\\p.cmd "a&b"', '.\\p.cmd [x] {y} a!b ~z', '.\\p0.cmd', '.\\p0.cmd x',
+              '.\\p.cmd "a&b"', '.\\p.cmd [x] {y} a!b ~z', '.\\p0.cmd', '.\\e1.cmd', '.\\e2.cmd', '.\\e3.cmd', '.\\e4.cmd', '.\\e5.cmd',
               f'"{RV}" raw caf\u00e9 \U0001f600 \u65e5', f'"{RV}" raw half\ud83d']:
         try:
             compare(clean(repr(c)), c, prepare=files)
@@ -323,8 +335,15 @@ def paths():
     compare("short name", 'cmd /c "echo x>ALONGD~1\\new.txt & del ALONGD~1\\new.txt"', prepare=tree,
             events=every)
     compare("case", 'cmd /c "echo x>Case.txt & type CASE.TXT & del case.TXT"', prepare=tree, events=every)
+    for c in ("delete", "move"):
+        extra = " j\\moved.txt" if c == "move" else ""
+        compare(c + " through a junction", f'cmd /c "echo x>j\\new.txt & "{RV}" {c} j\\new.txt{extra}"',
+                prepare=tree, events=every)
+        summary(c + " through a junction", f'cmd /c "echo x>j\\new.txt & "{RV}" {c} j\\new.txt{extra}"', tree)
     d = fresh("sub")
     tree(d)
+    subprocess.run(["subst", "X:", str(d)])
+    summary("delete on a substituted drive", f'cmd /c "echo x>X:\\new.txt & "{RV}" delete X:\\new.txt"', tree)
     subprocess.run(["subst", "X:", str(d)])
     compare("substituted drive", 'cmd /c "echo x>X:\\new.txt & del X:\\new.txt & dir /b X:\\ >nul"',
             events=[".txt", "X:", "sub"])
@@ -343,6 +362,7 @@ def paths():
         shutil.rmtree("D:\\rvmove")
     compare("permissions", 'icacls p.txt /grant *S-1-1-0:R /q',
             prepare=lambda d: (d / "p.txt").write_text("x"), events=["p.txt"])
+    summary("permissions", 'icacls p.txt /grant *S-1-1-0:R /q', lambda d: (d / "p.txt").write_text("x"))
     compare("attributes", 'attrib +r p.txt', prepare=lambda d: (d / "p.txt").write_text("x"),
             events=["p.txt"])
     compare("stream", 'cmd /c "echo x>p.txt:extra & more <p.txt:extra >nul"', events=["p.txt"])
@@ -365,6 +385,18 @@ def disturbed():
             code, out, err, _ = launch(prefix + c.format("inner"), parent / "inner", inside=False)
             print(f"{title} of its own directory, {'with' if prefix else 'without'}:", code,
                   clean(out), clean(err)[:200].splitlines()[:2])
+
+
+def temporary():
+    "other temporary directories"
+    d = fresh("temporary")
+    for title, name in {"non-ASCII": "\u043f\u0430\u043f\u043a\u0430", "spaces": "a b", "missing": None}.items():
+        t = d / (name or "missing")
+        if name:
+            t.mkdir()
+        env = dict(os.environ, TEMP=str(t), TMP=str(t))
+        code, out, err, _ = launch(f'"{RUNTELL}" -o t.rec -- "{RV}" touch t.txt 5', d, env=env)
+        print(title, code, gaps(read(d / "t.rec")), clean(err)[:200] if code != 5 else "", list(t.iterdir()) if name else "")
 
 
 def left_over():
@@ -521,7 +553,7 @@ def real():
     print("screenshot", (d / "s.png").exists())
 
 
-ALL = [quoting, fuzz, lookup, policies, variants, native, inside, loading, paths, disturbed, left_over,
+ALL = [quoting, fuzz, lookup, policies, variants, native, inside, loading, paths, disturbed, temporary, left_over,
        ending, forks, real]
 if __name__ == "__main__":
     shutil.rmtree(WORK, ignore_errors=True)
