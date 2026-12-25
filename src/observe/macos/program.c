@@ -41,7 +41,7 @@ typedef struct image {
 } image;
 
 static bool read_at(int fd, uint64_t offset, void *out, size_t size) {
-    return pread(fd, out, size, (off_t)offset) == (ssize_t)size;
+    return rt_pread(fd, out, size, (off_t)offset) == (ssize_t)size;
 }
 
 static bool has_entitlement(const char *xml, const char *name) {
@@ -206,7 +206,7 @@ static void split_script_line(char *line, rt_scratch *memory, rt_program *out) {
 static void inspect_file(int fd, rt_scratch *memory, rt_program *out) {
     char *head = rt_scratch_alloc(memory, SCRIPT_LINE + 1);
     if (!head) return;
-    ssize_t n = pread(fd, head, SCRIPT_LINE, 0);
+    ssize_t n = rt_pread(fd, head, SCRIPT_LINE, 0);
     if (n < 4) return;
     head[n] = '\0';
     if (head[0] == '#' && head[1] == '!') {
@@ -230,13 +230,13 @@ void rt_program_inspect(const char *path, rt_scratch *memory, rt_program *out) {
     struct stat st;
     memset(out, 0, sizeof *out);
     if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || access(path, X_OK) != 0) return;
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    int fd = rt_open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) { /* executable but not readable: nothing to base a decision on */
         *out = blind(RT_GAP_PROTECTED, false);
         return;
     }
     inspect_file(fd, memory, out);
-    close(fd);
+    rt_close(fd);
     if ((out->kind == RT_PROGRAM_LOADS || out->kind == RT_PROGRAM_BLIND) &&
         (st.st_mode & (S_ISUID | S_ISGID) || st.st_flags & SF_RESTRICTED)) {
         *out = blind(RT_GAP_PROTECTED, false);

@@ -3,7 +3,6 @@
 #include "shell.h"
 
 #include <fcntl.h>
-#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -61,8 +60,7 @@ static char *join(planner *p, const char *a, const char *b, const char *c, const
 /* The value of RT_ENV_SESSION, starting with the process id. */
 static char *session_value(planner *p) {
     char pid[24];
-    snprintf(pid, sizeof pid, "%llu", (unsigned long long)p->session->self);
-    return join(p, pid, ":", p->session->directory, "");
+    return join(p, rt_number_text(p->session->self, pid), ":", p->session->directory, "");
 }
 
 static bool is_variable(const char *entry, const char *name) {
@@ -330,15 +328,15 @@ static char *read_script(planner *p, const char *script, size_t *size) {
     char full[RT_PATH_SIZE], *text = NULL;
     struct stat st;
     if (!rt_absolute(p->directory, script, full)) return NULL;
-    int fd = open(full, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    int fd = rt_open(full, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) return NULL;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= MAX_SCRIPT) {
         *size = (size_t)st.st_size;
         text = rt_scratch_alloc(p->memory, *size + 1);
-        if (text && pread(fd, text, *size, 0) != (ssize_t)*size) text = NULL;
+        if (text && rt_pread(fd, text, *size, 0) != (ssize_t)*size) text = NULL;
         if (text) text[*size] = '\0';
     }
-    close(fd);
+    rt_close(fd);
     return text;
 }
 
@@ -359,13 +357,11 @@ static bool loses_children(planner *p, const char *shell, const char *script) {
     return false;
 }
 
-/* dash is left out for scripts: its error messages change when it reads with `.`. */
+/* Not for dash: its error messages change when it reads a script with `.`. */
 static char *source_text(planner *p, const char *shell, const char *script, unsigned *lost) {
     bool slash = strchr(script, '/') != NULL;
     size_t size;
-    if (strcmp(shell, "sh") != 0 && strcmp(shell, "bash") != 0) {
-        if (strcmp(shell, "zsh") != 0 || !slash) return NULL;
-    }
+    if (!is_bash(shell) && (strcmp(shell, "zsh") != 0 || !slash)) return NULL;
     const char *text = script[0] == '-' ? NULL : read_script(p, script, &size);
     if (!text || rt_shell_minds_sourcing(text, size)) return NULL;
     if (!slash && strstr(text, "BASH_SOURCE")) return NULL;

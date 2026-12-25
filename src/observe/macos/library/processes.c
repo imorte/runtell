@@ -110,7 +110,7 @@ static int changes_directory(posix_spawn_file_actions_t *actions, const char *pa
 static int changes_to_descriptor(posix_spawn_file_actions_t *actions, int fd, int rc) {
     char path[PATH_MAX];
     int saved = errno;
-    if (rc == 0 && fcntl(fd, F_GETPATH, path) == 0) remember_directory(actions, path);
+    if (rc == 0 && rt_fcntl(fd, F_GETPATH, path) == 0) remember_directory(actions, path);
     errno = saved;
     return rc;
 }

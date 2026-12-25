@@ -23,7 +23,7 @@ static struct {
     _Atomic(bool) ready;
     _Atomic(pid_t) pid;
     _Atomic(void *) segment;
-    _Atomic(unsigned) segments; /* made by this process, for their names */
+    _Atomic(uint64_t) segments; /* made by this process, for their names */
     pthread_key_t quiet;        /* unlike __thread it never allocates */
     bool starter;
     bool from_shell;
@@ -40,25 +40,39 @@ extern const struct mach_header_64 this_image __asm("___dso_handle");
 
 /* ---- Segments ---- */
 
+/* <session directory>/<folder><process id><rest>. */
+static void session_path(char out[RT_PATH_SIZE], const char *folder, uint64_t pid,
+                         const char *rest) {
+    char number[24];
+    strlcpy(out, state.directory, RT_PATH_SIZE);
+    strlcat(out, "/", RT_PATH_SIZE);
+    strlcat(out, folder, RT_PATH_SIZE);
+    strlcat(out, rt_number_text(pid, number), RT_PATH_SIZE);
+    strlcat(out, rest, RT_PATH_SIZE);
+}
+
 /* Takes no descriptor, so it works when the program has used them all up. */
 static void mark_lost(void) {
     char path[RT_PATH_SIZE];
-    snprintf(path, sizeof path, "%s/%d" RT_LOST_SUFFIX, state.directory, getpid());
+    session_path(path, "", (uint64_t)getpid(), RT_LOST_SUFFIX);
     mkdir(path, 0700);
 }
 
 static void *map_segment(void) {
-    char path[RT_PATH_SIZE];
-    unsigned number = atomic_fetch_add(&state.segments, 1);
+    char path[RT_PATH_SIZE], number[24];
     void *p = MAP_FAILED;
-    snprintf(path, sizeof path, "%s/%d-%llu-%u" RT_SEGMENT_SUFFIX, state.directory, getpid(),
-             (unsigned long long)rt_clock_us(), number);
-    int fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    /* The time tells programs apart that ran one after the other in this process. */
+    session_path(path, "", (uint64_t)getpid(), "-");
+    strlcat(path, rt_number_text(rt_clock_us(), number), sizeof path);
+    strlcat(path, "-", sizeof path);
+    strlcat(path, rt_number_text(atomic_fetch_add(&state.segments, 1), number), sizeof path);
+    strlcat(path, RT_SEGMENT_SUFFIX, sizeof path);
+    int fd = rt_open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd >= 0) {
         if (ftruncate(fd, RT_SEGMENT_SIZE) == 0) {
             p = mmap(NULL, RT_SEGMENT_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         }
-        close(fd);
+        rt_close(fd);
     }
     return p == MAP_FAILED ? NULL : p;
 }
@@ -145,7 +159,7 @@ const char *rt_locate(int fd, const char *path, char buffer[RT_PATH_SIZE]) {
     char directory[PATH_MAX];
     if (path[0] == '/') return path;
     if (fd == AT_FDCWD) return rt_absolute(NULL, path, buffer) ? buffer : NULL;
-    if (fcntl(fd, F_GETPATH, directory) != 0) return NULL;
+    if (rt_fcntl(fd, F_GETPATH, directory) != 0) return NULL;
     return rt_absolute(directory, path, buffer) ? buffer : NULL;
 }
 
@@ -231,8 +245,7 @@ static void read_program(char **argv) {
 void rt_ask_for_watch(uint64_t pid, bool wait) {
     char path[RT_PATH_SIZE];
     int saved = errno;
-    snprintf(path, sizeof path, "%s/" RT_WATCH_DIRECTORY "/%llu", state.directory,
-             (unsigned long long)pid);
+    session_path(path, RT_WATCH_DIRECTORY "/", pid, "");
     if (mkdir(path, 0700) == 0 && wait) {
         uint64_t limit = rt_clock_us() + WATCH_TIMEOUT_US;
         while (access(path, F_OK) == 0 && rt_clock_us() < limit) usleep(20);

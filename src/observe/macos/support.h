@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/syslimits.h>
+#include <sys/types.h>
 
 /* Room for a directory and a path below it, both as long as the system allows. */
 #define RT_PATH_SIZE (2 * PATH_MAX)
@@ -23,6 +24,17 @@ bool rt_scratch_open(rt_scratch *s);
 void rt_scratch_close(rt_scratch *s);
 void *rt_scratch_alloc(rt_scratch *s, size_t size); /* NULL when full */
 char *rt_scratch_join(rt_scratch *s, const char *const *parts, size_t count);
+
+/*
+ * The usual calls, except that a cancelled thread does not end inside of them: the
+ * program did not make them and does not expect it.
+ */
+int rt_open(const char *path, int flags, ...) __asm("_open$NOCANCEL");
+int rt_close(int fd) __asm("_close$NOCANCEL");
+int rt_fcntl(int fd, int command, ...) __asm("_fcntl$NOCANCEL");
+ssize_t rt_pread(int fd, void *out, size_t size, off_t offset) __asm("_pread$NOCANCEL");
+
+char *rt_number_text(uint64_t number, char out[24]); /* returns `out` */
 
 uint64_t rt_clock_us(void); /* the same clock in every process */
 

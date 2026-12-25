@@ -45,6 +45,17 @@ char *rt_scratch_join(rt_scratch *s, const char *const *parts, size_t count) {
     return out;
 }
 
+char *rt_number_text(uint64_t number, char out[24]) {
+    char digits[24];
+    size_t n = 0, length = 0;
+    do {
+        digits[n++] = (char)('0' + number % 10);
+    } while (number /= 10);
+    while (n) out[length++] = digits[--n];
+    out[length] = '\0';
+    return out;
+}
+
 uint64_t rt_clock_us(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
 }

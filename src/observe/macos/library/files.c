@@ -103,7 +103,7 @@ static bool set_listed(int fd, bool on) {
 static void report_listing(int fd) {
     char path[PATH_MAX];
     int saved = errno;
-    if (rt_observing() && !set_listed(fd, true) && fcntl(fd, F_GETPATH, path) == 0) {
+    if (rt_observing() && !set_listed(fd, true) && rt_fcntl(fd, F_GETPATH, path) == 0) {
         report(RT_FILE_LIST, AT_FDCWD, path, 0);
     }
     errno = saved;
