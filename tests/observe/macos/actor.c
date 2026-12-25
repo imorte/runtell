@@ -15,11 +15,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/attr.h>
 #include <sys/clonefile.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/time.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <unistd.h>
+#include <utime.h>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -158,6 +164,55 @@ static int do_copy(void) {
     return 0;
 }
 
+/* A file for every function that is easily forgotten. The names tell which one. */
+static const char *made(const char *name) {
+    touch(name);
+    return name;
+}
+
+static int do_every_call(void) {
+    char buffer[1000];
+    struct stat st;
+    struct statfs fs;
+    struct statvfs vfs;
+    const struct timeval times[2] = {{1, 0}, {1, 0}};
+    const struct timespec exact[2] = {{1, 0}, {1, 0}};
+    struct attrlist list = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_FNDRINFO, 0, 0, 0, 0};
+    char info[32] = {0};
+    filesec_t security = filesec_init();
+    mkdir("all", 0755);
+    close_ok(creat("all/creat", 0640));
+    TRY(chmod(made("all/chmod"), 0600));
+    TRY(lchmod(made("all/lchmod"), 0600));
+    TRY(fchmodat(AT_FDCWD, made("all/fchmodat"), 0600, 0));
+    TRY(chown(made("all/chown"), (uid_t)-1, (gid_t)-1));
+    TRY(lchown(made("all/lchown"), (uid_t)-1, (gid_t)-1));
+    TRY(fchownat(AT_FDCWD, made("all/fchownat"), (uid_t)-1, (gid_t)-1, 0));
+    TRY(chflags(made("all/chflags"), 0));
+    TRY(lchflags(made("all/lchflags"), 0));
+    TRY(utimes(made("all/utimes"), times));
+    TRY(lutimes(made("all/lutimes"), times));
+    TRY(utimensat(AT_FDCWD, made("all/utimensat"), exact, 0));
+    TRY(utime(made("all/utime"), NULL));
+    TRY(setxattr(made("all/setxattr"), "a", "b", 1, 0, 0));
+    TRY(getxattr("all/setxattr", "a", buffer, 1, 0, 0));
+    TRY(listxattr("all/setxattr", buffer, sizeof buffer, 0));
+    TRY(removexattr("all/setxattr", "a", 0));
+    TRY(setattrlist(made("all/setattrlist"), &list, info, sizeof info, 0));
+    TRY(getattrlist("all/setattrlist", &list, buffer, sizeof buffer, 0));
+    TRY(statfs(made("all/statfs"), &fs));
+    TRY(statvfs(made("all/statvfs"), &vfs));
+    TRY(pathconf(made("all/pathconf"), _PC_NAME_MAX) > 0);
+    TRY(statx_np(made("all/statx"), &st, security));
+    TRY(mkfifo("all/mkfifo", 0600));
+    TRY(mknod("all/mknod", S_IFIFO | 0600, 0));
+    TRY(mkdirx_np("all/mkdirx", security));
+    TRY(mkpath_np("all/mkpath", 0755));
+    close_ok(open_dprotected_np("all/protected", O_WRONLY | O_CREAT, 1, 0, 0600));
+    TRY(chdir("all/missing"));
+    return 0;
+}
+
 static int do_load(const char *plugin) {
     void *p = dlopen(plugin, RTLD_NOW);
     printf("dlopen %d\n", p != NULL);
@@ -233,7 +288,7 @@ static int do_exec(void) {
     }
     wait_for(pid);
     if ((pid = fork()) == 0) {
-        /* All of these fail and must leave no trace. */
+        /* All of these fail: no program has started. */
         TRY(execv("nosuch", plain));
         TRY(execv("input.txt", plain));
         TRY(execv("noshebang", plain));
@@ -419,6 +474,7 @@ int main(int argc, char **argv) {
     if (strcmp(what, "list") == 0) return do_list();
     if (strcmp(what, "change") == 0) return do_change();
     if (strcmp(what, "copy") == 0) return do_copy();
+    if (strcmp(what, "every-call") == 0) return do_every_call();
     if (strcmp(what, "load") == 0) return do_load(argv[2]);
     if (strcmp(what, "spawn") == 0) return do_spawn();
     if (strcmp(what, "exec") == 0) return do_exec();

@@ -305,6 +305,7 @@ static void test_open(void) {
                          "1 write error new.txt\n"
                          "1 write ok new.txt\n"
                          "1 read ok new.txt\n"
+                         "1 write ok new.txt\n"
                          "1 read denied new.txt\n"
                          "1 probe ok dir\n"
                          "1 read ok dir/inner.txt\n"
@@ -380,6 +381,37 @@ static void test_copy(void) {
     expect_count(1, "1 write ok copy2.txt");
 }
 
+/* How often `op` on a path shows up. Making the file is a write as well. */
+static void test_every_call(void) {
+    static const char *const made_and_written[] = {
+        "chmod",    "lchmod",  "fchmodat", "chown",     "lchown", "fchownat",    "chflags",
+        "lchflags", "utimes",  "lutimes",  "utimensat", "utime",  "setattrlist"};
+    static const char *const made_and_probed[] = {"statfs", "statvfs", "pathconf", "statx"};
+    static const char *const written[] = {"creat", "mkfifo", "mknod", "protected"};
+    char line[100];
+    RUN(actor, "every-call");
+    for (size_t i = 0; i < sizeof made_and_written / sizeof *made_and_written; i++) {
+        snprintf(line, sizeof line, "1 write ok all/%s", made_and_written[i]);
+        expect_count(2, line);
+    }
+    for (size_t i = 0; i < sizeof made_and_probed / sizeof *made_and_probed; i++) {
+        snprintf(line, sizeof line, "1 write ok all/%s", made_and_probed[i]);
+        expect_count(1, line);
+        snprintf(line, sizeof line, "1 probe ok all/%s", made_and_probed[i]);
+        expect_count(1, line);
+    }
+    for (size_t i = 0; i < sizeof written / sizeof *written; i++) {
+        snprintf(line, sizeof line, "1 write ok all/%s", written[i]);
+        expect_count(1, line);
+    }
+    expect_count(3, "1 write ok all/setxattr"); /* made, set, removed */
+    expect_count(2, "1 probe ok all/setxattr");
+    expect_count(1, "1 probe ok all/setattrlist");
+    expect_count(1, "1 mkdir ok all/mkdirx");
+    expect_count(1, "1 mkdir ok all/mkpath");
+    expect_count(1, "1 probe missing all/missing");
+}
+
 static void test_load(void) {
     char plugin[PATH_MAX];
     snprintf(plugin, sizeof plugin, "%s/plugin.so", programs);
@@ -389,7 +421,12 @@ static void test_load(void) {
 
 /* ---- Programs ---- */
 
+static void use_system_path(void) {
+    setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
+}
+
 static void test_spawn(void) {
+    use_system_path();
     RUN(actor, "spawn");
     expect(STARTS | FILES | GAPS,
            "1 start 0 BIN/actor | BIN/actor spawn\n"
@@ -402,6 +439,8 @@ static void test_spawn(void) {
            "4 killed 9\n"
            "5 start 1 BIN/actor | actor names\n"
            "5 exit 0\n"
+           "1 probe missing nosuch\n"
+           "1 probe denied input.txt\n"
            "6 start 1 dir/inner.sh | ./inner.sh arg\n"
            "6 gap protected files,net,env /bin/sh\n"
            "6 exit 8\n"
@@ -421,6 +460,7 @@ static void test_spawn(void) {
 }
 
 static void test_exec(void) {
+    use_system_path();
     RUN(actor, "exec");
     expect(STARTS | FILES | GAPS,
            "1 start 0 BIN/actor | BIN/actor exec\n"
@@ -436,6 +476,9 @@ static void test_exec(void) {
            "4 write ok three\n"
            "4 exit 0\n"
            "5 start 1 BIN/actor | BIN/actor exec\n"
+           "5 probe missing nosuch\n"
+           "5 probe denied input.txt\n"
+           "5 probe error noshebang\n"
            "5 exit 9\n"
            "6 start 1 BIN/actor | actor touch one\n"
            "6 write ok one\n"
@@ -496,10 +539,6 @@ static void test_failures(void) {
 }
 
 /* ---- Shells and env ---- */
-
-static void use_system_path(void) {
-    setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
-}
 
 static void test_sh(void) {
     use_system_path();
@@ -936,6 +975,7 @@ static const struct {
     {"list", test_list},
     {"change", test_change},
     {"copy", test_copy},
+    {"every-call", test_every_call},
     {"load", test_load},
     {"spawn", test_spawn},
     {"exec", test_exec},

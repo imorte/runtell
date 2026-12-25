@@ -1,6 +1,7 @@
 /* Hooks for everything that takes a path. */
 #include "library.h"
 
+#include <AvailabilityMacros.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -9,20 +10,39 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/acl.h>
 #include <sys/attr.h>
 #include <sys/clonefile.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/time.h>
+#include <sys/xattr.h>
 #include <unistd.h>
+#include <utime.h>
 
 /* Interposing a function that this macOS does not have yet is ignored by dyld. */
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
-/* Not in public headers, but used by libc and system libraries, SQLite for one. */
+/*
+ * Not in public headers, but used by libc and system libraries, SQLite for one. Weak,
+ * because dyld ends the program if our library needs a function that does not exist.
+ */
+#define PRIVATE __attribute__((weak_import))
 int open_nocancel(const char *path, int flags, ...) __asm("_open$NOCANCEL");
-int openat_nocancel(int fd, const char *path, int flags, ...) __asm("_openat$NOCANCEL");
-int guarded_open_np(const char *path, const uint64_t *guard, unsigned guard_flags, int flags, ...);
-int openat_dprotected_np(int fd, const char *path, int flags, int protection, int dp_flags, ...);
+int openat_nocancel(int dir, const char *path, int flags, ...) __asm("_openat$NOCANCEL");
+PRIVATE int creat_nocancel(const char *path, mode_t mode) __asm("_creat$NOCANCEL");
+PRIVATE int openat_dprotected_np(int dir, const char *path, int flags, int protection,
+                                 int dp_flags, ...);
+PRIVATE int guarded_open_np(const char *path, const uint64_t *guard, unsigned guard_flags,
+                            int flags, ...);
+PRIVATE int guarded_open_dprotected_np(const char *path, const uint64_t *guard,
+                                       unsigned guard_flags, int flags, int protection,
+                                       int dp_flags, ...);
+PRIVATE int openat_authenticated_np(int dir, const char *path, int flags, int like);
+PRIVATE int openbyid_np(fsid_t *volume, fsobj_id_t *file, int flags);
+PRIVATE int rename_ext(const char *from, const char *to, unsigned int flags);
 /* The two versions of realpath differ in what they accept. */
 char *realpath_old(const char *path, char *out) __asm("_realpath");
 char *realpath_new(const char *path, char *out) __asm("_realpath$DARWIN_EXTSN");
@@ -205,6 +225,76 @@ static int hook_open_dprotected(const char *path, int flags, int protection, int
 }
 RT_INTERPOSE(hook_open_dprotected, open_dprotected_np);
 
+static int hook_openat_dprotected(int dir, const char *path, int flags, int protection,
+                                  int dp_flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) {
+        va_list args;
+        va_start(args, dp_flags);
+        mode = (mode_t)va_arg(args, int);
+        va_end(args);
+    }
+    int fd = openat_dprotected_np(dir, path, flags, protection, dp_flags, mode);
+    return opened(fd, dir, path, flags, false);
+}
+RT_INTERPOSE(hook_openat_dprotected, openat_dprotected_np);
+
+/* These two jump into the kernel's part of open, past the hook. */
+static int hook_creat(const char *path, mode_t mode) {
+    rt_quiet_begin();
+    int fd = creat(path, mode);
+    rt_quiet_end();
+    return opened(fd, AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC, false);
+}
+RT_INTERPOSE(hook_creat, creat);
+
+static int hook_creat_nocancel(const char *path, mode_t mode) {
+    rt_quiet_begin();
+    int fd = creat_nocancel(path, mode);
+    rt_quiet_end();
+    return opened(fd, AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC, false);
+}
+RT_INTERPOSE(hook_creat_nocancel, creat_nocancel);
+
+static int hook_openx(const char *path, int flags, filesec_t security) {
+    rt_quiet_begin();
+    int fd = openx_np(path, flags, security);
+    rt_quiet_end();
+    return opened(fd, AT_FDCWD, path, flags, false);
+}
+RT_INTERPOSE(hook_openx, openx_np);
+
+static int hook_openat_authenticated(int dir, const char *path, int flags, int like) {
+    return opened(openat_authenticated_np(dir, path, flags, like), dir, path, flags, false);
+}
+RT_INTERPOSE(hook_openat_authenticated, openat_authenticated_np);
+
+/* The program only knows a number; the path is known once the file is open. */
+static int hook_openbyid(fsid_t *volume, fsobj_id_t *file, int flags) {
+    char path[PATH_MAX];
+    int fd = openbyid_np(volume, file, flags), saved = errno;
+    bool known = fd >= 0 && rt_observing() && rt_fcntl(fd, F_GETPATH, path) == 0;
+    errno = saved;
+    return known ? opened(fd, AT_FDCWD, path, flags, false) : fd;
+}
+RT_INTERPOSE(hook_openbyid, openbyid_np);
+
+static int hook_guarded_open_dprotected(const char *path, const uint64_t *guard,
+                                        unsigned guard_flags, int flags, int protection,
+                                        int dp_flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) {
+        va_list args;
+        va_start(args, dp_flags);
+        mode = (mode_t)va_arg(args, int);
+        va_end(args);
+    }
+    int fd = guarded_open_dprotected_np(path, guard, guard_flags, flags, protection, dp_flags,
+                                        mode);
+    return opened(fd, AT_FDCWD, path, flags, false);
+}
+RT_INTERPOSE(hook_guarded_open_dprotected, guarded_open_dprotected_np);
+
 static int hook_guarded_open(const char *path, const uint64_t *guard, unsigned guard_flags,
                              int flags, ...) {
     READ_MODE(flags)
@@ -213,84 +303,185 @@ static int hook_guarded_open(const char *path, const uint64_t *guard, unsigned g
 }
 RT_INTERPOSE(hook_guarded_open, guarded_open_np);
 
-/* ---- Checking ---- */
+/* ---- Functions that take one path ---- */
 
-static int hook_stat(const char *path, struct stat *st) {
-    return reported(RT_FILE_PROBE, AT_FDCWD, path, stat(path, st));
+/*
+ * `op` for a path that counts from the working directory. The parameters have to call
+ * it `path`, and a descriptor of a directory it counts from `dir`.
+ */
+#define PATH_HOOK(op, name, parameters, arguments)                  \
+    static int hook_##name parameters {                             \
+        return reported(op, AT_FDCWD, path, name arguments);        \
+    }                                                               \
+    RT_INTERPOSE(hook_##name, name)
+
+#define AT_HOOK(op, name, parameters, arguments)                    \
+    static int hook_##name parameters {                             \
+        return reported(op, dir, path, name arguments);             \
+    }                                                               \
+    RT_INTERPOSE(hook_##name, name)
+
+/* For functions that make other calls on the way, which would be reported as well. */
+#define QUIET_HOOK(op, name, parameters, arguments)                 \
+    static int hook_##name parameters {                             \
+        rt_quiet_begin();                                           \
+        int rc = name arguments;                                    \
+        rt_quiet_end();                                             \
+        return reported(op, AT_FDCWD, path, rc);                    \
+    }                                                               \
+    RT_INTERPOSE(hook_##name, name)
+
+/* Looking */
+PATH_HOOK(RT_FILE_PROBE, stat, (const char *path, struct stat *st), (path, st));
+PATH_HOOK(RT_FILE_PROBE, lstat, (const char *path, struct stat *st), (path, st));
+AT_HOOK(RT_FILE_PROBE, fstatat, (int dir, const char *path, struct stat *st, int flag),
+        (dir, path, st, flag));
+QUIET_HOOK(RT_FILE_PROBE, statx_np, (const char *path, struct stat *st, filesec_t security),
+           (path, st, security));
+QUIET_HOOK(RT_FILE_PROBE, lstatx_np, (const char *path, struct stat *st, filesec_t security),
+           (path, st, security));
+PATH_HOOK(RT_FILE_PROBE, access, (const char *path, int mode), (path, mode));
+AT_HOOK(RT_FILE_PROBE, faccessat, (int dir, const char *path, int mode, int flag),
+        (dir, path, mode, flag));
+PATH_HOOK(RT_FILE_PROBE, getattrlist,
+          (const char *path, void *list, void *out, size_t size, unsigned int options),
+          (path, list, out, size, options));
+AT_HOOK(RT_FILE_PROBE, getattrlistat,
+        (int dir, const char *path, void *list, void *out, size_t size, unsigned long options),
+        (dir, path, list, out, size, options));
+PATH_HOOK(RT_FILE_PROBE, statfs, (const char *path, struct statfs *out), (path, out));
+QUIET_HOOK(RT_FILE_PROBE, statvfs, (const char *path, struct statvfs *out), (path, out));
+
+/* Many files at once. The names follow the descriptors, the first one tells where. */
+static int hook_accessx_np(const struct accessx_descriptor *list, size_t size, int *errors,
+                           uid_t reserved) {
+    int rc = accessx_np(list, size, errors, reserved);
+    if (rc != 0 || !rt_observing()) return rc;
+    unsigned name = 0;
+    for (size_t i = 0; i < list[0].ad_name_offset / sizeof *list; i++) {
+        if (list[i].ad_name_offset) name = list[i].ad_name_offset; /* 0: the one before */
+        if (name < size) report(RT_FILE_PROBE, AT_FDCWD, (const char *)list + name, errors[i]);
+    }
+    return rc;
 }
-RT_INTERPOSE(hook_stat, stat);
+RT_INTERPOSE(hook_accessx_np, accessx_np);
 
-static int hook_lstat(const char *path, struct stat *st) {
-    return reported(RT_FILE_PROBE, AT_FDCWD, path, lstat(path, st));
-}
-RT_INTERPOSE(hook_lstat, lstat);
+/* Changing what is known about a file, not what is in it: a write as well. */
+PATH_HOOK(RT_FILE_WRITE, chmod, (const char *path, mode_t mode), (path, mode));
+AT_HOOK(RT_FILE_WRITE, fchmodat, (int dir, const char *path, mode_t mode, int flag),
+        (dir, path, mode, flag));
+QUIET_HOOK(RT_FILE_WRITE, lchmod, (const char *path, mode_t mode), (path, mode));
+QUIET_HOOK(RT_FILE_WRITE, chmodx_np, (const char *path, filesec_t security), (path, security));
+PATH_HOOK(RT_FILE_WRITE, chown, (const char *path, uid_t uid, gid_t gid), (path, uid, gid));
+PATH_HOOK(RT_FILE_WRITE, lchown, (const char *path, uid_t uid, gid_t gid), (path, uid, gid));
+AT_HOOK(RT_FILE_WRITE, fchownat, (int dir, const char *path, uid_t uid, gid_t gid, int flag),
+        (dir, path, uid, gid, flag));
+PATH_HOOK(RT_FILE_WRITE, chflags, (const char *path, __uint32_t flags), (path, flags));
+QUIET_HOOK(RT_FILE_WRITE, lchflags, (const char *path, __uint32_t flags), (path, flags));
+PATH_HOOK(RT_FILE_WRITE, utimes, (const char *path, const struct timeval *times), (path, times));
+QUIET_HOOK(RT_FILE_WRITE, lutimes, (const char *path, const struct timeval *times),
+           (path, times));
+QUIET_HOOK(RT_FILE_WRITE, utime, (const char *path, const struct utimbuf *times), (path, times));
+AT_HOOK(RT_FILE_WRITE, utimensat,
+        (int dir, const char *path, const struct timespec times[2], int flag),
+        (dir, path, times, flag));
+PATH_HOOK(RT_FILE_WRITE, setattrlist,
+          (const char *path, void *list, void *in, size_t size, unsigned int options),
+          (path, list, in, size, options));
+AT_HOOK(RT_FILE_WRITE, setattrlistat,
+        (int dir, const char *path, void *list, void *in, size_t size, uint32_t options),
+        (dir, path, list, in, size, options));
+PATH_HOOK(RT_FILE_WRITE, setxattr,
+          (const char *path, const char *name, const void *value, size_t size, u_int32_t position,
+           int options),
+          (path, name, value, size, position, options));
+PATH_HOOK(RT_FILE_WRITE, removexattr, (const char *path, const char *name, int options),
+          (path, name, options));
+QUIET_HOOK(RT_FILE_WRITE, acl_set_file, (const char *path, acl_type_t type, acl_t acl),
+           (path, type, acl));
+QUIET_HOOK(RT_FILE_WRITE, acl_set_link_np, (const char *path, acl_type_t type, acl_t acl),
+           (path, type, acl));
 
-static int hook_fstatat(int dir, const char *path, struct stat *st, int flag) {
-    return reported(RT_FILE_PROBE, dir, path, fstatat(dir, path, st, flag));
-}
-RT_INTERPOSE(hook_fstatat, fstatat);
-
-#ifdef __x86_64__
-/* Programs built for macOS 10.5 and older use another struct stat. */
-int stat_old(const char *path, void *st) __asm("_stat");
-int lstat_old(const char *path, void *st) __asm("_lstat");
-
-static int hook_stat_old(const char *path, void *st) {
-    return reported(RT_FILE_PROBE, AT_FDCWD, path, stat_old(path, st));
-}
-RT_INTERPOSE(hook_stat_old, stat_old);
-
-static int hook_lstat_old(const char *path, void *st) {
-    return reported(RT_FILE_PROBE, AT_FDCWD, path, lstat_old(path, st));
-}
-RT_INTERPOSE(hook_lstat_old, lstat_old);
+/* Creating */
+PATH_HOOK(RT_FILE_MKDIR, mkdir, (const char *path, mode_t mode), (path, mode));
+AT_HOOK(RT_FILE_MKDIR, mkdirat, (int dir, const char *path, mode_t mode), (dir, path, mode));
+QUIET_HOOK(RT_FILE_MKDIR, mkdirx_np, (const char *path, filesec_t security), (path, security));
+PATH_HOOK(RT_FILE_WRITE, truncate, (const char *path, off_t length), (path, length));
+PATH_HOOK(RT_FILE_WRITE, symlink, (const char *target, const char *path), (target, path));
+AT_HOOK(RT_FILE_WRITE, symlinkat, (const char *target, int dir, const char *path),
+        (target, dir, path));
+PATH_HOOK(RT_FILE_WRITE, link, (const char *from, const char *path), (from, path));
+AT_HOOK(RT_FILE_WRITE, linkat,
+        (int from_dir, const char *from, int dir, const char *path, int flag),
+        (from_dir, from, dir, path, flag));
+PATH_HOOK(RT_FILE_WRITE, mkfifo, (const char *path, mode_t mode), (path, mode));
+QUIET_HOOK(RT_FILE_WRITE, mkfifox_np, (const char *path, filesec_t security), (path, security));
+PATH_HOOK(RT_FILE_WRITE, mknod, (const char *path, mode_t mode, dev_t device),
+          (path, mode, device));
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 130000
+AT_HOOK(RT_FILE_WRITE, mkfifoat, (int dir, const char *path, mode_t mode), (dir, path, mode));
+AT_HOOK(RT_FILE_WRITE, mknodat, (int dir, const char *path, mode_t mode, dev_t device),
+        (dir, path, mode, device));
 #endif
 
-static int hook_statx(const char *path, struct stat *st, filesec_t security) {
-    return reported(RT_FILE_PROBE, AT_FDCWD, path, statx_np(path, st, security));
-}
-RT_INTERPOSE(hook_statx, statx_np);
+/* Deleting. remove looks first whether it is a directory. */
+PATH_HOOK(RT_FILE_DELETE, unlink, (const char *path), (path));
+AT_HOOK(RT_FILE_DELETE, unlinkat, (int dir, const char *path, int flag), (dir, path, flag));
+PATH_HOOK(RT_FILE_DELETE, rmdir, (const char *path), (path));
+QUIET_HOOK(RT_FILE_DELETE, remove, (const char *path), (path));
 
-static int hook_lstatx(const char *path, struct stat *st, filesec_t security) {
-    return reported(RT_FILE_PROBE, AT_FDCWD, path, lstatx_np(path, st, security));
-}
-RT_INTERPOSE(hook_lstatx, lstatx_np);
+/* ---- The same, returning something else ---- */
 
-static int hook_access(const char *path, int mode) {
-    return reported(RT_FILE_PROBE, AT_FDCWD, path, access(path, mode));
+/* `n` is what the function returned, negative if it failed. */
+static ssize_t reported_size(int dir, const char *path, ssize_t n) {
+    reported(RT_FILE_PROBE, dir, path, n < 0 ? -1 : 0);
+    return n;
 }
-RT_INTERPOSE(hook_access, access);
-
-static int hook_faccessat(int dir, const char *path, int mode, int flag) {
-    return reported(RT_FILE_PROBE, dir, path, faccessat(dir, path, mode, flag));
-}
-RT_INTERPOSE(hook_faccessat, faccessat);
 
 static ssize_t hook_readlink(const char *path, char *out, size_t size) {
-    ssize_t n = readlink(path, out, size);
-    reported(RT_FILE_PROBE, AT_FDCWD, path, n < 0 ? -1 : 0);
-    return n;
+    return reported_size(AT_FDCWD, path, readlink(path, out, size));
 }
 RT_INTERPOSE(hook_readlink, readlink);
 
 static ssize_t hook_readlinkat(int dir, const char *path, char *out, size_t size) {
-    ssize_t n = readlinkat(dir, path, out, size);
-    reported(RT_FILE_PROBE, dir, path, n < 0 ? -1 : 0);
-    return n;
+    return reported_size(dir, path, readlinkat(dir, path, out, size));
 }
 RT_INTERPOSE(hook_readlinkat, readlinkat);
 
-static int hook_getattrlist(const char *path, void *list, void *out, size_t size,
-                            unsigned int options) {
-    return reported(RT_FILE_PROBE, AT_FDCWD, path, getattrlist(path, list, out, size, options));
+static ssize_t hook_getxattr(const char *path, const char *name, void *out, size_t size,
+                             u_int32_t position, int options) {
+    return reported_size(AT_FDCWD, path, getxattr(path, name, out, size, position, options));
 }
-RT_INTERPOSE(hook_getattrlist, getattrlist);
+RT_INTERPOSE(hook_getxattr, getxattr);
 
-static int hook_getattrlistat(int dir, const char *path, void *list, void *out, size_t size,
-                              unsigned long options) {
-    return reported(RT_FILE_PROBE, dir, path, getattrlistat(dir, path, list, out, size, options));
+static ssize_t hook_listxattr(const char *path, char *out, size_t size, int options) {
+    return reported_size(AT_FDCWD, path, listxattr(path, out, size, options));
 }
-RT_INTERPOSE(hook_getattrlistat, getattrlistat);
+RT_INTERPOSE(hook_listxattr, listxattr);
+
+/* -1 without an error means that there is no limit. */
+static long hook_pathconf(const char *path, int name) {
+    int saved = errno;
+    errno = 0;
+    long value = pathconf(path, name);
+    report(RT_FILE_PROBE, AT_FDCWD, path, value == -1 ? errno : 0);
+    if (errno == 0) errno = saved;
+    return value;
+}
+RT_INTERPOSE(hook_pathconf, pathconf);
+
+static acl_t reported_acl(const char *path, acl_t acl) {
+    reported(RT_FILE_PROBE, AT_FDCWD, path, acl || errno == ENOENT ? 0 : -1);
+    return acl;
+}
+
+static acl_t hook_acl_get_file(const char *path, acl_type_t type) {
+    rt_quiet_begin();
+    acl_t acl = acl_get_file(path, type);
+    rt_quiet_end();
+    return reported_acl(path, acl);
+}
+RT_INTERPOSE(hook_acl_get_file, acl_get_file);
 
 /* Looks at every directory on the way; the program asked about one path. */
 static char *hook_realpath_old(const char *path, char *out) {
@@ -320,41 +511,27 @@ static char *hook_getcwd(char *out, size_t size) {
 }
 RT_INTERPOSE(hook_getcwd, getcwd);
 
-/* ---- Changing ---- */
-
-static int hook_mkdir(const char *path, mode_t mode) {
-    return reported(RT_FILE_MKDIR, AT_FDCWD, path, mkdir(path, mode));
+/* Going to a directory does not use it, but learning that it is missing does. */
+static int hook_chdir(const char *path) {
+    int rc = chdir(path);
+    if (rc != 0) reported(RT_FILE_PROBE, AT_FDCWD, path, rc);
+    return rc;
 }
-RT_INTERPOSE(hook_mkdir, mkdir);
+RT_INTERPOSE(hook_chdir, chdir);
 
-static int hook_mkdirat(int dir, const char *path, mode_t mode) {
-    return reported(RT_FILE_MKDIR, dir, path, mkdirat(dir, path, mode));
+void rt_report_probe(const char *path, int error) {
+    report(RT_FILE_PROBE, AT_FDCWD, path, error);
 }
-RT_INTERPOSE(hook_mkdirat, mkdirat);
 
-static int hook_unlink(const char *path) {
-    return reported(RT_FILE_DELETE, AT_FDCWD, path, unlink(path));
-}
-RT_INTERPOSE(hook_unlink, unlink);
+#ifdef __x86_64__
+/* Programs built for macOS 10.5 and older use another struct stat. */
+int stat_old(const char *path, void *st) __asm("_stat");
+int lstat_old(const char *path, void *st) __asm("_lstat");
+PATH_HOOK(RT_FILE_PROBE, stat_old, (const char *path, void *st), (path, st));
+PATH_HOOK(RT_FILE_PROBE, lstat_old, (const char *path, void *st), (path, st));
+#endif
 
-static int hook_unlinkat(int dir, const char *path, int flag) {
-    return reported(RT_FILE_DELETE, dir, path, unlinkat(dir, path, flag));
-}
-RT_INTERPOSE(hook_unlinkat, unlinkat);
-
-static int hook_rmdir(const char *path) {
-    return reported(RT_FILE_DELETE, AT_FDCWD, path, rmdir(path));
-}
-RT_INTERPOSE(hook_rmdir, rmdir);
-
-/* Checks first whether it is a directory. */
-static int hook_remove(const char *path) {
-    rt_quiet_begin();
-    int rc = remove(path);
-    rt_quiet_end();
-    return reported(RT_FILE_DELETE, AT_FDCWD, path, rc);
-}
-RT_INTERPOSE(hook_remove, remove);
+/* ---- Renaming ---- */
 
 static int hook_rename(const char *from, const char *to) {
     return reported_rename(AT_FDCWD, from, AT_FDCWD, to, rename(from, to));
@@ -383,35 +560,18 @@ static int hook_renamex(const char *from, const char *to, unsigned int flags) {
 }
 RT_INTERPOSE(hook_renamex, renamex_np);
 
-static int hook_truncate(const char *path, off_t length) {
-    return reported(RT_FILE_WRITE, AT_FDCWD, path, truncate(path, length));
+static int hook_rename_ext(const char *from, const char *to, unsigned int flags) {
+    return reported_rename(AT_FDCWD, from, AT_FDCWD, to, rename_ext(from, to, flags));
 }
-RT_INTERPOSE(hook_truncate, truncate);
+RT_INTERPOSE(hook_rename_ext, rename_ext);
 
-static int hook_symlink(const char *target, const char *path) {
-    return reported(RT_FILE_WRITE, AT_FDCWD, path, symlink(target, path));
+/* Swaps the contents of two files. */
+static int hook_exchangedata(const char *a, const char *b, unsigned int options) {
+    int rc = exchangedata(a, b, options);
+    reported(RT_FILE_WRITE, AT_FDCWD, a, rc);
+    return reported(RT_FILE_WRITE, AT_FDCWD, b, rc);
 }
-RT_INTERPOSE(hook_symlink, symlink);
-
-static int hook_symlinkat(const char *target, int dir, const char *path) {
-    return reported(RT_FILE_WRITE, dir, path, symlinkat(target, dir, path));
-}
-RT_INTERPOSE(hook_symlinkat, symlinkat);
-
-static int hook_link(const char *from, const char *to) {
-    return reported(RT_FILE_WRITE, AT_FDCWD, to, link(from, to));
-}
-RT_INTERPOSE(hook_link, link);
-
-static int hook_linkat(int from_dir, const char *from, int to_dir, const char *to, int flag) {
-    return reported(RT_FILE_WRITE, to_dir, to, linkat(from_dir, from, to_dir, to, flag));
-}
-RT_INTERPOSE(hook_linkat, linkat);
-
-static int hook_mkfifo(const char *path, mode_t mode) {
-    return reported(RT_FILE_WRITE, AT_FDCWD, path, mkfifo(path, mode));
-}
-RT_INTERPOSE(hook_mkfifo, mkfifo);
+RT_INTERPOSE(hook_exchangedata, exchangedata);
 
 /* ---- Cloning ---- */
 

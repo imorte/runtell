@@ -181,10 +181,24 @@ static void report_failed_exec(const rt_plan *plan) {
     report_plan(&failed, RT_START_FAILED, (uint64_t)getpid(), 0, rt_clock_us(), NULL);
 }
 
+/* A program that could not be started. Searching PATH leaves many of these. */
+static void report_not_started(const char *directory, const char *path, int error) {
+    char full[RT_PATH_SIZE];
+    int saved = errno;
+    if (path && error != EFAULT && *path && rt_absolute(directory, path, full)) {
+        rt_report_probe(full, error);
+    }
+    errno = saved;
+}
+
 static int hook_execve(const char *path, char *const *argv, char *const *envp) {
     rt_scratch memory;
     rt_plan plan;
-    if (!make_plan(&memory, NULL, path, argv, envp, &plan)) return execve(path, argv, envp);
+    if (!make_plan(&memory, NULL, path, argv, envp, &plan)) {
+        execve(path, argv, envp);
+        report_not_started(NULL, path, errno);
+        return -1;
+    }
     report_exec(&plan, argv);
     execve(plan.path, plan.argv, plan.envp);
     if (plan.changed) {
@@ -197,6 +211,7 @@ static int hook_execve(const char *path, char *const *argv, char *const *envp) {
     report_failed_exec(&plan);
     rt_scratch_close(&memory);
     errno = error;
+    report_not_started(NULL, path, error);
     return -1;
 }
 RT_INTERPOSE(hook_execve, execve);
@@ -229,7 +244,9 @@ static int hook_posix_spawn(pid_t *pid, const char *path,
     const char *directory = actions ? tracked_directory(actions) : NULL;
     bool blindly = actions && path && path[0] != '/' && atomic_load(&tracking_failed);
     if (blindly || !make_plan(&memory, directory, path, argv, envp, &plan)) {
-        return posix_spawn(pid, path, actions, attributes, argv, envp);
+        int error = posix_spawn(pid, path, actions, attributes, argv, envp);
+        if (error != 0) report_not_started(directory, path, error);
+        return error;
     }
     bool exec = replaces_itself(attributes);
     uint64_t before = rt_clock_us(); /* the child may report before we get to it */
@@ -250,6 +267,7 @@ static int hook_posix_spawn(pid_t *pid, const char *path,
         if (pid) *pid = child;
     }
     rt_scratch_close(&memory);
+    if (rc != 0) report_not_started(directory, path, rc);
     return rc;
 }
 RT_INTERPOSE(hook_posix_spawn, posix_spawn);

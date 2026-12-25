@@ -39,6 +39,9 @@ void rt_emit(rt_event *event);
 /* Reports a child that runs the same program, from either side of the fork. */
 void rt_report_fork(uint64_t child, uint64_t parent, uint64_t time_us);
 
+/* The program found out something about a path. `error` is 0 or errno. In files.c. */
+void rt_report_probe(const char *path, int error);
+
 /* Only starts are of interest in runtell-start, not what it looks at. */
 bool rt_is_starter(void);
 

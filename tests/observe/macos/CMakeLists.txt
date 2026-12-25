@@ -50,7 +50,7 @@ add_custom_target(runtell_signed_programs ALL DEPENDS ${signed} ${programs}/acto
 add_executable(test_macos_observe test_observe.c)
 target_link_libraries(test_macos_observe PRIVATE runtell_core)
 foreach(name
-    open probe list change copy load
+    open probe list change copy every-call load
     spawn exec fork shell-functions failures
     sh sh-same signal-to-shell scripts env
     signed architectures
