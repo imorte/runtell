@@ -47,6 +47,13 @@ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/interrupt/tmp)
 add_test(NAME interrupt COMMAND test_interrupt
   $<TARGET_FILE:runtell_fake> $<TARGET_FILE:command> ${CMAKE_CURRENT_BINARY_DIR}/interrupt)
 set_tests_properties(interrupt PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+add_executable(test_left unit/test_left.c)
+target_link_libraries(test_left PRIVATE runtell_options)
+add_test(NAME left COMMAND ${CMAKE_COMMAND}
+  -DTEST=$<TARGET_FILE:test_left> -DRUNTELL=$<TARGET_FILE:runtell_fake>
+  -DCOMMAND=$<TARGET_FILE:command> -DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/left
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/unit/left.cmake)
+set_tests_properties(left PROPERTIES TIMEOUT 120)
 
 add_executable(test_segment unit/test_segment.c)
 target_link_libraries(test_segment PRIVATE runtell_segment)

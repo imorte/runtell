@@ -100,9 +100,9 @@ the `surrogateescape` error handler.
 
 ## Secrets
 
-Values of environment variables are not stored unless the user asks for them. Secrets
-in `argv`, paths and all other strings are masked before the record is written. File contents and network traffic
-are never recorded.
+Values of environment variables are not stored unless the user asks for them. Secrets in
+`argv`, paths and all other strings are masked before the record is written. File
+contents and network traffic are never recorded.
 
 ## Compatibility
 

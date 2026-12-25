@@ -7,6 +7,7 @@
 #include "runtell/error.h"
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 
 /* As in the header of a record. */
@@ -31,11 +32,29 @@ char *rt_library_directory(void);
  */
 void rt_hold_signals(void);
 
-/* A new directory that only the user can look into. */
-rt_status rt_session_create(char **directory, rt_error *err);
+/*
+ * Files that live as long as a run, in the temporary directory. Only the user can look into
+ * them:
+ *
+ *   runtell-XXXXXX/              `path`
+ *     runtell.lock               locked while Runtell lives
+ *     session/                   `directory`, empty, for the observer
+ */
+typedef struct rt_session {
+    char *path;
+    char *directory;
+    intptr_t lock; /* a descriptor or a handle */
+} rt_session;
 
-/* Deletes it with everything inside. Returns false if something is left. */
-bool rt_session_remove(const char *directory);
+/*
+ * Also deletes what earlier runs have left behind because they were killed: such files hold
+ * arguments before secrets were hidden in them. That is not worth waiting for, so it stops
+ * after a moment, and it never fails.
+ */
+rt_status rt_session_create(rt_session *session, rt_error *err);
+
+/* Deletes everything and frees the strings. Returns false if something is left. */
+bool rt_session_remove(rt_session *session);
 
 /*
  * The command has ended. From now on a closed pipe or a file size limit must not kill us:

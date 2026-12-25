@@ -10,6 +10,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <aclapi.h>
 #include <sddl.h>
 
 const char *rt_os_name(void) {
@@ -131,28 +132,36 @@ char *rt_library_directory(void) {
 
 /* ---- Files for the owner only ---- */
 
+typedef union user_token {
+    TOKEN_USER user;
+    char space[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+} user_token;
+
+static bool get_user(user_token *out) {
+    HANDLE token;
+    DWORD size;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    BOOL ok = GetTokenInformation(token, TokenUser, out, sizeof *out, &size);
+    CloseHandle(token);
+    return ok != 0;
+}
+
 /*
  * Permissions that name just the current user. Inherited ones are cut off. Returns false
  * if that is impossible; otherwise the caller frees attributes->lpSecurityDescriptor.
  */
 static bool only_for_me(SECURITY_ATTRIBUTES *attributes) {
-    union {
-        TOKEN_USER user;
-        char space[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
-    } token_user;
-    HANDLE token;
-    DWORD size;
+    user_token user;
     wchar_t *sid = NULL;
-    wchar_t rules[256];
+    wchar_t rules[512];
     memset(attributes, 0, sizeof *attributes);
     attributes->nLength = sizeof *attributes;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
-    BOOL ok = GetTokenInformation(token, TokenUser, &token_user, sizeof token_user, &size) &&
-              ConvertSidToStringSidW(token_user.user.User.Sid, &sid);
-    CloseHandle(token);
-    if (!ok) return false;
-    /* D:P = nothing inherited, OICI = files and directories inside get the same. */
-    swprintf(rules, sizeof rules / sizeof *rules, L"D:P(A;OICI;FA;;;%ls)", sid);
+    if (!get_user(&user) || !ConvertSidToStringSidW(user.user.User.Sid, &sid)) return false;
+    /*
+     * O: = the owner, for an administrator it would be the group otherwise. D:P = nothing
+     * inherited, OICI = files and directories inside get the same.
+     */
+    swprintf(rules, sizeof rules / sizeof *rules, L"O:%lsD:P(A;OICI;FA;;;%ls)", sid, sid);
     LocalFree(sid);
     return ConvertStringSecurityDescriptorToSecurityDescriptorW(
                rules, SDDL_REVISION_1, &attributes->lpSecurityDescriptor, NULL) != 0;
@@ -183,34 +192,7 @@ void rt_hold_signals(void) {
     SetConsoleCtrlHandler(on_console_event, TRUE);
 }
 
-rt_status rt_session_create(char **directory, rt_error *err) {
-    static const char what[] = "cannot make a temporary directory";
-    SECURITY_ATTRIBUTES attributes;
-    wchar_t name[64];
-    DWORD code = ERROR_NOT_ENOUGH_MEMORY;
-    *directory = NULL;
-    if (!only_for_me(&attributes)) return fail_with_code(err, what, GetLastError());
-    wchar_t *temp = malloc(MAX_LONG_PATH * sizeof *temp);
-    wchar_t *base = malloc(MAX_LONG_PATH * sizeof *base);
-    DWORD n = temp && base ? GetTempPathW(MAX_LONG_PATH, temp) : 0;
-    if (n > 0 && n < MAX_LONG_PATH) {
-        n = GetLongPathNameW(temp, base, MAX_LONG_PATH);
-        for (int i = 0; i < 100 && !*directory; i++) {
-            unique_name(name, sizeof name / sizeof *name, L"runtell-");
-            wchar_t *path = join(n > 0 && n < MAX_LONG_PATH ? base : temp, name);
-            if (path && CreateDirectoryW(path, &attributes)) *directory = to_utf8(path);
-            else code = GetLastError();
-            free(path);
-            if (!*directory && code != ERROR_ALREADY_EXISTS) break;
-        }
-    } else if (temp && base) {
-        code = GetLastError();
-    }
-    free(base);
-    free(temp);
-    LocalFree(attributes.lpSecurityDescriptor);
-    return *directory ? RT_OK : fail_with_code(err, what, code);
-}
+static const wchar_t session_prefix[] = L"runtell-";
 
 static void remove_tree(const wchar_t *directory) {
     WIN32_FIND_DATAW found;
@@ -235,16 +217,186 @@ static void remove_tree(const wchar_t *directory) {
     RemoveDirectoryW(directory);
 }
 
-bool rt_session_remove(const char *directory) {
-    wchar_t *path = to_wide(directory);
+static const wchar_t files_name[] = L"\\session";
+static const wchar_t lock_name[] = L"\\runtell.lock";
+static const char lock_text[] = "This directory belongs to a Runtell that is running.\r\n";
+
+static bool is_gone(const wchar_t *path) {
+    return GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES;
+}
+
+/* ---- What killed runs have left ---- */
+
+/* A budget for all of it, so that a slow disk or a crowded directory delays nobody. */
+#define CLEANING_MS 50
+
+/* "runtell-1a2b-3c4d5e", see unique_name. */
+static bool is_session_name(const wchar_t *name) {
+    size_t prefix = wcslen(session_prefix);
+    if (wcsncmp(name, session_prefix, prefix) != 0) return false;
+    size_t process = wcsspn(name + prefix, L"0123456789abcdef");
+    const wchar_t *rest = name + prefix + process;
+    if (process == 0 || process > 8 || *rest != L'-') return false;
+    size_t ticks = wcsspn(rest + 1, L"0123456789abcdef");
+    return ticks > 0 && ticks <= 16 && !rest[1 + ticks];
+}
+
+static bool is_mine(const wchar_t *path) {
+    user_token user;
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+    PSID owner = NULL;
+    if (!get_user(&user)) return false;
+    bool mine = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL,
+                                      NULL, NULL, &descriptor) == ERROR_SUCCESS &&
+                owner && EqualSid(owner, user.user.User.Sid);
+    LocalFree(descriptor);
+    return mine;
+}
+
+/*
+ * A living Runtell has its lock file open without sharing it, from the moment the file
+ * exists. If we can open it in the same way, its Runtell is gone, and no other one can
+ * start cleaning here.
+ */
+static HANDLE take_lock(const wchar_t *path) {
+    char text[sizeof lock_text];
+    DWORD n = 0;
+    BY_HANDLE_FILE_INFORMATION info;
+    HANDLE lock = CreateFileW(path, GENERIC_READ | DELETE, 0, NULL, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (lock == INVALID_HANDLE_VALUE) return lock;
+    if (GetFileInformationByHandle(lock, &info) &&
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
+        ReadFile(lock, text, sizeof text, &n, NULL) && n == strlen(lock_text) &&
+        memcmp(text, lock_text, n) == 0) {
+        return lock;
+    }
+    CloseHandle(lock);
+    return INVALID_HANDLE_VALUE;
+}
+
+static void remove_if_left(const wchar_t *path) {
+    FILE_DISPOSITION_INFO disposition = {TRUE};
+    wchar_t *files = join(path, files_name);
+    wchar_t *lock_path = join(path, lock_name);
+    HANDLE lock = INVALID_HANDLE_VALUE;
+    if (files && lock_path && is_mine(path)) lock = take_lock(lock_path);
+    if (lock != INVALID_HANDLE_VALUE) {
+        DWORD kind = GetFileAttributesW(files);
+        bool directory = kind != INVALID_FILE_ATTRIBUTES && (kind & FILE_ATTRIBUTE_DIRECTORY) &&
+                         !(kind & FILE_ATTRIBUTE_REPARSE_POINT);
+        if (directory) remove_tree(files);
+        /* A program that is still running can keep files. Then the lock stays, too. */
+        bool gone = is_gone(files);
+        if (gone) {
+            SetFileInformationByHandle(lock, FileDispositionInfo, &disposition, sizeof disposition);
+        }
+        CloseHandle(lock);
+        if (gone) RemoveDirectoryW(path);
+    }
+    free(lock_path);
+    free(files);
+}
+
+/* `temporary` ends with a backslash. */
+static void remove_left_sessions(const wchar_t *temporary) {
+    WIN32_FIND_DATAW found;
+    ULONGLONG start = GetTickCount64();
+    wchar_t *pattern = join(temporary, L"runtell-*");
+    HANDLE h = pattern ? FindFirstFileW(pattern, &found) : INVALID_HANDLE_VALUE;
+    free(pattern);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        bool directory = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                         !(found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+        wchar_t *path = directory && is_session_name(found.cFileName)
+                            ? join(temporary, found.cFileName)
+                            : NULL;
+        if (path) remove_if_left(path);
+        free(path);
+    } while (GetTickCount64() - start < CLEANING_MS && FindNextFileW(h, &found));
+    FindClose(h);
+}
+
+/* ---- The session of this run ---- */
+
+static HANDLE make_lock(const wchar_t *path) {
+    DWORD n;
+    HANDLE lock = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    /* If this fails the directory is just never taken for a left one. */
+    if (lock != INVALID_HANDLE_VALUE) WriteFile(lock, lock_text, (DWORD)strlen(lock_text), &n, NULL);
+    return lock;
+}
+
+/* Returns 0 or an error code. */
+static DWORD make_session(rt_session *session, const wchar_t *path, SECURITY_ATTRIBUTES *mine) {
+    if (!CreateDirectoryW(path, mine)) return GetLastError();
+    DWORD code = ERROR_NOT_ENOUGH_MEMORY;
+    wchar_t *files = join(path, files_name);
+    wchar_t *lock_path = join(path, lock_name);
+    session->path = to_utf8(path);
+    session->directory = files ? to_utf8(files) : NULL;
+    if (session->path && session->directory && lock_path) {
+        code = CreateDirectoryW(files, NULL) ? 0 : GetLastError();
+        if (code == 0) session->lock = (intptr_t)make_lock(lock_path);
+    }
+    if (code) {
+        RemoveDirectoryW(path);
+        free(session->directory);
+        free(session->path);
+    }
+    free(lock_path);
+    free(files);
+    return code;
+}
+
+rt_status rt_session_create(rt_session *session, rt_error *err) {
+    static const char what[] = "cannot make a temporary directory";
+    SECURITY_ATTRIBUTES attributes;
+    wchar_t name[64];
+    DWORD code = ERROR_NOT_ENOUGH_MEMORY;
+    if (!only_for_me(&attributes)) return fail_with_code(err, what, GetLastError());
+    wchar_t *temp = malloc(MAX_LONG_PATH * sizeof *temp);
+    wchar_t *base = malloc(MAX_LONG_PATH * sizeof *base);
+    DWORD n = temp && base ? GetTempPathW(MAX_LONG_PATH, temp) : 0;
+    if (n > 0 && n < MAX_LONG_PATH) {
+        n = GetLongPathNameW(temp, base, MAX_LONG_PATH);
+        const wchar_t *parent = n > 0 && n < MAX_LONG_PATH ? base : temp;
+        code = ERROR_ALREADY_EXISTS;
+        for (int i = 0; i < 100 && code == ERROR_ALREADY_EXISTS; i++) {
+            unique_name(name, sizeof name / sizeof *name, session_prefix);
+            wchar_t *path = join(parent, name);
+            code = path ? make_session(session, path, &attributes) : ERROR_NOT_ENOUGH_MEMORY;
+            free(path);
+        }
+        if (code == 0) remove_left_sessions(parent);
+    } else if (temp && base) {
+        code = GetLastError();
+    }
+    free(base);
+    free(temp);
+    LocalFree(attributes.lpSecurityDescriptor);
+    return code == 0 ? RT_OK : fail_with_code(err, what, code);
+}
+
+bool rt_session_remove(rt_session *session) {
+    wchar_t *path = to_wide(session->path);
+    wchar_t *files = to_wide(session->directory);
     bool gone = false;
     /* A process that has just ended can hold its files for another moment. */
-    for (int i = 0; path && i < 20 && !gone; i++) {
+    for (int i = 0; path && files && i < 20 && !gone; i++) {
         if (i) Sleep(25);
-        remove_tree(path);
-        gone = GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES;
+        remove_tree(files);
+        gone = is_gone(files);
     }
+    /* If something is left, the lock stays, so that the next run finds it. */
+    if ((HANDLE)session->lock != INVALID_HANDLE_VALUE) CloseHandle((HANDLE)session->lock);
+    if (gone) remove_tree(path);
+    free(files);
     free(path);
+    free(session->directory);
+    free(session->path);
+    memset(session, 0, sizeof *session);
     return gone;
 }
 

@@ -69,7 +69,7 @@ static rt_status save(rt_output *output, const rt_record *record, rt_error *err)
 static rt_status record_command(const rt_observer *observer, const char *const *argv,
                                 rt_record *record, rt_run_result *result, rt_error *err) {
     char started[32] = "";
-    char *session = NULL;
+    rt_session session;
     char *cwd = rt_current_directory();
     char *library = rt_library_directory();
     rt_paths paths;
@@ -83,13 +83,14 @@ static rt_status record_command(const rt_observer *observer, const char *const *
     rt_status status = RT_OK;
     if (!library) status = rt_fail(err, RT_ERR_IO, 0, "cannot find Runtell's own directory");
     else status = rt_session_create(&session, err);
+    bool has_session = status == RT_OK;
     if (status == RT_OK) {
         rt_header header = {RT_FORMAT_VERSION, RUNTELL_VERSION, rt_os_name(), rt_arch_name(),
                             started, cwd ? cwd : ".", argv}; /* it may have been deleted */
-        status = rt_cleaner_begin(&cleaner, record, &header, &paths, session, library, err);
+        status = rt_cleaner_begin(&cleaner, record, &header, &paths, session.path, library, err);
     }
     if (status == RT_OK) {
-        rt_run_options options = {argv, session, library, false};
+        rt_run_options options = {argv, session.directory, library, false};
         rt_error late = {RT_OK, 0, ""};
         status = observer->run(&options, rt_cleaner_sink(&cleaner), result, err);
         if (status == RT_OK) rt_survive_write_errors();
@@ -98,11 +99,10 @@ static rt_status record_command(const rt_observer *observer, const char *const *
         }
         if (status != RT_OK) rt_record_free(record);
     }
-    if (session && !rt_session_remove(session)) {
-        complain_about_file(session, "cannot delete the temporary directory");
+    if (has_session && !rt_session_remove(&session)) {
+        complain("cannot delete all temporary files, the next run will try again");
     }
     rt_paths_free(&paths);
-    free(session);
     free(library);
     free(cwd);
     return status;
