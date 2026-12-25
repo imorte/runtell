@@ -110,7 +110,7 @@ END
     run go build -o prog .
     started '[^"]*/compile' ''
     started '[^"]*/link' ''
-    has '"op":"rename",.*"to":"[^"]*/project/prog"\|"op":"write","result":"ok","path":"prog"\|"op":"write","result":"ok","path":"[^"]*/project/prog"'
+    has '"op":"\(write\|rename\)","result":"ok",.*/project/prog"'
     hasnot '"type":"gap"'
     # The program has no C library.
     compare ./prog

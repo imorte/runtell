@@ -126,8 +126,8 @@ static int descriptors(void) {
     check(fstatat(d, "f", &st, AT_SYMLINK_NOFOLLOW) == 0, "fstatat");
     check(fstatat(d, "", &st, AT_EMPTY_PATH) == 0, "fstatat itself");
     close(openat(d, "../d/f", O_RDONLY));
-    check(syscall(SYS_faccessat2, d, "f", R_OK, AT_EACCESS) == 0 || errno == ENOSYS || errno == EPERM,
-          "faccessat2");
+    /* Old systems do not have this one. */
+    check(syscall(SYS_faccessat2, d, "f", R_OK, AT_EACCESS) == 0 || errno == ENOSYS, "faccessat2");
     int fd = (int)syscall(SYS_openat2, d, "/f", &how, sizeof how);
     check(fd >= 0, "openat2");
     close(fd);

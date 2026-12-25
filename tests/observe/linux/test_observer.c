@@ -296,7 +296,9 @@ static void copy_actor(const char *name, mode_t mode) {
     in_scene(to, sizeof to, name);
     int in = open(from, O_RDONLY), copy = open(to, O_WRONLY | O_CREAT, 0700);
     check(in >= 0 && copy >= 0, "open");
-    while ((n = read(in, buffer, sizeof buffer)) > 0) check(write(copy, buffer, (size_t)n) == n, to);
+    while ((n = read(in, buffer, sizeof buffer)) > 0) {
+        check(write(copy, buffer, (size_t)n) == n, to);
+    }
     close(in);
     close(copy);
     check(chmod(to, mode) == 0, "chmod");
