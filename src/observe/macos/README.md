@@ -1,0 +1,99 @@
+# Watching a command on macOS
+
+Works without special rights and with System Integrity Protection on. Built for macOS 11
+and newer on Apple silicon and Intel; so far tested on Apple silicon with macOS 26 and 27,
+Intel programs only under Rosetta.
+
+## How it works
+
+Runtell starts the command with `DYLD_INSERT_LIBRARIES`, so that dyld loads
+`runtell-observe.dylib` into it. The library replaces the functions of libc that take a
+path or start a program with ones that call the original and then report. It passes
+itself on to every program that is started from there.
+
+Events go to memory-mapped files in the session directory, see `../common/segment.h`.
+When the command has ended, Runtell reads them, sorts them and works out which reports
+belong together: a start, for one, is reported by the parent and by the new program.
+
+macOS does not load libraries into its own programs. The ones that matter are shells,
+because they start other programs, and `env`. When one of them is needed for the first
+time in a run, Runtell copies it into the session directory, gives the copy an ad hoc
+signature and tries it out. The copy is the same program without the protection; it gets
+exactly the arguments and the `argv[0]` that the original would have got, and events name
+the original. If anything about this fails, the original runs and a gap says so.
+
+| File | What it does |
+| --- | --- |
+| `observe.c` | Runtell's side: starts the command, waits, reports |
+| `requests.c` | Waits for signals, ends of processes and requests from observed programs |
+| `signals.c` | Decides which signals to pass on |
+| `timeline.c` | Makes one series of events out of all reports |
+| `plan.c` | Decides how to start a program so that it can be observed |
+| `program.c` | Reads from a file whether our library can be loaded into it |
+| `copy.c`, `copy_make.c` | Copies of system tools |
+| `support.c`, `channel.h` | Used by Runtell and the library |
+| `library/` | The library: setup, files, processes, `syscall()` |
+
+## What is reported
+
+- Paths are absolute, but otherwise as the program wrote them: `..` and symbolic links
+  stay. For a script the path is the script, not the interpreter.
+- A fork that does nothing but start another program is not reported by itself. Any other
+  fork is a process with the path and the arguments of its parent.
+- Opening for reading and writing is a `write` and a `read`. Changing a file by its path
+  (`chmod`, `chown`, `utimes`, extended attributes) is `write`, and so is a new link or
+  clone.
+- `chdir` is reported only if it fails. A failed attempt to start a program is a `probe`.
+- Changes through a descriptor that is already open are not reported again.
+- Libraries of macOS itself come out of a shared cache, not out of files, and are left out.
+
+## Processes that outlive the command
+
+Runtell waits up to 0.2 seconds for them. Then it reports a `running` gap for each one
+and returns. They keep running, without being recorded.
+
+## Gaps
+
+| Reason | When |
+| --- | --- |
+| `protected` | A program of macOS other than those above, one with the hardened runtime or library validation and without an exception for it, or one with special rights |
+| `arch` | A program for an architecture that the library was not built for |
+| `static` | A program that does not use dyld |
+| `inject` | The library should have loaded but did not report, for example because a sandbox keeps the program away from the session directory |
+| `dropped` | An event could not be written or read; the program is in a directory whose path is longer than 1024 bytes; it used a rare call through `syscall()` |
+| `running` | The process outlived the command |
+
+## Limits
+
+- A system call that a program makes with its own machine code, not through libc, is
+  missed **without a gap**. Apple does not support this and hardly anything does it; Go
+  has used libc since 1.12.
+- Programs of macOS such as `cat`, `make` or `xargs` are reported, but neither their files
+  nor what they start. A gap says so every time.
+- `zsh` belongs to them on systems where it takes part in the policy for scripts. Before
+  it runs a file without `#!`, it asks macOS for permission, and macOS refuses that to a
+  copy. So the original runs. `sh`, `bash`, `dash`, `ksh`, `csh` and `tcsh` do not ask.
+- `env` is not copied if the program it starts can be observed: `#!/usr/bin/env node` is
+  too common to wait for a copy. It gets two more variables to pass on, and a gap for its
+  own search in `PATH`.
+- What a program does before its libraries are set up is not recorded, except for the
+  libraries themselves.
+
+## What is different for the command
+
+- **Time.** The first use of each shell in a run takes about 0.1 seconds longer, because
+  macOS examines the new copy. After that, a start costs a few milliseconds.
+- **Visible traces.** Our variables are taken out of the environment before the program
+  begins, but `ps -E` still shows them, and tools that look up the file of a running shell,
+  like `lsof`, find the copy.
+- **Identity.** A copied shell is not a part of macOS any more. Whatever asks for that,
+  as the policy for scripts does, gets a different answer. A tool that is known to ask is
+  not copied.
+- There is one more process in the group of the command, see below.
+
+## Signals
+
+Ctrl+C, or a signal to the whole process group, reaches the command without our help. A
+signal sent to Runtell alone is passed on. To tell the two apart, a small process in the
+same group counts the signals that it gets: if it got the same one, so did the command.
+When the command is stopped with Ctrl+Z, Runtell stops as well, so that the shell notices.
