@@ -28,8 +28,13 @@ Every pull request is tested on Linux, macOS and Windows.
 | `src/core/` | Reading and writing records, cleaning paths, the summary |
 | `src/diff/` | Comparing two records |
 | `src/observe/<system>/` | Watching a command on one system |
+| `src/observe/common/` | How a library inside an observed program passes events on |
 | `src/cli/` | Commands and options |
 | `tests/fixtures/` | Example records |
+| `tests/unit/` | Tests of the core |
+| `tests/observe/<system>/` | Tests of one observer |
+| `tests/probes/`, `tests/e2e/` | Programs with known behaviour, and tests of the whole |
+| `tests/tools/observe.c` | Runs an observer on its own and saves the raw events |
 
 Observers only report events. The summary and the diff only read records. Neither
 knows about the other, so they can be worked on separately. Changes in
@@ -37,7 +42,8 @@ knows about the other, so they can be worked on separately. Changes in
 
 Each `src/observe/<system>/` has a `CMakeLists.txt` that defines the `runtell_observe`
 library with `rt_observer_native()`. Until it exists, the build uses
-`src/observe/unsupported.c`.
+`src/observe/unsupported.c`. Libraries that are loaded into other programs are built
+into `RUNTELL_LIBRARY_DIR` and installed to `lib/runtell`.
 
 ## Rules
 

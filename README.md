@@ -26,7 +26,7 @@ a program that wants to hide can.
 ```sh
 cmake -B build
 cmake --build build
-./build/runtell --help
+./build/bin/runtell --help
 ```
 
 ## More

@@ -23,6 +23,8 @@ if(MSVC)
   endif()
 else()
   target_compile_options(runtell_options INTERFACE -Wall -Wextra -Wshadow -Wstrict-prototypes)
+  # Without this -std=c11 hides everything in the system headers beyond ISO C.
+  target_compile_definitions(runtell_options INTERFACE _GNU_SOURCE)
   if(RUNTELL_WERROR)
     target_compile_options(runtell_options INTERFACE -Werror)
   endif()
@@ -42,6 +44,19 @@ add_library(runtell_core STATIC
   src/core/record.c)
 target_link_libraries(runtell_core PUBLIC runtell_options)
 
+# The program looks for the libraries it loads into other programs in
+# ../lib/runtell, both here and once installed. $<1:> keeps Visual Studio from
+# adding a directory per configuration.
+set(RUNTELL_BIN_DIR ${PROJECT_BINARY_DIR}/bin$<1:>)
+set(RUNTELL_LIBRARY_DIR ${PROJECT_BINARY_DIR}/lib/runtell$<1:>)
+
+# segment_write.c is also compiled into the libraries loaded into other programs.
+add_library(runtell_segment STATIC
+  src/observe/common/segment_read.c
+  src/observe/common/segment_write.c)
+target_include_directories(runtell_segment PUBLIC src/observe/common)
+target_link_libraries(runtell_segment PUBLIC runtell_core)
+
 # Each system has its own directory, which defines the runtell_observe library.
 if(APPLE)
   set(observer src/observe/macos)
@@ -60,6 +75,7 @@ endif()
 add_executable(runtell src/cli/main.c)
 target_link_libraries(runtell PRIVATE runtell_core runtell_observe)
 target_compile_definitions(runtell PRIVATE RUNTELL_VERSION="${PROJECT_VERSION}")
+set_target_properties(runtell PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RUNTELL_BIN_DIR})
 if(MSVC)
   target_sources(runtell PRIVATE src/cli/runtell.manifest)
 endif()
