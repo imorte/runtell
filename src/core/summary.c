@@ -439,7 +439,8 @@ static void show_rest(summary *s) {
         env += s->record->events[i].type == RT_EVENT_ENV;
     }
     if (!s->options->all &&
-        s->system_files + s->cache_read + s->cache_written + s->not_found + s->listed + s->checked) {
+        (s->system_files || s->cache_read || s->cache_written || s->not_found || s->listed ||
+         s->checked)) {
         heading(s, "Left out (--all shows everything)");
         add_rest(s, &first, s->system_files, "system file", NULL);
         add_rest(s, &first, s->cache_written, "cache file changed", "cache files changed");

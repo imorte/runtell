@@ -15,8 +15,8 @@ const char *rt_os_name(void);
 const char *rt_arch_name(void);
 
 /*
- * The current directory, or NULL if it has none. This and the other strings here are UTF-8 and freed by
- * the caller.
+ * The current directory, or NULL if it has none. This and the other strings here are UTF-8
+ * and freed by the caller.
  */
 char *rt_current_directory(void);
 

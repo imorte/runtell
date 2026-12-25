@@ -175,7 +175,7 @@ static const char *end_of_bot_token(const char *p, const char *end, size_t *pref
     if (at - digits < (named ? 3 : 6) || at == end || *at != ':') return NULL;
     const char *secret = ++at;
     while (at < end && (is_alnum(*at) || *at == '_' || *at == '-')) at++;
-    /* Short ones are consumed too seldom to matter, and "1234567:80" is not a token. */
+    /* "1234567:80" is not a token. */
     if (at == secret || (!named && at - secret < 30)) return NULL;
     *prefix = (size_t)(secret - p);
     return at;
@@ -357,7 +357,9 @@ static const char *mask_url_login(scan *s, const char *scheme_end, const char *p
     const char *host_end = p;
     const char *at = NULL;
     const char *colon = NULL;
-    for (; host_end < s->end && !is_space(*host_end) && !strchr("/\\?#\"'", *host_end); host_end++) {
+    const char *word_end = p;
+    while (word_end < s->end && !is_space(*word_end) && !strchr("/\\?#\"'", *word_end)) word_end++;
+    for (; host_end < word_end; host_end++) {
         if (*host_end == '@') at = host_end;
         if (*host_end == ':' && !colon) colon = host_end;
     }
@@ -523,7 +525,8 @@ static void learn_from_word(scan *s, const char *p, const char *end) {
         state->tool->flags & TAKES_LOGIN) {
         state->next = RT_NEXT_ARGUMENTS;
     }
-    if (rt_same_word(p, end, "passwd") && state->tool && strcmp(state->tool->name, "openssl") == 0) {
+    bool openssl = state->tool && strcmp(state->tool->name, "openssl") == 0;
+    if (openssl && rt_same_word(p, end, "passwd")) {
         state->next = RT_NEXT_ARGUMENTS;
     }
     if (state->next == RT_NEXT_PLAIN && (whole || state->setting) &&
@@ -611,9 +614,7 @@ static const char *mask_assignment(scan *s, const char *p, const char *name_end)
     }
     if (q == s->end || (*q != '=' && *q != ':')) return NULL;
     bool colon = *q == ':';
-    if (colon && s->end - q > 1 && (q[1] == ':' || (q[1] == '/' && s->end - q > 2 && q[2] == '/'))) {
-        return NULL; /* Token::new, token://host */
-    }
+    if (colon && (starts_with(q, "::") || starts_with(q, "://"))) return NULL; /* Token::new */
     q++;
     if (q < s->end && *q == '=') { /* := and == */
         colon = false;

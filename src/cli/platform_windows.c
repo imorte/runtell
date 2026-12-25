@@ -246,9 +246,9 @@ static bool is_mine(const wchar_t *path) {
     PSECURITY_DESCRIPTOR descriptor = NULL;
     PSID owner = NULL;
     if (!get_user(&user)) return false;
-    bool mine = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL,
-                                      NULL, NULL, &descriptor) == ERROR_SUCCESS &&
-                owner && EqualSid(owner, user.user.User.Sid);
+    DWORD code = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner,
+                                       NULL, NULL, NULL, &descriptor);
+    bool mine = code == ERROR_SUCCESS && owner && EqualSid(owner, user.user.User.Sid);
     LocalFree(descriptor);
     return mine;
 }
@@ -322,10 +322,12 @@ static void remove_left_sessions(const wchar_t *temporary) {
 /* ---- The session of this run ---- */
 
 static HANDLE make_lock(const wchar_t *path) {
-    DWORD n;
-    HANDLE lock = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    const DWORD size = (DWORD)strlen(lock_text);
+    DWORD written;
+    HANDLE lock = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
+                              NULL);
     /* If this fails the directory is just never taken for a left one. */
-    if (lock != INVALID_HANDLE_VALUE) WriteFile(lock, lock_text, (DWORD)strlen(lock_text), &n, NULL);
+    if (lock != INVALID_HANDLE_VALUE) WriteFile(lock, lock_text, size, &written, NULL);
     return lock;
 }
 

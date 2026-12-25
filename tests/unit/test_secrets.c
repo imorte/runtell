@@ -59,7 +59,8 @@ static void test_options(void) {
 static void test_harmless(void) {
     EXPECT("curl | --key | file.pem | x", "curl", "--key", "file.pem", "x");
     EXPECT("--key | /home/me/keys/Server1.key", "--key", "/home/me/keys/Server1.key");
-    EXPECT("--key | *** | --key=***", "--key", "0123456789abcdef0123", "--key=Ab1/0123456789abcdef");
+    EXPECT("--key | *** | --key=***", "--key", "0123456789abcdef0123",
+           "--key=Ab1/0123456789abcdef");
     EXPECT("sort | --key | 2 | --key=2,3", "sort", "--key", "2", "--key=2,3");
     EXPECT("--num-tokens | 5 | --max-tokens=100 | --tokens | ***", "--num-tokens", "5",
            "--max-tokens=100", "--tokens", "5a");
@@ -87,7 +88,8 @@ static void test_words(void) {
            "configure", "set", "aws_secret_access_key", "abc", "--profile", "x");
     EXPECT("npm | config | set | //registry.npmjs.org/:_authToken | ***", "npm", "config", "set",
            "//registry.npmjs.org/:_authToken", "abc");
-    EXPECT("npm | config | set | //r/:_authToken=***", "npm", "config", "set", "//r/:_authToken=abc");
+    EXPECT("npm | config | set | //r/:_authToken=***", "npm", "config", "set",
+           "//r/:_authToken=abc");
     EXPECT("poetry | config | pypi-token.pypi | ***", "poetry", "config", "pypi-token.pypi", "abc");
     EXPECT("setx | API_TOKEN | ***", "setx", "API_TOKEN", "abc");
     EXPECT("x | password | *** | y", "x", "password", "hunter2", "y");
@@ -225,7 +227,8 @@ static void test_known_tokens(void) {
     EXPECT("x=ghp_***,y", "x=ghp_0123456789abcdefghij,y");
     EXPECT("sudo | -u | ghp_***", "sudo", "-u", "ghp_0123456789abcdefghij");
     EXPECT("AKIA*** eyJ***", "AKIA0123456789ABCDEF eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc-_1");
-    EXPECT("https://hooks.slack.com/services/***", "https://hooks.slack.com/services/T0/B0/abcdef0");
+    EXPECT("https://hooks.slack.com/services/***",
+           "https://hooks.slack.com/services/T0/B0/abcdef0");
     EXPECT("-----BEGIN PRIVATE KEY-----***", "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END");
     EXPECT("https://api.telegram.org/bot123456:***/sendMessage",
            "https://api.telegram.org/bot123456:AAE-x_y/sendMessage");
@@ -262,7 +265,8 @@ static void test_strings(void) {
     STRING("/w/user:pw@host:21/a", "/w/user:***@host:21/a");
     STRING("/w/https:/x/?token=pw&a=1", "/w/https:/x/?token=***&a=1");
     STRING("/w/ghp_0123456789abcdefghij/x", "/w/ghp_***/x");
-    STRING("/w/https:/api.telegram.org/bot123456:abc/x", "/w/https:/api.telegram.org/bot123456:***/x");
+    STRING("/w/https:/api.telegram.org/bot123456:abc/x",
+           "/w/https:/api.telegram.org/bot123456:***/x");
     STRING("cannot start 'https://user:pw@host/x y': no such file",
            "cannot start 'https://user:***@host/x y': no such file");
     STRING("DB_PASSWORD=pw: command not found", "DB_PASSWORD=*** command not found");
@@ -283,7 +287,8 @@ static void test_strings(void) {
  */
 static void test_speed(void) {
     static const char *const pieces[] = {
-        "ab://", "ab://b:c/", "ab://b:c@", "https://b:c/", "a://", "https:/", "sk-",  "npm_",    "npm_=",  "\"",
+        "ab://", "ab://b:c/", "ab://b:c@", "https://b:c/", "a://", "https:/",
+        "sk-",  "npm_",    "npm_=",  "\"",
         "'",     "\"'",      "\\\"",    "a=",      "a:",   "a: ",     "a ",     "-",
         "-u ",   "password ", "token: ", "token:",  "key=", "\"key\":", "{\"a\":", "-----BEGIN ",
         "eyJ",   "bot123:",  "123456:",  "@",       "a@",   "a:b@c ",  "PASSWORD '", "set ",
