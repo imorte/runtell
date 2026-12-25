@@ -408,9 +408,9 @@ static void test_every_call(void) {
         expect_count(1, line);
     }
     /* Not every disk supports this one. */
-    if (count_events("1 write ok all/protected") + count_events("1 write error all/protected") != 1) {
-        fail("open_dprotected_np was not seen");
-    }
+    size_t protected = count_events("1 write ok all/protected");
+    protected += count_events("1 write error all/protected");
+    if (protected != 1) fail("open_dprotected_np was seen %zu times", protected);
     expect_count(3, "1 write ok all/setxattr"); /* made, set, removed */
     expect_count(2, "1 probe ok all/setxattr");
     expect_count(1, "1 probe ok all/setattrlist");
