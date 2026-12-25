@@ -35,8 +35,11 @@ bool rt_queue_make_load(rt_queue *q, uint64_t position);
  */
 void rt_queue_flush(rt_queue *q, uint64_t time_us, bool wait);
 
-/* The last thing in the stream: the tracer has nothing more to say. */
-void rt_queue_finish(rt_queue *q);
+/*
+ * The last thing in the stream: the tracer has nothing more to say. `stays` tells
+ * that it will not end now, because some programs are still running.
+ */
+void rt_queue_finish(rt_queue *q, bool stays);
 
 /* ---- The other end ---- */
 
@@ -45,6 +48,7 @@ typedef struct rt_stream {
     size_t size;
     size_t capacity;
     bool finished; /* rt_queue_finish was called at the other end */
+    bool stays;    /* with this */
 } rt_stream;
 
 typedef enum rt_stream_state { RT_STREAM_OPEN, RT_STREAM_CLOSED, RT_STREAM_NOMEM } rt_stream_state;

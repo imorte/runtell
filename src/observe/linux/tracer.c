@@ -84,8 +84,12 @@ static void finish(session *s) {
     rt_tracer *t = &s->t;
     if (s->quiet) return;
     s->quiet = true;
+    bool stays = false;
     for (size_t i = 0; i < RT_BUCKETS; i++) {
-        for (rt_process *p = t->tasks.processes[i]; p; p = p->next) rt_follow_abandon(t, p);
+        for (rt_process *p = t->tasks.processes[i]; p; p = p->next) {
+            rt_follow_abandon(t, p);
+            stays = true;
+        }
     }
     if (t->queue.dropped) {
         rt_event e = {.type = RT_EVENT_GAP, .proc = (uint64_t)t->command};
@@ -94,7 +98,7 @@ static void finish(session *s) {
         e.u.gap.lost = RT_LOST_ALL;
         rt_queue_event(&t->queue, &e);
     }
-    rt_queue_finish(&t->queue);
+    rt_queue_finish(&t->queue, stays);
     close(t->queue.fd);
     set_timer(s, false);
 }
@@ -219,15 +223,13 @@ static bool get_call(pid_t tid, struct ptrace_syscall_info *info) {
 /* The program is about to make one of our calls. */
 static void enter(session *s, pid_t tid) {
     struct ptrace_syscall_info info;
-    unsigned long id = 0;
     long how = PTRACE_CONT;
-    if (trace(PTRACE_GETEVENTMSG, tid, 0, &id) != 0) return;
-    const rt_call *call = rt_call_by_id((unsigned)id);
-    if (call && call->kind == RT_CALL_CLONE) {
-        clear_untraced(tid);
-    } else if (call && !s->quiet) {
-        rt_task *task = find_task(s, tid);
-        if (task && get_call(tid, &info) && info.op == PTRACE_SYSCALL_INFO_SECCOMP) {
+    if (get_call(tid, &info) && info.op == PTRACE_SYSCALL_INFO_SECCOMP) {
+        const rt_call *call = rt_call_by_id(info.seccomp.ret_data);
+        rt_task *task = s->quiet ? NULL : find_task(s, tid);
+        if (call && call->kind == RT_CALL_CLONE) {
+            clear_untraced(tid);
+        } else if (call && task) {
             uint64_t args[6];
             for (size_t i = 0; i < 6; i++) args[i] = info.seccomp.args[i];
             if (rt_follow_enter(&s->t, task, call, args)) how = PTRACE_SYSCALL;

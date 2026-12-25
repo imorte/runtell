@@ -199,15 +199,15 @@ static bool start_command(run *r, int *error) {
 }
 
 static void stop_listening(run *r, rt_stream *stream) {
-    /* If programs are left running, the tracer stays with them. */
     close_fd(&r->events);
+    if (!stream->stays) wait_for(r->tracer, NULL);
     free(stream->data);
     stream->data = NULL;
 }
 
 static void observe(run *r) {
     pid_t command = r->command;
-    rt_stream stream = {NULL, 0, 0, false};
+    rt_stream stream = {NULL, 0, 0, false, false};
     while (r->command || r->events >= 0) {
         struct pollfd fds[2] = {{r->signals, POLLIN, 0}, {r->events, POLLIN, 0}};
         if (poll(fds, 2, -1) < 0) continue;

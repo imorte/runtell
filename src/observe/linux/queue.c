@@ -155,9 +155,9 @@ void rt_queue_flush(rt_queue *q, uint64_t time_us, bool wait) {
     }
 }
 
-void rt_queue_finish(rt_queue *q) {
+void rt_queue_finish(rt_queue *q, bool stays) {
     if (q->broken) return;
-    head h = {0, FINISHED, 0, 0, 0, 0, 0};
+    head h = {0, FINISHED, 0, 0, 0, stays, 0};
     put(q, h, NULL, NULL, NULL);
     rt_queue_flush(q, UINT64_MAX, true);
 }
@@ -226,6 +226,7 @@ rt_stream_state rt_stream_read(rt_stream *s, int fd, rt_sink sink) {
         if (h.size > s->size - used) break;
         if (h.type == FINISHED) {
             s->finished = true;
+            s->stays = h.a;
         } else if (!pass_on(&h, s->data + used + sizeof h, h.size - sizeof h, sink)) {
             return RT_STREAM_NOMEM;
         }

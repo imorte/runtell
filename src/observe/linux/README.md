@@ -1,0 +1,82 @@
+# Watching a command on Linux
+
+Works on x86_64 and arm64 with Linux 5.3 or newer. Older systems, and systems that do
+not allow `ptrace`, run the command as usual and report one gap for everything.
+
+## How it works
+
+Before the command starts, it installs a seccomp filter. The filter stops the program
+at the system calls listed in `calls.c` and lets all others run at full speed. At each
+stop a tracer, attached with `ptrace`, reads the arguments and the result and reports
+an event. Static programs and direct system calls are seen like all others.
+
+There are three processes:
+
+```
+runtell ── tracer       reports events to runtell through a pipe
+      └─── the command
+```
+
+The tracer is separate because a filter can never be removed again, and without a
+tracer the calls it stops at fail. The tracer therefore stays until the last observed
+program has ended, even if Runtell is killed.
+
+| File | What it does |
+| --- | --- |
+| `observer.c` | Runtell's side: starts the others, passes on events and signals |
+| `command.c` | Finds the command and starts it |
+| `calls.c` | The list of system calls and the filter |
+| `tracer.c` | Handles stops, processes, threads and signals |
+| `follow.c` | Turns calls into events |
+| `remote.c` | Reads memory and `/proc` of observed processes |
+| `tasks.c`, `queue.c` | Known processes and threads; events on their way to Runtell |
+
+## What is reported
+
+- Paths are absolute, but otherwise as the program wrote them: `..` and symbolic links
+  stay. The path of a program is the file that really runs: `/usr/bin/dash`, not
+  `/bin/sh`. For a script it is the interpreter, and `argv` contains the script.
+- A process that was forked is reported when it does something itself. Usually it starts
+  another program right away, and only that one is reported.
+- Opening a directory is `list`. Changing a file by its path (`chmod`, `chown`,
+  `utimensat`, extended attributes, links) is `write`. A second name for a file is a
+  `probe` of the old one and a `write` of the new one.
+- `chdir` is reported only if it fails. A failed attempt to start a program is a `probe`.
+- Changes through a descriptor that is already open are not reported again. Mounting is
+  not reported.
+- `argv` is cut after 1 MiB.
+
+## Processes that outlive the command
+
+Runtell waits up to 0.2 seconds for them. Then it reports a `dropped` gap for each one
+and returns. They keep running, with the tracer in the background.
+
+## Gaps
+
+| Reason | When |
+| --- | --- |
+| `trace` | `ptrace` or seccomp is not available; io_uring is used to open files; the program wanted to trace another one |
+| `arch` | A 32-bit program. Its files are not seen, the programs it starts are |
+| `protected` | A program with special rights, see below, or one whose memory may not be read |
+| `dropped` | The process outlived the command, or memory ran out |
+
+## What is different for the command
+
+- **Special rights.** Linux does not give a traced program the rights of its file, so
+  `sudo`, `su` or `ping` would fail. If the command itself is such a program, it runs
+  without being observed. If it is started further down, it fails as it would under
+  `strace`, and a gap says why. As root nothing changes.
+- **Tracing.** A process can have only one tracer. `strace`, `gdb` and the leak check of
+  AddressSanitizer get "Operation not permitted" when they try.
+- **Visible traces.** `/proc/self/status` shows a tracer, a seccomp filter and, unless
+  Runtell runs as root with all rights, `NoNewPrivs: 1`.
+- **Signals.** The same ones arrive. But one that the program ignores can interrupt a
+  waiting `epoll_wait` or `poll` with `EINTR`, as under `strace`.
+- If the tracer itself is killed, file access in the observed programs fails with
+  `ENOSYS`.
+- A child started with `clone3` and `CLONE_UNTRACED` is not observed, and its file
+  access fails the same way. With `clone` the flag is taken away.
+
+Ctrl+C reaches the command and Runtell, which only takes note. A signal sent to Runtell
+alone is passed on. When the command is stopped with Ctrl+Z, Runtell stops as well, so
+that the shell notices.
