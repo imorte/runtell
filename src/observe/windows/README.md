@@ -1,0 +1,112 @@
+# Watching a command on Windows
+
+Works on x64 for 64-bit and 32-bit programs. It is tested on Windows Server 2025; Windows
+10 and 11 should work too but have not been tried. On ARM64 the command runs as usual, and
+one gap says that nothing was seen.
+
+## How it works
+
+The command is created suspended. Before it runs, Runtell adds a library of its own to the
+list of libraries that the program needs, so Windows loads it first. The library hooks the
+functions of `ntdll.dll` that open files and create processes, with the help of
+[Detours](https://github.com/microsoft/Detours), and does the same to every process that
+the program starts.
+
+```
+runtell ──── the command        with runtell64.dll
+   │              └─── a child  with runtell64.dll or runtell32.dll
+   └─ session directory ─┘      every process writes its events there
+```
+
+Each process writes to files of its own that are mapped into memory, called segments.
+Runtell reads them when the command has ended. A segment is 1 MiB as long as the process
+runs, then the unused part is given back.
+
+All processes are in a job object. Through it Windows tells Runtell how each one ended,
+even if it crashed or was killed.
+
+| File | What it does |
+| --- | --- |
+| `observer.c` | Runtell's side: starts the command, waits, puts the events together |
+| `command.c` | Finds the command and builds its command line |
+| `shared/child.c` | What happens to every new process before it runs |
+| `shared/log.c` | Writing to segments |
+| `shared/nt.c`, `shared/text.c` | Functions of `ntdll.dll`; UTF-8 and command lines |
+| `library/main.c` | Start of the library inside a program |
+| `library/files.c`, `library/paths.c` | Hooks for files; from the names Windows uses to paths |
+| `library/processes.c` | Hooks for the start and end of processes |
+| `library/services.c` | Notices programs that are started by somebody else |
+| `library/modules.c` | Reports libraries, and hooks those that are loaded later |
+| `library/inject.c`, `library/import32.c` | Get the library into a new process |
+
+## What is reported
+
+- Paths are absolute, but otherwise as the program wrote them: links and short names like
+  `PROGRA~1` stay.
+- Pipes, consoles and devices such as `NUL` are not files and are not reported.
+- `CopyFile` is a `read` of one file and a `write` of the other.
+- A batch file is run by `cmd.exe`, so that is the program that is reported.
+
+## Processes that outlive the command
+
+Runtell waits up to 0.2 seconds for them. Then it reports a `running` gap for each one and
+returns. They keep running with the library in them, but it takes no more disk space and
+does not follow new processes once Runtell has gone.
+
+The same happens if Runtell is killed. The session directory then stays behind and can be
+deleted at once. Older versions of Windows may refuse that until the command has ended.
+
+## Gaps
+
+| Reason | When |
+| --- | --- |
+| `protected` | The program lets in only libraries signed by Microsoft, as parts of browsers do; it may not read our library; or Windows does not let us into it |
+| `protected`, only children lost | The program asked somebody else to start something, see below |
+| `arch` | There is no library for this processor |
+| `inject` | The library did not start for another reason, or could not hook everything |
+| `running` | The process outlived the command |
+| `dropped` | The disk or memory was full, or a segment could not be read |
+
+A program that is started by a service is not a child of the one that asked for it, and
+Runtell cannot follow it. It notices these requests and reports a gap for the program that
+made them:
+
+- `ShellExecute` when it did not create a process itself: "Run as administrator", apps such
+  as Settings, documents that open in a program that is running already;
+- starting a service, for example with `sc start`;
+- calling a method of WMI, for example `Win32_Process.Create`;
+- loading `taskschd.dll`, as `schtasks` and most programs that use the Task Scheduler do;
+- starting `wsl.exe` or the `bash.exe` of WSL, or loading `wslapi.dll`.
+
+The last two are reported even if the program only asks for information.
+
+## Limits
+
+These are not seen, and **no gap says so**:
+
+- Programs started by a server that the command only talks to: other COM servers, such as
+  Explorer or Office when a script controls them; a Docker daemon; build servers like those
+  of MSBuild or Gradle if they were running before.
+- What a program does with system calls of its own instead of the functions of `ntdll.dll`.
+- Changes through a handle that is open already or came from another process.
+- What happens before the library starts: the program file and the libraries it needs are
+  reported as loaded, but not in which places Windows looked for them.
+- A nested Runtell has not been tried.
+
+These lead to a gap that could be avoided:
+
+- The path of our library must be ASCII. If it is not, its short name is used, but some
+  disks have none. Then nothing is seen.
+- The other architecture (32-bit programs for a 64-bit Runtell) needs a build with Visual
+  Studio.
+
+## What is different for the command
+
+- The library is in the list of modules of every process, and the first bytes of the hooked
+  functions are changed. Programs that check themselves may object.
+- The command is in a job object. It has no limits, and a process may leave it, but Windows
+  tells a program that it is in one.
+- Processes start more slowly, by about 15 to 20 ms each.
+- While it runs, a process takes at least 1 MiB in the temporary directory.
+
+Ctrl+C and Ctrl+Break reach the command, and Runtell stays to report.
