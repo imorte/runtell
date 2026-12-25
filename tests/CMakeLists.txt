@@ -3,7 +3,7 @@ target_link_libraries(test_record PRIVATE runtell_core)
 target_include_directories(test_record PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 add_test(NAME record COMMAND test_record ${CMAKE_CURRENT_SOURCE_DIR}/fixtures)
 
-foreach(name secrets paths clean classify summary)
+foreach(name secrets paths clean classify tree summary)
   add_executable(test_${name} unit/test_${name}.c)
   target_link_libraries(test_${name} PRIVATE runtell_core)
   target_include_directories(test_${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
@@ -12,6 +12,7 @@ add_test(NAME secrets COMMAND test_secrets)
 add_test(NAME paths COMMAND test_paths)
 add_test(NAME clean COMMAND test_clean)
 add_test(NAME classify COMMAND test_classify)
+add_test(NAME tree COMMAND test_tree)
 # To accept a new look of the summary, run test_summary with --update at the end.
 add_test(NAME summary COMMAND test_summary
   ${CMAKE_CURRENT_SOURCE_DIR}/fixtures ${CMAKE_CURRENT_SOURCE_DIR}/unit/summary)

@@ -72,13 +72,12 @@ static rt_status record_command(const rt_observer *observer, const char *const *
     if (utc) strftime(started, sizeof started, "%Y-%m-%dT%H:%M:%SZ", utc);
 
     rt_status status = RT_OK;
-    if (!cwd) status = rt_fail(err, RT_ERR_IO, 0, "cannot tell the current directory");
-    else if (!library) status = rt_fail(err, RT_ERR_IO, 0, "cannot find Runtell's own directory");
+    if (!library) status = rt_fail(err, RT_ERR_IO, 0, "cannot find Runtell's own directory");
     else status = rt_session_create(&session, err);
 
     if (status == RT_OK) {
         rt_header header = {RT_FORMAT_VERSION, RUNTELL_VERSION, rt_os_name(), rt_arch_name(),
-                            started, cwd, argv};
+                            started, cwd ? cwd : ".", argv}; /* it may have been deleted */
         rt_run_options options = {argv, session, library, false};
         rt_run_result result = {0, 0};
         rt_cleaner cleaner;
