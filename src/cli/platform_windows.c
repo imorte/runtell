@@ -1,0 +1,344 @@
+#include "platform.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <io.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <sddl.h>
+
+const char *rt_os_name(void) {
+    return "windows";
+}
+
+const char *rt_arch_name(void) {
+#if defined(_M_ARM64)
+    return "arm64";
+#elif defined(_M_X64) || defined(__x86_64__)
+    return "x86_64";
+#else
+    return "other";
+#endif
+}
+
+/* ---- Strings ---- */
+
+#define MAX_LONG_PATH 32768
+
+static char *to_utf8(const wchar_t *wide) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
+    char *text = n > 0 ? malloc((size_t)n) : NULL;
+    if (text) WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, n, NULL, NULL);
+    return text;
+}
+
+static wchar_t *to_wide(const char *text) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+    wchar_t *wide = n > 0 ? malloc((size_t)n * sizeof *wide) : NULL;
+    if (wide) MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, n);
+    return wide;
+}
+
+/* Returns `a` followed by `b`. */
+static wchar_t *join(const wchar_t *a, const wchar_t *b) {
+    size_t n = wcslen(a) + wcslen(b) + 1;
+    wchar_t *both = malloc(n * sizeof *both);
+    if (both) {
+        wcscpy(both, a);
+        wcscat(both, b);
+    }
+    return both;
+}
+
+static rt_status fail_with_code(rt_error *err, const char *what, DWORD code) {
+    char reason[160] = "";
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code,
+                             0, reason, sizeof reason, NULL);
+    while (n > 0 && (reason[n - 1] == '\n' || reason[n - 1] == '\r')) reason[--n] = '\0';
+    return rt_fail(err, RT_ERR_IO, 0, "%s: %s", what, n ? reason : "unknown error");
+}
+
+/* ---- Directories ---- */
+
+char *rt_current_directory(void) {
+    wchar_t *path = malloc(MAX_LONG_PATH * sizeof *path);
+    DWORD n = path ? GetCurrentDirectoryW(MAX_LONG_PATH, path) : 0;
+    char *text = n > 0 && n < MAX_LONG_PATH ? to_utf8(path) : NULL;
+    free(path);
+    return text;
+}
+
+static void add_wide(rt_paths *paths, rt_place place, const wchar_t *directory) {
+    char *text = to_utf8(directory);
+    if (text) rt_paths_add(paths, place, text);
+    free(text);
+}
+
+/* %TEMP% is often a short name such as C:\Users\RUNNER~1, and programs report either. */
+static void add_place(rt_paths *paths, rt_place place, const wchar_t *directory) {
+    wchar_t *other = malloc(MAX_LONG_PATH * sizeof *other);
+    if (directory[0] && other) {
+        add_wide(paths, place, directory);
+        DWORD n = GetLongPathNameW(directory, other, MAX_LONG_PATH);
+        if (n > 0 && n < MAX_LONG_PATH && _wcsicmp(other, directory) != 0) {
+            add_wide(paths, place, other);
+        }
+        HANDLE h = CreateFileW(directory, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            n = GetFinalPathNameByHandleW(h, other, MAX_LONG_PATH, FILE_NAME_NORMALIZED);
+            if (n > 0 && n < MAX_LONG_PATH) add_wide(paths, place, other);
+            CloseHandle(h);
+        }
+    }
+    free(other);
+}
+
+void rt_find_places(rt_paths *paths) {
+    wchar_t *path = malloc(MAX_LONG_PATH * sizeof *path);
+    paths->style = RT_PATHS_WINDOWS;
+    if (!path) return;
+    DWORD n = GetCurrentDirectoryW(MAX_LONG_PATH, path);
+    if (n > 0 && n < MAX_LONG_PATH) add_place(paths, RT_PLACE_PROJECT, path);
+    n = GetEnvironmentVariableW(L"USERPROFILE", path, MAX_LONG_PATH);
+    if (n > 0 && n < MAX_LONG_PATH) add_place(paths, RT_PLACE_HOME, path);
+    n = GetTempPathW(MAX_LONG_PATH, path);
+    if (n > 0 && n < MAX_LONG_PATH) add_place(paths, RT_PLACE_TMP, path);
+    free(path);
+}
+
+char *rt_library_directory(void) {
+    char *result = NULL;
+    wchar_t *path = malloc(MAX_LONG_PATH * sizeof *path);
+    DWORD n = path ? GetModuleFileNameW(NULL, path, MAX_LONG_PATH) : 0;
+    if (n > 0 && n < MAX_LONG_PATH) {
+        for (int i = 0; i < 2; i++) { /* the program, then bin */
+            wchar_t *slash = wcsrchr(path, L'\\');
+            if (slash) *slash = L'\0';
+        }
+        wchar_t *directory = join(path, L"\\lib\\runtell");
+        if (directory) result = to_utf8(directory);
+        free(directory);
+    }
+    free(path);
+    return result;
+}
+
+/* ---- Files for the owner only ---- */
+
+/*
+ * Permissions that name just the current user. Inherited ones are cut off. Returns false
+ * if that is impossible; otherwise the caller frees attributes->lpSecurityDescriptor.
+ */
+static bool only_for_me(SECURITY_ATTRIBUTES *attributes) {
+    union {
+        TOKEN_USER user;
+        char space[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    } token_user;
+    HANDLE token;
+    DWORD size;
+    wchar_t *sid = NULL;
+    wchar_t rules[256];
+    memset(attributes, 0, sizeof *attributes);
+    attributes->nLength = sizeof *attributes;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    BOOL ok = GetTokenInformation(token, TokenUser, &token_user, sizeof token_user, &size) &&
+              ConvertSidToStringSidW(token_user.user.User.Sid, &sid);
+    CloseHandle(token);
+    if (!ok) return false;
+    /* D:P = nothing inherited, OICI = files and directories inside get the same. */
+    swprintf(rules, sizeof rules / sizeof *rules, L"D:P(A;OICI;FA;;;%ls)", sid);
+    LocalFree(sid);
+    return ConvertStringSecurityDescriptorToSecurityDescriptorW(
+               rules, SDDL_REVISION_1, &attributes->lpSecurityDescriptor, NULL) != 0;
+}
+
+/* A name that nobody else uses. Creating it still has to fail if it exists. */
+static void unique_name(wchar_t *out, size_t size, const wchar_t *prefix) {
+    static unsigned counter;
+    LARGE_INTEGER ticks;
+    QueryPerformanceCounter(&ticks);
+    swprintf(out, size, L"%ls%lx-%llx", prefix, GetCurrentProcessId(),
+             (unsigned long long)ticks.QuadPart + counter++);
+}
+
+/* ---- Session directory and signals ---- */
+
+/*
+ * Ctrl+C reaches the command as well, so we only wait for it to end. When the console
+ * closes, Windows ends us as soon as this returns, so it does not: that leaves a few
+ * seconds to clean up.
+ */
+static BOOL WINAPI on_console_event(DWORD event) {
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) Sleep(INFINITE);
+    return TRUE;
+}
+
+void rt_hold_signals(void) {
+    SetConsoleCtrlHandler(on_console_event, TRUE);
+}
+
+rt_status rt_session_create(char **directory, rt_error *err) {
+    static const char what[] = "cannot make a temporary directory";
+    SECURITY_ATTRIBUTES attributes;
+    wchar_t name[64];
+    DWORD code = ERROR_NOT_ENOUGH_MEMORY;
+    *directory = NULL;
+    if (!only_for_me(&attributes)) return fail_with_code(err, what, GetLastError());
+    wchar_t *temp = malloc(MAX_LONG_PATH * sizeof *temp);
+    wchar_t *base = malloc(MAX_LONG_PATH * sizeof *base);
+    DWORD n = temp && base ? GetTempPathW(MAX_LONG_PATH, temp) : 0;
+    if (n > 0 && n < MAX_LONG_PATH) {
+        n = GetLongPathNameW(temp, base, MAX_LONG_PATH);
+        for (int i = 0; i < 100 && !*directory; i++) {
+            unique_name(name, sizeof name / sizeof *name, L"runtell-");
+            wchar_t *path = join(n > 0 && n < MAX_LONG_PATH ? base : temp, name);
+            if (path && CreateDirectoryW(path, &attributes)) *directory = to_utf8(path);
+            else code = GetLastError();
+            free(path);
+            if (!*directory && code != ERROR_ALREADY_EXISTS) break;
+        }
+    } else if (temp && base) {
+        code = GetLastError();
+    }
+    free(base);
+    free(temp);
+    LocalFree(attributes.lpSecurityDescriptor);
+    return *directory ? RT_OK : fail_with_code(err, what, code);
+}
+
+static void remove_tree(const wchar_t *directory) {
+    WIN32_FIND_DATAW found;
+    wchar_t *pattern = join(directory, L"\\*");
+    HANDLE h = pattern ? FindFirstFileW(pattern, &found) : INVALID_HANDLE_VALUE;
+    free(pattern);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(found.cFileName, L".") == 0 || wcscmp(found.cFileName, L"..") == 0) continue;
+            wchar_t *parent = join(directory, L"\\");
+            wchar_t *path = parent ? join(parent, found.cFileName) : NULL;
+            bool is_directory = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            bool is_link = (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+            if (path && is_directory && !is_link) remove_tree(path);
+            else if (path && is_directory) RemoveDirectoryW(path);
+            else if (path) DeleteFileW(path);
+            free(path);
+            free(parent);
+        } while (FindNextFileW(h, &found));
+        FindClose(h);
+    }
+    RemoveDirectoryW(directory);
+}
+
+bool rt_session_remove(const char *directory) {
+    wchar_t *path = to_wide(directory);
+    bool gone = false;
+    /* A process that has just ended can hold its files for another moment. */
+    for (int i = 0; path && i < 20 && !gone; i++) {
+        if (i) Sleep(25);
+        remove_tree(path);
+        gone = GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES;
+    }
+    free(path);
+    return gone;
+}
+
+/* ---- Private files ---- */
+
+static const char cannot_write[] = "cannot write the record";
+
+static void free_names(rt_private_file *f) {
+    free(f->path);
+    free(f->temporary);
+    memset(f, 0, sizeof *f);
+}
+
+rt_status rt_private_file_open(rt_private_file *f, const char *path, rt_error *err) {
+    SECURITY_ATTRIBUTES attributes;
+    wchar_t suffix[64];
+    DWORD code = ERROR_NOT_ENOUGH_MEMORY;
+    memset(f, 0, sizeof *f);
+    wchar_t *target = to_wide(path);
+    DWORD kind = target ? GetFileAttributesW(target) : INVALID_FILE_ATTRIBUTES;
+    if (kind != INVALID_FILE_ATTRIBUTES && (kind & FILE_ATTRIBUTE_DIRECTORY)) {
+        free(target);
+        return rt_fail(err, RT_ERR_IO, 0, "%s: it is a directory", cannot_write);
+    }
+    if (!only_for_me(&attributes)) {
+        code = GetLastError();
+        free(target);
+        return fail_with_code(err, cannot_write, code);
+    }
+    unique_name(suffix, sizeof suffix / sizeof *suffix, L".");
+    wchar_t *temporary = target ? join(target, suffix) : NULL;
+    HANDLE h = INVALID_HANDLE_VALUE;
+    if (temporary) {
+        h = CreateFileW(temporary, GENERIC_WRITE, 0, &attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
+                        NULL);
+        code = GetLastError();
+    }
+    LocalFree(attributes.lpSecurityDescriptor);
+    if (h != INVALID_HANDLE_VALUE) {
+        int fd = _open_osfhandle((intptr_t)h, _O_BINARY);
+        f->file = fd >= 0 ? _fdopen(fd, "wb") : NULL;
+        f->path = to_utf8(target);
+        f->temporary = to_utf8(temporary);
+        if (!f->file || !f->path || !f->temporary) {
+            if (f->file) fclose(f->file);
+            else if (fd >= 0) _close(fd);
+            else CloseHandle(h);
+            DeleteFileW(temporary);
+            free_names(f);
+            code = ERROR_NOT_ENOUGH_MEMORY;
+        }
+    }
+    free(temporary);
+    free(target);
+    return f->file ? RT_OK : fail_with_code(err, cannot_write, code);
+}
+
+rt_status rt_private_file_close(rt_private_file *f, bool keep, rt_error *err) {
+    rt_status status = RT_OK;
+    bool kept = false;
+    wchar_t *path = to_wide(f->path);
+    wchar_t *temporary = to_wide(f->temporary);
+    if (fclose(f->file) != 0 && keep) {
+        status = rt_fail(err, RT_ERR_IO, 0, "%s: %s", cannot_write, strerror(errno));
+    }
+    if (keep && status == RT_OK) {
+        kept = path && temporary && MoveFileExW(temporary, path, MOVEFILE_REPLACE_EXISTING);
+        if (!kept) status = fail_with_code(err, cannot_write, GetLastError());
+    }
+    if (!kept && temporary) DeleteFileW(temporary);
+    free(path);
+    free(temporary);
+    free_names(f);
+    return status;
+}
+
+/* ---- Terminal ---- */
+
+static UINT old_code_page;
+
+bool rt_terminal_begin(FILE *stream) {
+    DWORD mode;
+    HANDLE h = (HANDLE)_get_osfhandle(_fileno(stream));
+    if (h == INVALID_HANDLE_VALUE || !GetConsoleMode(h, &mode)) return false;
+    /* Our output is UTF-8. The setting belongs to the console and outlives us. */
+    old_code_page = GetConsoleOutputCP();
+    SetConsoleOutputCP(CP_UTF8);
+    const char *no_color = getenv("NO_COLOR");
+    if (no_color && no_color[0]) return false;
+    return (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) ||
+           SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+}
+
+void rt_terminal_end(void) {
+    if (old_code_page) SetConsoleOutputCP(old_code_page);
+    old_code_page = 0;
+}

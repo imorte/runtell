@@ -1,4 +1,5 @@
-# Checks exit codes and output of the runtell program itself.
+# Checks exit codes and output of the runtell program itself. What needs a command to
+# run is in unit/run.cmake.
 
 function(expect code out_pattern err_pattern)
   execute_process(COMMAND ${RUNTELL} ${ARGN}
@@ -20,5 +21,19 @@ expect(0 "Usage:" "^$" --help)
 expect(0 "Usage:" "^$" -h)
 expect(125 "^$" "Usage:")
 expect(125 "^$" "unknown option --nonsense" --nonsense)
-expect(125 "^$" "does not work yet" show some.rec)
-expect(125 "^$" "does not work yet" -- show)
+expect(125 "^$" "no command" --all)
+expect(125 "^$" "no command" --)
+expect(125 "^$" "-o needs a file name" -o)
+expect(125 "^$" "does not work yet" diff a.rec b.rec)
+
+expect(0 "^runtell: npm test\r?\nexit code 0 after 97 ms" "^$" show ${FIXTURES}/ok.rec)
+expect(0 "recorded 2026-12-25T09:00:00Z on linux" "^$" show ${FIXTURES}/ok.rec --all)
+expect(0 "recorded 2026-12-25T09:00:00Z on linux" "^$" show --all ${FIXTURES}/ok.rec)
+expect(0 "recorded 2026-12-25T09:00:00Z on linux" "^$" --all show ${FIXTURES}/ok.rec)
+expect(0 "2 events were skipped" "^$" show ${FIXTURES}/newer.rec)
+expect(125 "^$" "show needs a record" show)
+expect(125 "^$" "show takes one record" show a b)
+expect(125 "^$" "unknown option --nonsense" show a --nonsense)
+expect(125 "^$" "show has no option -o" -o a show b)
+expect(125 "^$" "no-such.rec: " show ${FIXTURES}/no-such.rec)
+expect(125 "^$" "README.md:1: " show ${FIXTURES}/README.md)

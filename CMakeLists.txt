@@ -37,11 +37,23 @@ else()
 endif()
 
 add_library(runtell_core STATIC
+  src/core/activity.c
   src/core/arena.c
+  src/core/classify.c
+  src/core/clean.c
+  src/core/display.c
   src/core/error.c
   src/core/json.c
+  src/core/map.c
   src/core/names.c
-  src/core/record.c)
+  src/core/paths.c
+  src/core/programs.c
+  src/core/record.c
+  src/core/secrets.c
+  src/core/summary.c
+  src/core/text.c
+  src/core/tree.c
+  src/core/utf8.c)
 target_link_libraries(runtell_core PUBLIC runtell_options)
 
 # The program looks for the libraries it loads into other programs in
@@ -72,9 +84,18 @@ else()
   target_link_libraries(runtell_observe PUBLIC runtell_options)
 endif()
 
+# Everything of the program except the observer, so that tests can bring their own.
+add_library(runtell_cli STATIC src/cli/run.c
+  $<IF:$<BOOL:${WIN32}>,src/cli/platform_windows.c,src/cli/platform_unix.c>)
+target_include_directories(runtell_cli PUBLIC src/cli PRIVATE src/core)
+target_link_libraries(runtell_cli PUBLIC runtell_core)
+target_compile_definitions(runtell_cli PUBLIC RUNTELL_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+  target_link_libraries(runtell_cli PUBLIC advapi32)
+endif()
+
 add_executable(runtell src/cli/main.c)
-target_link_libraries(runtell PRIVATE runtell_core runtell_observe)
-target_compile_definitions(runtell PRIVATE RUNTELL_VERSION="${PROJECT_VERSION}")
+target_link_libraries(runtell PRIVATE runtell_cli runtell_observe)
 set_target_properties(runtell PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RUNTELL_BIN_DIR})
 if(MSVC)
   target_sources(runtell PRIVATE src/cli/runtell.manifest)

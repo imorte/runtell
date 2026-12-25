@@ -5,16 +5,61 @@ hosts it talked to, which environment variables it looked at and which programs 
 started. Record two runs and compare them to find out why something works on one
 machine and fails on another.
 
-> **Early development.** Nothing useful works yet. The first version will show files and
-> started programs on macOS, Linux and Windows.
-
-What it is going to look like:
+> **Early development.** This version shows files and started programs. Network,
+> environment variables and comparing records are still to come.
 
 ```sh
 runtell npm install              # see what a command does
 runtell -o local.rec npm test    # the same, and save a record
-runtell diff local.rec ci.rec    # compare two records
+runtell show local.rec           # the summary of a saved record
+runtell show local.rec --all     # every single file and program
 ```
+
+The command runs as usual, with its own output and exit code. When it has ended, a
+summary appears on stderr:
+
+```
+runtell: npm test
+exit code 1 after 88 ms, 2 processes
+Changed
+  wrote    ~/.npm/_logs/2026-12-25T09_20_00_377Z-debug-0.log
+  wrote and deleted again: 1 temporary file
+Configuration read
+  ./.env
+  ./package.json
+  ~/.npmrc
+Programs started
+  node /usr/bin/npm test  -> exit code 1
+    node test.js  (via sh)  -> exit code 1
+Looked for, but not found
+  ./.env.local
+Other files read
+  ./test.js
+Left out (--all shows everything)
+  1 system file
+```
+
+It fits on a screen even if the command touched thousands of files: they are grouped by
+directory, and system files and caches are only counted. If something could not be
+observed, the summary says so under "Not seen".
+
+Put `--` before the command if its name is `show` or starts with a dash.
+
+## Records and secrets
+
+A record says which files a person has and which programs they run, so only you can read
+the file that `-o` creates. Passwords and tokens in command lines are replaced by `***`,
+the home, project and temporary directories by `~`, `$PROJECT` and `$TMP`. Recognising a
+secret is guesswork, though: look through a record before you give it to somebody. File
+contents are never recorded.
+
+## Exit codes
+
+Runtell exits with the code of the command, or 128 plus the signal that killed it. If
+Runtell itself fails, for example because it cannot save the record, the code is 125. It is
+126 if the command cannot be started and 127 if it does not exist.
+
+## Limits
 
 The goal is to work without root or administrator rights.
 

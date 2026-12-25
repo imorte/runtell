@@ -1,52 +1,88 @@
-#include "runtell/observer.h"
+#include "run.h"
 
 #include <stdio.h>
 #include <string.h>
-
-/*
- * The command's own exit code is passed through, so Runtell's failures use the
- * same codes as env, timeout and docker run.
- */
-#define EXIT_RUNTELL_FAILED 125
 
 static const char help[] =
     "Runtell runs a command and tells you what it did.\n"
     "\n"
     "Usage:\n"
-    "  runtell [options] [--] <command> [arguments]\n"
-    "  runtell show <record>\n"
-    "  runtell diff <record> <record>\n"
+    "  runtell [-o FILE] [--all] [--] <command> [arguments]\n"
+    "  runtell show FILE [--all]\n"
     "\n"
     "Options:\n"
+    "  -o FILE        Save a record of the run to a file\n"
+    "      --all      Show every file and program, not only what fits on a screen\n"
     "  -h, --help     Show this help\n"
     "      --version  Show the version\n"
     "\n"
-    "This is an early version: running commands, show and diff do not work yet.\n";
+    "The summary goes to stderr after the command has ended, and Runtell exits with the\n"
+    "command's own exit code. If Runtell itself fails, the exit code is 125, if the command\n"
+    "cannot be started 126, if it does not exist 127.\n"
+    "\n"
+    "This is an early version. It shows files and programs. Network, environment variables\n"
+    "and comparing two records are still to come.\n";
 
-static int not_yet(const char *what) {
-    fprintf(stderr, "runtell: %s does not work yet\n", what);
-    return EXIT_RUNTELL_FAILED;
+static int complain(const char *message, const char *what) {
+    fprintf(stderr, "runtell: %s%s\n", message, what);
+    fputs("Try 'runtell --help'.\n", stderr);
+    return RT_EXIT_FAILED;
+}
+
+static int show(int argc, char **argv, bool all) {
+    const char *file = NULL;
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--all") == 0) all = true;
+        else if (argv[i][0] == '-' && argv[i][1]) return complain("unknown option ", argv[i]);
+        else if (file) return complain("show takes one record", "");
+        else file = argv[i];
+    }
+    if (!file) return complain("show needs a record", "");
+    return rt_show(file, all);
 }
 
 int main(int argc, char **argv) {
+    const char *output = NULL;
+    bool all = false;
+    bool dashes = false; /* after `--` it is a command, even if it is called show */
+    int i = 1;
     if (argc < 2) {
         fputs(help, stderr);
-        return EXIT_RUNTELL_FAILED;
+        return RT_EXIT_FAILED;
     }
-    const char *first = argv[1];
-    if (strcmp(first, "-h") == 0 || strcmp(first, "--help") == 0) {
-        fputs(help, stdout);
-        return 0;
+    for (; i < argc && argv[i][0] == '-'; i++) {
+        const char *option = argv[i];
+        if (strcmp(option, "-h") == 0 || strcmp(option, "--help") == 0) {
+            fputs(help, stdout);
+            return 0;
+        }
+        if (strcmp(option, "--version") == 0) {
+            puts("runtell " RUNTELL_VERSION);
+            return 0;
+        }
+        if (strcmp(option, "--") == 0) {
+            dashes = true;
+            i++;
+            break;
+        }
+        if (strcmp(option, "--all") == 0) {
+            all = true;
+        } else if (strcmp(option, "-o") == 0) {
+            if (++i == argc || !argv[i][0]) return complain("-o needs a file name", "");
+            output = argv[i];
+        } else {
+            return complain("unknown option ", option);
+        }
     }
-    if (strcmp(first, "--version") == 0) {
-        puts("runtell " RUNTELL_VERSION);
-        return 0;
+    if (i == argc) return complain("there is no command to run", "");
+
+    if (!dashes && strcmp(argv[i], "show") == 0) {
+        if (output) return complain("show has no option -o", "");
+        return show(argc - i - 1, argv + i + 1, all);
     }
-    if (strcmp(first, "show") == 0 || strcmp(first, "diff") == 0) return not_yet(first);
-    if (first[0] == '-' && strcmp(first, "--") != 0) {
-        fprintf(stderr, "runtell: unknown option %s\n", first);
-        return EXIT_RUNTELL_FAILED;
+    if (!dashes && strcmp(argv[i], "diff") == 0) {
+        fputs("runtell: diff does not work yet\n", stderr);
+        return RT_EXIT_FAILED;
     }
-    if (!rt_observer_native()) return not_yet("running commands on this system");
-    return not_yet("running commands");
+    return rt_run((const char *const *)(argv + i), output, all);
 }
