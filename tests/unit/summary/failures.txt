@@ -1,0 +1,22 @@
+runtell: app
+exit code 0 after 27 ms, 1 process
+Changed
+  wrote    ./out.json
+Looked for, but not found
+  ./.env.local
+  ./input.csv
+  ~/.apprc
+  /lib/libmissing.so
+  /usr/lib/libmissing.so
+Not allowed
+  read     ~/.ssh/id_ed25519
+  read     /root
+  change   ./locked
+  change   /etc/hosts
+Failed for another reason
+  read     ./loop
+  change   ./disk-full
+Other files read
+  ./b/data.json
+Left out (--all shows everything)
+  1 system file, 8 places where nothing was found, 1 file only checked

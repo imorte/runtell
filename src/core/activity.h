@@ -1,0 +1,55 @@
+/*
+ * What happened to each file, worked out from the file events of a record.
+ *
+ * Programs rarely do the obvious thing: they write a temporary file and rename it,
+ * move a directory away and delete it, look for a file in ten places. This keeps
+ * only the outcome.
+ */
+#ifndef RUNTELL_ACTIVITY_H
+#define RUNTELL_ACTIVITY_H
+
+#include "tree.h"
+
+#include "runtell/record.h"
+
+/* Bits in `flags` of a node in `used`. */
+enum {
+    RT_USED_READ = 1 << 0,
+    RT_USED_LOADED = 1 << 1,
+    RT_USED_LISTED = 1 << 2,
+    RT_USED_CHECKED = 1 << 3,
+    RT_USED_WRITTEN = 1 << 4, /* or anything else that changes the disk */
+    RT_USED_OK = (1 << 5) - 1,
+
+    RT_USED_TEMPORARY = 1 << 5, /* written and deleted again */
+
+    RT_USED_NOT_OPENED = 1 << 6, /* it does not exist, and the program wanted its contents */
+    RT_USED_NOT_LOADED = 1 << 7, /* the same for a library */
+    RT_USED_NOT_THERE = 1 << 8,  /* it does not exist, the program only asked */
+    RT_USED_MISSING = RT_USED_NOT_OPENED | RT_USED_NOT_LOADED | RT_USED_NOT_THERE,
+
+    RT_USED_READ_DENIED = 1 << 9,
+    RT_USED_WRITE_DENIED = 1 << 10,
+    RT_USED_READ_FAILED = 1 << 11,
+    RT_USED_WRITE_FAILED = 1 << 12
+};
+
+/* `state` of a node in `changes`. */
+typedef enum rt_change {
+    RT_CHANGE_NONE,
+    RT_CHANGE_WRITTEN,
+    RT_CHANGE_MADE,    /* a new directory */
+    RT_CHANGE_DELETED,
+    RT_CHANGE_RENAMED  /* `origin` is the old path */
+} rt_change;
+
+typedef struct rt_activity {
+    rt_tree used;    /* every path in the record */
+    rt_tree changes; /* how the disk differs after the run */
+} rt_activity;
+
+/* Free it even if this fails. */
+rt_status rt_activity_collect(rt_activity *a, const rt_record *record, rt_error *err);
+void rt_activity_free(rt_activity *a);
+
+#endif

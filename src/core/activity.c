@@ -1,0 +1,168 @@
+#include "activity.h"
+
+#include <string.h>
+
+/* In `flags` of a node in `changes`: something was here before the run. */
+#define EXISTED 1u
+
+static void mark(rt_activity *a, const char *path, unsigned flags) {
+    rt_node *node = rt_tree_add(&a->used, path);
+    if (node) node->flags |= flags;
+}
+
+/* ---- Changes ---- */
+
+static void on_create(rt_activity *a, const char *path, rt_change change) {
+    rt_node *node = rt_tree_add(&a->changes, path);
+    if (!node || node->state == RT_CHANGE_RENAMED) return; /* still the renamed file */
+    if (node->state == RT_CHANGE_DELETED) node->flags |= EXISTED;
+    node->state = change;
+}
+
+/*
+ * Where the file was at the start of the run: inside a directory that has been renamed
+ * since, it had another path. Returns NULL if the path did not change.
+ */
+static const char *original_path(rt_activity *a, const rt_node *node, const char *path) {
+    size_t rest = 0; /* length of the part of the path below `up` */
+    for (const rt_node *up = node; up->parent; up = up->parent) {
+        if (up->state == RT_CHANGE_RENAMED) {
+            rt_text t = {0};
+            rt_text_put(&t, up->origin);
+            rt_text_put(&t, path + strlen(path) - rest);
+            const char *kept = rt_tree_keep(&a->changes, rt_text_string(&t));
+            if (t.failed) a->changes.failed = true;
+            rt_text_free(&t);
+            return kept;
+        }
+        rest += up->name_length + 1;
+    }
+    return NULL;
+}
+
+/* Nothing in a directory that was made during the run was there before. */
+static bool is_in_new_directory(const rt_node *node) {
+    for (const rt_node *up = node->parent; up; up = up->parent) {
+        if (up->state == RT_CHANGE_MADE) return true;
+        if (up->state == RT_CHANGE_RENAMED) return false;
+    }
+    return false;
+}
+
+/* A file that was there before the run is gone, unless something new took its place. */
+static void old_file_is_gone(rt_activity *a, const char *path) {
+    rt_node *node = rt_tree_add(&a->changes, path);
+    if (node && node->state == RT_CHANGE_NONE) node->state = RT_CHANGE_DELETED;
+}
+
+static void on_delete(rt_activity *a, const char *path) {
+    rt_node *node = rt_tree_add(&a->changes, path);
+    if (!node) return;
+    const char *before = original_path(a, node, path);
+    unsigned state = node->state;
+    if (state == RT_CHANGE_NONE && is_in_new_directory(node)) return;
+    switch (state) {
+    case RT_CHANGE_WRITTEN:
+    case RT_CHANGE_MADE:
+        node->state = node->flags & EXISTED ? RT_CHANGE_DELETED : RT_CHANGE_NONE;
+        if (state == RT_CHANGE_WRITTEN && node->state == RT_CHANGE_NONE) {
+            mark(a, path, RT_USED_TEMPORARY);
+        }
+        break;
+    case RT_CHANGE_NONE:
+    case RT_CHANGE_RENAMED:
+        node->state = RT_CHANGE_NONE;
+        old_file_is_gone(a, before ? before : path);
+        break;
+    default:
+        break;
+    }
+}
+
+static void on_rename(rt_activity *a, const char *path, const char *to) {
+    rt_node *from = rt_tree_add(&a->changes, path);
+    rt_node *target = rt_tree_add(&a->changes, to);
+    if (!from || !target || from == target) return;
+    if (target->state == RT_CHANGE_RENAMED) on_delete(a, to);
+    unsigned replaced = target->state == RT_CHANGE_DELETED ? EXISTED : target->flags & EXISTED;
+    if (from->state == RT_CHANGE_NONE && is_in_new_directory(from)) from->state = RT_CHANGE_WRITTEN;
+    bool is_new = from->state == RT_CHANGE_WRITTEN || from->state == RT_CHANGE_MADE;
+    bool was_there = from->flags & EXISTED;
+    const char *before = NULL;
+    if (!is_new) {
+        before = original_path(a, from, path);
+        if (!before) before = rt_tree_keep(&a->changes, path);
+        if (!before) return;
+    }
+    rt_node *moved = from;
+    if (!rt_tree_move(&a->changes, from, target)) {
+        moved = target;
+        moved->state = from->state;
+        from->state = RT_CHANGE_NONE;
+    }
+    moved->flags = replaced;
+    if (is_new) {
+        if (was_there) old_file_is_gone(a, path);
+        return;
+    }
+    moved->state = strcmp(before, to) == 0 ? RT_CHANGE_NONE : RT_CHANGE_RENAMED;
+    moved->origin = moved->state == RT_CHANGE_RENAMED ? before : NULL;
+}
+
+/* ---- Events ---- */
+
+static bool changes_disk(rt_file_op op) {
+    return op == RT_FILE_WRITE || op == RT_FILE_MKDIR || op == RT_FILE_DELETE ||
+           op == RT_FILE_RENAME;
+}
+
+static unsigned flags_of(rt_file_op op, rt_result result) {
+    bool change = changes_disk(op);
+    switch (result) {
+    case RT_RESULT_OK:
+        if (change) return RT_USED_WRITTEN;
+        return op == RT_FILE_READ   ? RT_USED_READ
+               : op == RT_FILE_LOAD ? RT_USED_LOADED
+               : op == RT_FILE_LIST ? RT_USED_LISTED
+                                    : RT_USED_CHECKED;
+    case RT_RESULT_MISSING:
+        if (op == RT_FILE_LOAD) return RT_USED_NOT_LOADED;
+        return op == RT_FILE_READ || op == RT_FILE_WRITE ? RT_USED_NOT_OPENED : RT_USED_NOT_THERE;
+    case RT_RESULT_DENIED:
+        return change ? RT_USED_WRITE_DENIED : RT_USED_READ_DENIED;
+    case RT_RESULT_ERROR:
+        /* Making a directory that is already there is an everyday thing. */
+        if (op == RT_FILE_MKDIR) return RT_USED_CHECKED;
+        return change ? RT_USED_WRITE_FAILED : RT_USED_READ_FAILED;
+    }
+    return 0;
+}
+
+static void on_file(rt_activity *a, const rt_event *e) {
+    const char *path = e->u.file.path;
+    rt_file_op op = e->u.file.op;
+    mark(a, path, flags_of(op, e->u.file.result));
+    if (e->u.file.result != RT_RESULT_OK) return;
+    if (op == RT_FILE_WRITE) on_create(a, path, RT_CHANGE_WRITTEN);
+    else if (op == RT_FILE_MKDIR) on_create(a, path, RT_CHANGE_MADE);
+    else if (op == RT_FILE_DELETE) on_delete(a, path);
+    else if (op == RT_FILE_RENAME) {
+        mark(a, e->u.file.to, RT_USED_WRITTEN);
+        on_rename(a, path, e->u.file.to);
+    }
+}
+
+rt_status rt_activity_collect(rt_activity *a, const rt_record *record, rt_error *err) {
+    rt_tree_init(&a->used);
+    rt_tree_init(&a->changes);
+    for (size_t i = 0; i < record->count && !a->used.failed && !a->changes.failed; i++) {
+        if (record->events[i].type == RT_EVENT_FILE) on_file(a, &record->events[i]);
+    }
+    if (a->used.failed || a->changes.failed) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+    return RT_OK;
+}
+
+void rt_activity_free(rt_activity *a) {
+    rt_tree_free(&a->used);
+    rt_tree_free(&a->changes);
+}

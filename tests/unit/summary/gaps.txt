@@ -1,0 +1,20 @@
+runtell: ./build.sh --fast
+killed by signal 9 (KILL) after 20 ms, 3 processes
+Changed
+  renamed  ./out.tmp -> ./out.js
+Programs started
+  sh ./build.sh --fast
+    grep
+    node build.js  -> killed by signal 9 (KILL)
+Not allowed
+  read     ./bad\xff\xfebytes\n.txt
+Other files read
+  ./имя с "кавычками" 🙂.txt
+Not seen
+  The system does not allow watching:
+    /bin/sh: files, network, environment variables
+    /usr/bin/grep: files, network, environment variables, programs it started
+  Read all environment variables at once:
+    /opt/homebrew/bin/node: environment variables
+In the record, but this version cannot show it
+  1 network event, 1 environment lookup

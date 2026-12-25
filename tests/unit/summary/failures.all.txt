@@ -1,0 +1,36 @@
+runtell: app
+recorded 2026-12-25T09:00:00Z on linux x86_64 with Runtell 0.1.0
+exit code 0 after 27 ms, 1 process
+Changed
+  wrote    ./out.json
+Programs started
+  app  [/usr/local/bin/app]
+Not found
+  /usr/local/lib/libz.so
+  /usr/local/bin/git
+  /usr/lib/libmissing.so
+  /lib/libmissing.so
+  /etc/app.conf
+  ./a/data.json
+  ./input.csv
+  ./.env.local
+  ./plugin
+  ./stale
+  ./node_modules/x/package.json
+  ~/.apprc
+  ~/code/package.json
+Not allowed
+  read     /root
+  read     ~/.ssh/id_ed25519
+  change   /etc/hosts
+  change   ./locked
+Failed for another reason
+  read     ./b
+  read     ./loop
+  change   ./disk-full
+Other files read
+  ./b/data.json
+Libraries loaded
+  /usr/lib/libz.so
+Only checked
+  /usr/bin/git

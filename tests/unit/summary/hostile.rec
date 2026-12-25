@@ -1,0 +1,24 @@
+{"type":"header","format":1,"tool":"\u009b31m","os":"linux\u001b]0;x\u0007","arch":"x86_64","started":"\r\n","cwd":"$PROJECT","argv":["run\u001b[2J","a\nb","","it's","say \"hi\"","\u202egnp.exe"]}
+{"type":"process","proc":7,"t":1000,"parent":7,"path":"/bin/\u001b[31mred","argv":["\u001b[31mred"]}
+{"type":"process","proc":8,"t":2000,"parent":9,"path":"/bin/a","argv":["a"]}
+{"type":"process","proc":9,"t":3000,"parent":8,"path":"/bin/b","argv":["b"]}
+{"type":"process","proc":9223372036854775807,"t":4000,"parent":8,"path":"","argv":["",""]}
+{"type":"file","proc":1,"t":5000,"op":"write","result":"ok","path":"$PROJECT/\u001b[1A\u001b[2Kfake"}
+{"type":"file","proc":1,"t":6000,"op":"write","result":"ok","path":"$PROJECT/line\nbreak\r\t\u0007\u007f"}
+{"type":"file","proc":1,"t":7000,"op":"write","result":"ok","path":"$PROJECT/\u202etxt.exe"}
+{"type":"file","proc":1,"t":8000,"op":"write","result":"ok","path":"$PROJECT/\u009b2J"}
+{"type":"file","proc":1,"t":9000,"op":"write","result":"ok","path":"$PROJECT/\udcff\udc9b2J"}
+{"type":"file","proc":1,"t":10000,"op":"write","result":"ok","path":"$PROJECT/zero\u200bwidth"}
+{"type":"file","proc":1,"t":11000,"op":"write","result":"ok","path":""}
+{"type":"file","proc":1,"t":12000,"op":"write","result":"ok","path":"/"}
+{"type":"file","proc":1,"t":13000,"op":"write","result":"ok","path":"relative"}
+{"type":"file","proc":1,"t":14000,"op":"write","result":"ok","path":"$PROJECT"}
+{"type":"file","proc":1,"t":15000,"op":"rename","result":"ok","path":"$PROJECT/x","to":"$PROJECT/x/y"}
+{"type":"file","proc":1,"t":16000,"op":"rename","result":"ok","path":"$PROJECT/p/q","to":"$PROJECT/p"}
+{"type":"file","proc":1,"t":17000,"op":"rename","result":"ok","path":"$PROJECT/z","to":"$PROJECT/z"}
+{"type":"file","proc":1,"t":18000,"op":"read","result":"denied","path":"$PROJECT/secret\u001b[8m"}
+{"type":"file","proc":55,"t":19000,"op":"read","result":"ok","path":"$PROJECT/lost"}
+{"type":"gap","proc":8,"t":20000,"reason":"static","lost":["files"],"what":"/bin/\u001b[2J"}
+{"type":"gap","proc":77,"t":21000,"reason":"dropped","lost":["children"]}
+{"type":"exit","proc":8,"t":22000,"code":3221225477}
+{"type":"exit","proc":9,"t":23000,"code":0,"signal":64}

@@ -1,0 +1,34 @@
+runtell: run\x1b[2J "a\nb" "" "it's" 'say "hi"' \u{202e}gnp.exe
+recorded \r\n on linux\x1b]0;x\x07 x86_64 with Runtell \u{9b}31m
+INCOMPLETE: the record was cut short after 23 ms. How the command ended is unknown.
+Changed
+  wrote    .
+  wrote    ./\x1b[1A\x1b[2Kfake
+  wrote    ./line\nbreak\r\t\x07\x7f
+  wrote    ./\u{202e}txt.exe
+  wrote    ./\u{9b}2J
+  wrote    ./\xff\x9b2J
+  wrote    ./zero\u{200b}width
+  wrote    ""
+  wrote    /
+  wrote    relative
+  renamed  ./x -> ./x/y
+  renamed  ./p/q -> ./p
+Programs started
+  \x1b[31mred  [/bin/\x1b[31mred]
+  a  [/bin/a]  -> exit code 0xC0000005
+    b  [/bin/b]  -> killed by signal 64
+    "" ""  [""]
+  (a program whose start was not seen)
+  (a program whose start was not seen)
+  (a program whose start was not seen)
+Not allowed
+  read     ./secret\x1b[8m
+Other files read
+  ./lost
+Not seen
+  Statically linked, so library calls are invisible:
+    /bin/\x1b[2J: files
+  Events were lost on the way from:
+    (unknown program): programs it started
+  How 3 processes started

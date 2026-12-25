@@ -1,0 +1,19 @@
+runtell: npm test
+recorded 2026-12-25T09:00:00Z on linux x86_64 with Runtell 0.0.1
+exit code 0 after 97 ms, 2 processes
+Changed
+  wrote    ~/.npm/_logs/2026-12-25T09_00_00_102Z-debug-0.log
+  wrote and deleted again  $TMP/test-8f3a1c
+Configuration read
+  ~/.npmrc
+  ./package.json
+  ./.env.local
+Programs started
+  node /usr/bin/npm test  [/usr/bin/node]
+    sh -c "node test.js"  [/usr/bin/dash]  then  node test.js  [/usr/bin/node]
+Other files read
+  ./test.js
+Libraries loaded
+  /usr/lib/x86_64-linux-gnu/libssl.so.3
+In the record, but this version cannot show it
+  2 network events, 3 environment lookups

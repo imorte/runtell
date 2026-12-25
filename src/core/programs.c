@@ -1,0 +1,356 @@
+#include "programs.h"
+
+#include "display.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_DEPTH 20 /* bounds the recursion, too */
+#define MAX_COLUMNS 100
+
+/* ---- Collecting ---- */
+
+static rt_process *process_of(rt_programs *p, uint64_t number) {
+    size_t *index = rt_map_add(&p->by_number, number, p->count);
+    if (!index) return NULL;
+    if (*index < p->count) return &p->list[*index];
+    if (p->count == p->capacity) {
+        size_t bigger = p->capacity ? p->capacity * 2 : 64;
+        rt_process *list = realloc(p->list, bigger * sizeof *list);
+        if (!list) return NULL;
+        p->list = list;
+        p->capacity = bigger;
+    }
+    rt_process *process = &p->list[p->count++];
+    memset(process, 0, sizeof *process);
+    process->parent = RT_NO_PROCESS;
+    return process;
+}
+
+/*
+ * A parent must have appeared before its child. Real ones have, and in a broken record
+ * this keeps processes from being their own ancestors.
+ */
+static void set_parent(rt_programs *p, rt_process *process, uint64_t number) {
+    const size_t *parent = number ? rt_map_find(&p->by_number, number) : NULL;
+    size_t own = (size_t)(process - p->list);
+    if (!parent || *parent >= own) return;
+    process->parent = *parent;
+    if (p->list[*parent].depth == MAX_DEPTH) process->parent = p->list[*parent].parent;
+    process->depth = p->list[process->parent].depth + 1;
+}
+
+static bool add_program(rt_programs *p, rt_process *process, const rt_event *e) {
+    rt_program *program = rt_arena_alloc(&p->arena, sizeof *program);
+    if (!program) return false;
+    program->event = e;
+    program->next = NULL;
+    if (process->last) process->last->next = program;
+    else process->first = program;
+    process->last = program;
+    return true;
+}
+
+rt_status rt_programs_collect(rt_programs *p, const rt_record *record, rt_error *err) {
+    memset(p, 0, sizeof *p);
+    for (size_t i = 0; i < record->count; i++) {
+        const rt_event *e = &record->events[i];
+        rt_process *process = process_of(p, e->proc);
+        if (!process) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+        if (e->type == RT_EVENT_EXIT) process->exit = e;
+        if (e->type != RT_EVENT_PROCESS) continue;
+        if (!process->first) set_parent(p, process, e->u.process.parent);
+        if (!add_program(p, process, e)) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+    }
+    /* Children of a process nobody saw starting have no known parent. */
+    for (size_t i = 0; i < p->count; i++) {
+        rt_process *process = &p->list[i];
+        if (process->parent != RT_NO_PROCESS && !p->list[process->parent].first) {
+            process->parent = RT_NO_PROCESS;
+        }
+        process->depth = 0;
+        if (process->parent != RT_NO_PROCESS) process->depth = p->list[process->parent].depth + 1;
+        p->unseen += !process->first;
+    }
+    return RT_OK;
+}
+
+void rt_programs_free(rt_programs *p) {
+    rt_arena_free(&p->arena);
+    rt_map_free(&p->by_number);
+    free(p->list);
+    memset(p, 0, sizeof *p);
+}
+
+const char *rt_programs_path(const rt_programs *p, uint64_t process) {
+    const size_t *index = rt_map_find(&p->by_number, process);
+    if (!index || !p->list[*index].last) return NULL;
+    return p->list[*index].last->event->u.process.path;
+}
+
+/* ---- Showing ---- */
+
+static const char *base_name(const char *path) {
+    const char *name = path;
+    for (; *path; path++) {
+        if ((*path == '/' || *path == '\\') && path[1]) name = path + 1;
+    }
+    return name;
+}
+
+/* The name the user knows it by: `sh`, even if that is a link to dash. */
+static const char *name_of(const rt_event *e) {
+    const char *const *argv = e->u.process.argv;
+    return base_name(argv && argv[0] && argv[0][0] ? argv[0] : e->u.process.path);
+}
+
+static bool has_failed(const rt_process *process) {
+    return process->exit && (process->exit->u.exit.signal || process->exit->u.exit.code);
+}
+
+static void show_program(rt_text *out, const rt_event *e, size_t columns) {
+    rt_show_command(out, columns == RT_NO_LIMIT ? NULL : name_of(e), e->u.process.argv, columns);
+    if (columns != RT_NO_LIMIT) return;
+    if (!e->u.process.argv) rt_show_path(out, e->u.process.path, false);
+    else {
+        rt_text_put(out, "  [");
+        rt_show_path(out, e->u.process.path, false);
+        rt_text_putc(out, ']');
+    }
+}
+
+static void show_process(rt_text *out, const rt_process *process, bool all) {
+    if (all) {
+        for (const rt_program *q = process->first; q; q = q->next) {
+            if (q != process->first) rt_text_put(out, "  then  ");
+            show_program(out, q->event, RT_NO_LIMIT);
+        }
+        if (!process->first) rt_text_put(out, "(a program whose start was not seen)");
+    } else {
+        show_program(out, process->last->event, MAX_COLUMNS);
+        if (process->first != process->last) {
+            rt_text_put(out, "  (via ");
+            rt_show_command(out, name_of(process->first->event), NULL, MAX_COLUMNS);
+            rt_text_putc(out, ')');
+        }
+    }
+    if (has_failed(process)) {
+        rt_text_put(out, "  -> ");
+        rt_show_exit(out, process->exit->u.exit.code, process->exit->u.exit.signal);
+    }
+}
+
+/*
+ * Processes with the same name that were started from the same place. Those that failed
+ * are kept apart: one failure among a hundred successes is what matters.
+ */
+typedef struct group {
+    const rt_process *process; /* the first one */
+    const char *name;
+    size_t count;
+    bool failed;
+    bool identical; /* the arguments are the same, too */
+    struct group *children;
+    struct group *next;
+    size_t depth;
+    bool shown;
+} group;
+
+typedef struct grouping {
+    rt_programs *programs;
+    const size_t *first_child; /* by process index */
+    const size_t *next_child;
+    size_t per_depth[MAX_DEPTH + 1];
+    bool failed;
+} grouping;
+
+typedef struct member {
+    size_t index;
+    const char *name;
+    bool failed;
+} member;
+
+static int by_kind(const void *a, const void *b) {
+    const member *x = a, *y = b;
+    int order = strcmp(x->name, y->name);
+    return order ? order : (int)x->failed - (int)y->failed;
+}
+
+static int by_kind_and_index(const void *a, const void *b) {
+    const member *x = a, *y = b;
+    int order = by_kind(a, b);
+    return order ? order : x->index < y->index ? -1 : x->index > y->index;
+}
+
+static member make_member(const grouping *g, size_t index) {
+    const rt_process *process = &g->programs->list[index];
+    member m = {index, name_of(process->last->event), has_failed(process)};
+    return m;
+}
+
+static bool same_arguments(const rt_process *a, const rt_process *b) {
+    const char *const *x = a->last->event->u.process.argv;
+    const char *const *y = b->last->event->u.process.argv;
+    if (!x || !y) return x == y;
+    for (; *x && *y; x++, y++) {
+        if (strcmp(*x, *y) != 0) return false;
+    }
+    return *x == *y;
+}
+
+static int by_appearance(const void *a, const void *b) {
+    const group *const *x = a;
+    const group *const *y = b;
+    return (*x)->process < (*y)->process ? -1 : (*x)->process > (*y)->process;
+}
+
+static void *allocate(grouping *g, size_t size) {
+    void *p = g->failed ? NULL : rt_arena_alloc(&g->programs->arena, size);
+    if (!p) g->failed = true;
+    return p;
+}
+
+/* Turns `count` processes into groups, then does the same with all their children. */
+static group *make_groups(grouping *g, member *members, size_t count, size_t depth) {
+    group **groups = allocate(g, (count + 1) * sizeof *groups);
+    size_t n = 0;
+    if (!groups || count == 0) return NULL;
+    qsort(members, count, sizeof *members, by_kind_and_index);
+    for (size_t i = 0, end; i < count; i = end) {
+        size_t children = 0;
+        group *made = allocate(g, sizeof *made);
+        if (!made) return NULL;
+        memset(made, 0, sizeof *made);
+        made->process = &g->programs->list[members[i].index];
+        made->name = members[i].name;
+        made->failed = members[i].failed;
+        made->identical = true;
+        made->depth = depth;
+        for (end = i; end < count && by_kind(&members[i], &members[end]) == 0; end++) {
+            size_t index = members[end].index;
+            made->count++;
+            made->identical = made->identical && same_arguments(made->process, &g->programs->list[index]);
+            size_t child = g->first_child[index];
+            for (; child != RT_NO_PROCESS; child = g->next_child[child]) children++;
+        }
+        member *next = allocate(g, (children + 1) * sizeof *next);
+        if (!next) return NULL;
+        children = 0;
+        for (size_t j = i; j < end; j++) {
+            size_t child = g->first_child[members[j].index];
+            for (; child != RT_NO_PROCESS; child = g->next_child[child]) {
+                next[children++] = make_member(g, child);
+            }
+        }
+        made->children = make_groups(g, next, children, depth + 1);
+        g->per_depth[depth]++;
+        groups[n++] = made;
+    }
+    qsort(groups, n, sizeof *groups, by_appearance);
+    for (size_t i = 0; i + 1 < n; i++) groups[i]->next = groups[i + 1];
+    return groups[0];
+}
+
+/* Marks the first `*left` groups that are `depth` levels deep. */
+static void choose(group *first, size_t depth, size_t *left) {
+    for (group *it = first; it && *left; it = it->next) {
+        if (it->depth == depth) {
+            it->shown = true;
+            --*left;
+        } else {
+            choose(it->children, depth, left);
+        }
+    }
+}
+
+typedef struct leftover {
+    size_t count;
+    size_t failed;
+} leftover;
+
+static void show_groups(rt_text *out, const group *first, leftover *rest) {
+    for (const group *it = first; it; it = it->next) {
+        if (!it->shown) {
+            rest->count += it->count;
+            rest->failed += it->failed ? it->count : 0;
+        } else {
+            rt_text_format(out, "  %*s", (int)(2 * it->depth), "");
+            if (it->count == 1) {
+                show_process(out, it->process, false);
+            } else {
+                if (it->identical) show_program(out, it->process->last->event, MAX_COLUMNS);
+                else rt_show_command(out, it->name, NULL, MAX_COLUMNS);
+                rt_text_format(out, "  x%zu%s", it->count, it->failed ? "  -> failed" : "");
+            }
+            rt_text_putc(out, '\n');
+        }
+        show_groups(out, it->children, rest);
+    }
+}
+
+static void show_grouped(rt_programs *p, rt_text *out, const size_t *first_child,
+                         const size_t *next_child, size_t lines) {
+    grouping g = {p, first_child, next_child, {0}, false};
+    size_t count = 0;
+    leftover rest = {0, 0};
+    member *top = allocate(&g, (p->count + 1) * sizeof *top);
+    size_t i = top ? first_child[p->count] : RT_NO_PROCESS;
+    for (; i != RT_NO_PROCESS; i = next_child[i]) {
+        top[count++] = make_member(&g, i);
+    }
+    group *groups = top ? make_groups(&g, top, count, 0) : NULL;
+    if (g.failed) {
+        out->failed = true;
+        return;
+    }
+    size_t total = 0;
+    for (size_t depth = 0; depth <= MAX_DEPTH; depth++) total += g.per_depth[depth];
+    size_t left = total <= lines ? total : lines - 1; /* one line for "and more" */
+    for (size_t depth = 0; depth <= MAX_DEPTH && left; depth++) choose(groups, depth, &left);
+    show_groups(out, groups, &rest);
+    if (rest.count) {
+        rt_text_put(out, "  and ");
+        rt_show_count(out, rest.count, "more process", "more processes");
+        if (rest.failed) rt_text_format(out, ", %zu failed", rest.failed);
+        rt_text_putc(out, '\n');
+    }
+}
+
+static void show_each(const rt_programs *p, rt_text *out, const size_t *first_child,
+                      const size_t *next_child, size_t index, bool all) {
+    for (; index != RT_NO_PROCESS; index = next_child[index]) {
+        const rt_process *process = &p->list[index];
+        rt_text_format(out, "  %*s", (int)(2 * process->depth), "");
+        show_process(out, process, all);
+        rt_text_putc(out, '\n');
+        show_each(p, out, first_child, next_child, first_child[index], all);
+    }
+}
+
+void rt_programs_show(rt_programs *p, rt_text *out, size_t lines) {
+    size_t seen = p->count - p->unseen;
+    if (p->count == 0) return;
+    /* Lists of children. The last element stands for "no parent". */
+    size_t *first_child = malloc((p->count + 1) * sizeof *first_child);
+    size_t *next_child = malloc((p->count + 1) * sizeof *next_child);
+    if (first_child && next_child) {
+        for (size_t i = 0; i <= p->count; i++) first_child[i] = RT_NO_PROCESS;
+        for (size_t i = p->count; i-- > 0;) {
+            size_t parent = p->list[i].parent;
+            size_t *slot = &first_child[parent == RT_NO_PROCESS ? p->count : parent];
+            /* A process nobody saw starting is shown only with everything else. */
+            if (!p->list[i].first && lines != RT_NO_LIMIT) continue;
+            next_child[i] = *slot;
+            *slot = i;
+        }
+        if (seen <= lines) {
+            show_each(p, out, first_child, next_child, first_child[p->count], lines == RT_NO_LIMIT);
+        } else {
+            show_grouped(p, out, first_child, next_child, lines);
+        }
+    } else {
+        out->failed = true;
+    }
+    free(first_child);
+    free(next_child);
+}

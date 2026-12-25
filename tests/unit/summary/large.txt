@@ -1,0 +1,40 @@
+runtell: make
+exit code 2 after 2 ms, 601 processes
+Changed
+  wrote    ./build/ (300 files directly in it)
+  wrote    ./build/0/x.o
+  wrote    ./build/1/x.o
+  wrote    ./build/2/x.o
+  wrote    ./lib0/a
+  wrote    ./lib1/a
+  wrote    ./lib2/a
+  created  ./new/ (300 directories)
+  deleted  ./stale/ (300 files)
+  renamed  ./from0 -> ./to0
+  renamed  ./from1 -> ./to1
+  renamed  ./from2 -> ./to2
+  renamed  ./from3 -> ./to3
+  renamed  296 more files
+Configuration read
+  ./conf/ (300 files)
+Programs started
+  make
+    cc  x299
+      as  x299
+    cc src/77.c  -> exit code 1
+      as
+Looked for, but not found
+  ./lib/ (300 files)
+Not allowed
+  read     /secret/ (300 files)
+Other files read
+  ./src/ (300 files)
+Not seen
+  Statically linked, so library calls are invisible:
+    /opt/tool0 (x6): files
+    /opt/tool1 (x6): files
+    /opt/tool2 (x6): files
+    /opt/tool3 (x6): files
+    and 46 more programs: files
+Left out (--all shows everything)
+  40 system files

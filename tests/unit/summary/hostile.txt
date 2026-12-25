@@ -1,0 +1,23 @@
+runtell: run\x1b[2J "a\nb" "" "it's" 'say "hi"' \u{202e}gnp.exe
+INCOMPLETE: the record was cut short after 23 ms. How the command ended is unknown.
+Changed
+  wrote    ./ (7 files)
+  wrote    / (2 files)
+  wrote    relative
+  renamed  ./x -> ./x/y
+  renamed  ./p/q -> ./p
+Programs started
+  \x1b[31mred
+  a  -> exit code 0xC0000005
+    b  -> killed by signal 64
+    "" ""
+Not allowed
+  read     ./secret\x1b[8m
+Other files read
+  ./lost
+Not seen
+  Statically linked, so library calls are invisible:
+    /bin/\x1b[2J: files
+  Events were lost on the way from:
+    (unknown program): programs it started
+  How 3 processes started

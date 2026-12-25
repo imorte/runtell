@@ -1,0 +1,34 @@
+runtell: ./update.sh "my file"
+recorded 2026-12-25T09:00:00Z on linux x86_64 with Runtell 0.1.0
+exit code 0 after 40 ms, 1 process
+Changed
+  wrote    ./dist/app.js
+  wrote    ./node_modules/pkg/index.js
+  wrote    ./app.conf
+  wrote    ./README
+  wrote    ~/.cache/tool/1
+  created  ./node_modules/pkg/
+  created  ./empty/
+  deleted  ./node_modules/pkg/gone.js
+  deleted  ./lost
+  deleted  ./old/
+  deleted  ./old/a
+  deleted  ./old/b/
+  deleted  ./old/b/c
+  renamed  ./app.conf -> ./app.conf.old
+  wrote and deleted again  $TMP/a1
+  wrote and deleted again  $TMP/d1/x
+Programs started
+  ./update.sh "my file"  [./update.sh]
+Other files read
+  $TMP/a1
+  /dev/urandom
+  /etc/passwd
+  ~/.cache/tool/2
+Libraries loaded
+  /usr/lib/libc.so.6
+Directories listed
+  ./
+Only checked
+  ./dist
+  ./src

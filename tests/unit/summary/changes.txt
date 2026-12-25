@@ -1,0 +1,15 @@
+runtell: ./update.sh "my file"
+exit code 0 after 40 ms, 1 process
+Changed
+  wrote    ./README
+  wrote    ./app.conf
+  wrote    ./dist/app.js
+  wrote    ./node_modules/pkg/index.js
+  created  ./empty/
+  deleted  ./lost
+  deleted  ./node_modules/pkg/gone.js
+  deleted  ./old/ (2 files)
+  renamed  ./app.conf -> ./app.conf.old
+  wrote and deleted again: 2 temporary files
+Left out (--all shows everything)
+  2 system files, 1 cache file changed, 1 cache file read, 1 directory listed, 2 files only checked

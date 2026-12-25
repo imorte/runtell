@@ -1,0 +1,21 @@
+runtell: ./build.sh --fast
+recorded 2026-12-25T10:00:00Z on macos arm64 with Runtell 0.0.1
+killed by signal 9 (KILL) after 20 ms, 3 processes
+Changed
+  renamed  ./out.tmp -> ./out.js
+Programs started
+  /bin/sh ./build.sh --fast  [/bin/sh]
+    /usr/bin/grep
+    node build.js  [/opt/homebrew/bin/node]  -> killed by signal 9 (KILL)
+Not allowed
+  read     ./bad\xff\xfebytes\n.txt
+Other files read
+  ./имя с "кавычками" 🙂.txt
+Not seen
+  The system does not allow watching:
+    /bin/sh: files, network, environment variables
+    /usr/bin/grep: files, network, environment variables, programs it started
+  Read all environment variables at once:
+    /opt/homebrew/bin/node: environment variables
+In the record, but this version cannot show it
+  1 network event, 1 environment lookup

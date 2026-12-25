@@ -1,0 +1,20 @@
+runtell: npm test
+exit code 1 after 88 ms, 2 processes
+Changed
+  wrote    ~/.npm/_logs/2026-12-25T09_20_00_377Z-debug-0.log
+  wrote and deleted again: 1 temporary file
+Configuration read
+  ./.env
+  ./package.json
+  ~/.npmrc
+Programs started
+  node /usr/bin/npm test  -> exit code 1
+    node test.js  (via sh)  -> exit code 1
+Looked for, but not found
+  ./.env.local
+Other files read
+  ./test.js
+Left out (--all shows everything)
+  1 system file
+In the record, but this version cannot show it
+  1 network event, 3 environment lookups
