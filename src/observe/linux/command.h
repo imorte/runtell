@@ -2,11 +2,11 @@
 #ifndef RUNTELL_LINUX_COMMAND_H
 #define RUNTELL_LINUX_COMMAND_H
 
+#include "signals.h"
 #include "tracer.h"
 
 #include "runtell/error.h"
 
-#include <signal.h>
 #include <stdnoreturn.h>
 
 typedef struct rt_command {
@@ -34,10 +34,9 @@ typedef struct rt_start {
     rt_shared *shared;
     const struct sock_fprog *filter;
     pid_t tracer;
-    int link;     /* to the tracer, -1 to start without one */
-    int failure;  /* gets errno as an int if the command cannot be started */
-    sigset_t signals;             /* to restore: blocked signals */
-    struct sigaction child_action; /* to restore: what SIGCHLD does */
+    rt_signals signals; /* to restore */
+    int link;           /* to the tracer, -1 to start without one */
+    int failure;        /* gets errno as an int if the command cannot be started */
 } rt_start;
 
 /* Runs in the new process and becomes the command. */

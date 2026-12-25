@@ -28,12 +28,13 @@ typedef enum rt_call_kind {
     RT_CALL_RENAME,
     RT_CALL_LINK,
     RT_CALL_CHROOT,
+    RT_CALL_VIEW, /* afterwards paths may lead to other files than before */
     RT_CALL_EXEC,
     RT_CALL_MAP,      /* mmap of a file as executable code */
     RT_CALL_RING,     /* io_uring: requests that are no system calls */
     RT_CALL_SUBMIT,
     RT_CALL_PTRACE,
-    RT_CALL_CLONE,  /* asks not to be traced */
+    RT_CALL_CLONE,  /* asks not to be traced, or for mounts of its own */
     RT_CALL_FOREIGN /* a call by the rules of another architecture */
 } rt_call_kind;
 

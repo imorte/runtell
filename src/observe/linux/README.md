@@ -10,10 +10,11 @@ at the system calls listed in `calls.c` and lets all others run at full speed. A
 stop a tracer, attached with `ptrace`, reads the arguments and the result and reports
 an event. Static programs and direct system calls are seen like all others.
 
-There are three processes:
+There are four processes:
 
 ```
 runtell ── tracer       reports events to runtell through a pipe
+      ├─── witness      tells which signals went to the whole process group
       └─── the command
 ```
 
@@ -26,6 +27,7 @@ program has ended, even if Runtell is killed.
 | `observer.c` | Runtell's side: starts the others, passes on events and signals |
 | `command.c` | Finds the command and starts it |
 | `calls.c` | The list of system calls and the filter |
+| `signals.c` | Decides which signals to pass on to the command |
 | `tracer.c` | Handles stops, processes, threads and signals |
 | `follow.c` | Turns calls into events |
 | `remote.c` | Reads memory and `/proc` of observed processes |
@@ -58,7 +60,7 @@ and returns. They keep running, with the tracer in the background.
 | `arch` | A 32-bit program. Its files are not seen, the programs it starts are |
 | `protected` | A program with special rights, see below, or one whose memory may not be read |
 | `running` | The process outlived the command |
-| `dropped` | Memory ran out |
+| `dropped` | Memory ran out; a path is longer than the system can tell (4096 bytes); or a program with its own root or mounts used a file that is not the same one for us |
 
 ## What is different for the command
 
@@ -77,6 +79,12 @@ and returns. They keep running, with the tracer in the background.
 - A child started with `clone3` and `CLONE_UNTRACED` is not observed, and its file
   access fails the same way. With `clone` the flag is taken away.
 
-Ctrl+C reaches the command and Runtell, which only takes note. A signal sent to Runtell
-alone is passed on. When the command is stopped with Ctrl+Z, Runtell stops as well, so
-that the shell notices.
+## Signals to Runtell
+
+Ctrl+C reaches the command and Runtell, which only takes note. The same goes for every
+signal that is sent to the whole process group. A signal sent to Runtell alone is passed
+on, except one that the command itself sends to its parent. Only `SIGKILL` and `SIGSTOP`
+cannot be caught: after `SIGKILL` the command goes on, after `SIGSTOP` as well.
+
+When the command is stopped, by Ctrl+Z for example, Runtell stops as well, so that the
+shell notices. When either of them is continued, so is the other.

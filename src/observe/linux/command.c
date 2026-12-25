@@ -177,21 +177,9 @@ static int execute(const rt_command *c) {
     return error;
 }
 
-/* A signal must not run Runtell's handlers here. Ignored ones stay ignored. */
-static void remove_handlers(void) {
-    struct sigaction action;
-    for (int signal = 1; signal < NSIG; signal++) {
-        if (sigaction(signal, NULL, &action) != 0 || action.sa_handler == SIG_IGN) continue;
-        memset(&action, 0, sizeof action);
-        sigaction(signal, &action, NULL);
-    }
-}
-
 noreturn void rt_command_run(const rt_start *s) {
     if (s->link >= 0 && get_traced(s)) install_filter(s);
-    sigaction(SIGCHLD, &s->child_action, NULL);
-    remove_handlers();
-    sigprocmask(SIG_SETMASK, &s->signals, NULL);
+    rt_signals_restore_for_command(&s->signals);
     int error = execute(s->command);
     ssize_t n = write(s->failure, &error, sizeof error);
     (void)n; /* Runtell was killed */

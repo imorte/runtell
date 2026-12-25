@@ -6,6 +6,9 @@
 #include <sys/syscall.h>
 
 /* Newer than some system headers. These numbers are the same on every system. */
+#ifndef SYS_move_mount
+#define SYS_move_mount 429
+#endif
 #ifndef SYS_openat2
 #define SYS_openat2 437
 #endif
@@ -73,6 +76,11 @@ static const rt_call calls[] = {
     AT(mkdirat, MKDIR, 0, 1),
     AT(unlinkat, DELETE, 0, 1),
     PATH(chroot, CHROOT, 0),
+    OTHER(pivot_root, VIEW),
+    OTHER(unshare, VIEW),
+    OTHER(setns, VIEW),
+    OTHER(mount, VIEW),
+    OTHER(move_mount, VIEW),
     PATH(execve, EXEC, 0),
     AT(execveat, EXEC, 0, 1),
     OTHER(mmap, MAP),
@@ -183,7 +191,7 @@ const struct sock_fprog *rt_call_filter(void) {
         } else if (calls[id].kind == RT_CALL_CLONE) {
             add(BPF_JMP | BPF_JEQ | BPF_K, number, 0, 4);
             load_argument(0);
-            add(BPF_JMP | BPF_JSET | BPF_K, CLONE_UNTRACED, 0, 1);
+            add(BPF_JMP | BPF_JSET | BPF_K, CLONE_UNTRACED | CLONE_NEWNS, 0, 1);
             leave(SECCOMP_RET_TRACE | id);
             leave(SECCOMP_RET_ALLOW);
         } else {

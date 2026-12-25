@@ -12,6 +12,10 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
+#ifndef SYS_openat2
+#define SYS_openat2 437
+#endif
+
 /* The smallest page. A read must not fail because of what follows the string. */
 #define PAGE 4096
 
@@ -132,10 +136,49 @@ bool rt_remote_stat(pid_t tid, const char *name, struct stat *st) {
     return ok;
 }
 
-bool rt_remote_descriptor(pid_t tid, int fd, char *to) {
-    char name[24];
-    snprintf(name, sizeof name, "fd/%d", fd);
-    return rt_remote_link(tid, name, to);
+/* What is at the end of the path, not following a last link. Opens it without effect. */
+static bool identify(int dir, const char *path, uint64_t resolve, struct stat *st) {
+    struct {
+        uint64_t flags, mode, resolve;
+    } how = {O_PATH | O_NOFOLLOW | O_CLOEXEC, 0, resolve};
+    if (!path[0]) return fstat(dir, st) == 0;
+    int fd = (int)syscall(SYS_openat2, dir, path, &how, sizeof how);
+    if (fd < 0) return false;
+    bool ok = fstat(fd, st) == 0;
+    close(fd);
+    return ok;
+}
+
+bool rt_remote_same_file(pid_t tid, const char *name, const char *base, const char *path) {
+    char link[64];
+    snprintf(link, sizeof link, "/proc/%d/%s", (int)tid, name);
+    int there = open(link, O_PATH | O_CLOEXEC);
+    if (there < 0 && act_as_owner(tid)) {
+        there = open(link, O_PATH | O_CLOEXEC);
+        act_as_myself();
+    }
+    int here = open(base, O_PATH | O_CLOEXEC);
+    /* Links to absolute paths must not lead out of its root. */
+    uint64_t resolve = strcmp(name, "root") == 0 ? 0x10 /* RESOLVE_IN_ROOT */ : 0;
+    while (*path == '/') path++;
+    char *rest = strdup(path);
+    bool same = false;
+    while (there >= 0 && here >= 0 && rest) {
+        struct stat a, b;
+        bool found_there = identify(there, rest, resolve, &a);
+        bool found_here = identify(here, rest, resolve, &b);
+        if (found_there || found_here) {
+            same = found_there && found_here && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+            break;
+        }
+        /* It exists for neither of us. Would it be created in the same directory? */
+        char *slash = strrchr(rest, '/');
+        rest[slash ? slash - rest : 0] = '\0';
+    }
+    free(rest);
+    if (there >= 0) close(there);
+    if (here >= 0) close(here);
+    return same;
 }
 
 bool rt_remote_is_directory(pid_t tid, int fd) {

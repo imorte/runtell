@@ -37,7 +37,7 @@ void rt_queue_flush(rt_queue *q, uint64_t time_us, bool wait);
 
 /*
  * The last thing in the stream: the tracer has nothing more to say. `stays` tells
- * that it will not end now, because some programs are still running.
+ * that it will not end now, because some programs are still running. Needs no memory.
  */
 void rt_queue_finish(rt_queue *q, bool stays);
 
@@ -47,13 +47,17 @@ typedef struct rt_stream {
     char *data;
     size_t size;
     size_t capacity;
+    size_t skip;   /* bytes to ignore, the rest of an event that did not fit */
     bool finished; /* rt_queue_finish was called at the other end */
     bool stays;    /* with this */
+    bool dropped;  /* an event was lost here or at the other end */
 } rt_stream;
 
-typedef enum rt_stream_state { RT_STREAM_OPEN, RT_STREAM_CLOSED, RT_STREAM_NOMEM } rt_stream_state;
+/* False when out of memory. Later there may be less of it, and events are lost. */
+bool rt_stream_begin(rt_stream *s);
 
-/* Reads once and passes on every event that is complete. */
-rt_stream_state rt_stream_read(rt_stream *s, int fd, rt_sink sink);
+/* Reads once and passes on every event that is complete. False at the end. */
+bool rt_stream_read(rt_stream *s, int fd, rt_sink sink);
+void rt_stream_end(rt_stream *s);
 
 #endif

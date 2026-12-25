@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <linux/ptrace.h>
 #include <linux/sched.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
@@ -91,13 +92,6 @@ static void finish(session *s) {
             stays = true;
         }
     }
-    if (t->queue.dropped) {
-        rt_event e = {.type = RT_EVENT_GAP, .proc = (uint64_t)t->command};
-        e.time_us = rt_shared_now(t->shared);
-        e.u.gap.reason = RT_GAP_DROPPED;
-        e.u.gap.lost = RT_LOST_ALL;
-        rt_queue_event(&t->queue, &e);
-    }
     rt_queue_finish(&t->queue, stays);
     close(t->queue.fd);
     set_timer(s, false);
@@ -165,7 +159,11 @@ static rt_task *find_task(session *s, pid_t tid) {
     rt_tasks *tasks = &s->t.tasks;
     rt_task *task = rt_tasks_find(tasks, tid);
     pid_t pid, parent_pid;
-    if (task || !rt_remote_family(tid, &pid, &parent_pid)) return task;
+    if (task) return task;
+    if (!rt_remote_family(tid, &pid, &parent_pid)) {
+        if (errno != ENOENT && errno != ESRCH) s->t.queue.dropped = true;
+        return NULL; /* it was killed */
+    }
     rt_process *process = rt_tasks_process(tasks, pid);
     if (!process) {
         rt_process *parent = rt_tasks_process(tasks, parent_pid);
@@ -228,7 +226,8 @@ static void enter(session *s, pid_t tid) {
         const rt_call *call = rt_call_by_id(info.seccomp.ret_data);
         rt_task *task = s->quiet ? NULL : find_task(s, tid);
         if (call && call->kind == RT_CALL_CLONE) {
-            clear_untraced(tid);
+            if (info.seccomp.args[0] & CLONE_UNTRACED) clear_untraced(tid);
+            if (task && info.seccomp.args[0] & CLONE_NEWNS) task->process->own_view = true;
         } else if (call && task) {
             uint64_t args[6];
             for (size_t i = 0; i < 6; i++) args[i] = info.seccomp.args[i];
@@ -305,9 +304,6 @@ static void stopped(session *s, pid_t tid, int status) {
             leave(s, tid);
             return;
         }
-        if (!s->quiet && is_thread_of(tid, s->t.command)) {
-            atomic_store(&s->t.shared->signal_us[signal], rt_shared_now(s->t.shared));
-        }
         resume(tid, PTRACE_CONT, signal);
         return;
     case PTRACE_EVENT_SECCOMP:
@@ -358,6 +354,7 @@ static bool attach(session *s) {
         n = read(s->link, &t->command, sizeof t->command);
     } while (n < 0 && errno == EINTR);
     if (n != (ssize_t)sizeof t->command) return false;
+    if (access("/proc/self/fd", F_OK) != 0) return false; /* too much would be missing */
     rt_process *process = rt_tasks_add_process(&t->tasks, t->command, NULL);
     if (!process || !rt_tasks_add(&t->tasks, t->command, process) ||
         trace(PTRACE_SEIZE, t->command, 0, (void *)(long)OPTIONS) != 0) {

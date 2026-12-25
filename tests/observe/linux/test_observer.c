@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -167,7 +168,9 @@ static rt_record record;
 /* Counts from 1 like the core will do. Also checks what must be true of every record. */
 static size_t number_of(known *list, size_t *count, const rt_event *e) {
     size_t i = *count;
-    while (i > 0 && !(list[i - 1].proc == e->proc && list[i - 1].alive)) i--;
+    /* That something is missing may turn out only after the end. */
+    bool late = e->type == RT_EVENT_GAP;
+    while (i > 0 && !(list[i - 1].proc == e->proc && (list[i - 1].alive || late))) i--;
     if (i == 0) {
         if (e->type != RT_EVENT_PROCESS) {
             fail("event %d of an unknown process", (int)(e - record.events));
@@ -407,6 +410,41 @@ static void test_addresses(void) {
     if (count_lines("1 read ") != 3 || count_lines("1 read error @/xxx") != 1 ||
         count_lines("1 read missing @/xxx") != 1 || count_lines("gap") != 0) {
         fail("got:\n%s", out);
+    }
+}
+
+/* What cannot be told is a gap, once, and nothing else is missing. */
+static void test_deep(void) {
+    run(NULL, COMMAND(actor, "deep", scene));
+    show();
+    expect_code(0, 0);
+    int made = count_lines("1 mkdir ok @/ddd");
+    if (made < 15 || made >= 31) fail("%d directories", made);
+    if (count_lines("1 gap dropped files actor\n") != 1 || count_lines("gap") != 1 ||
+        count_lines("write") != 0) {
+        fail("got:\n%s", out);
+    }
+}
+
+/* A path in there is only reported if it is the same file for us. */
+static void test_own_root(void) {
+    run(NULL, COMMAND(actor, "own-root", scene));
+    show();
+    if (record.code == 77) skip("not allowed to mount");
+    expect("1 start actor by 0: actor own-root @\n"
+           "1 mkdir ok @/root\n"
+           "1 mkdir ok @/same\n"
+           "1 gap dropped files actor\n"
+           "1 write ok @/same/file\n"
+           "1 write ok @/same/again\n"
+           "1 exit 0\n");
+    for (size_t i = 0; i < record.count; i++) {
+        const rt_event *e = &record.events[i];
+        if (e->type != RT_EVENT_FILE) continue;
+        const char *path = e->u.file.path;
+        if (strcmp(path, "/inside") == 0 || strcmp(path, "/relative") == 0) {
+            fail("%s is not a file of this system", path);
+        }
     }
 }
 
@@ -665,13 +703,89 @@ static void test_signals(void) {
     expect_code(0, 0);
 }
 
+/* `timeout` sends a signal to the command and then to the group. */
+static void test_blocked_signal(void) {
+    check(pipe(output) == 0, "pipe");
+    pid_t pid = start(capture, COMMAND(actor, "waits", scene));
+    await("ready");
+    pause_ms(50);
+    kill(pid, SIGTERM);
+    kill(-pid, SIGTERM);
+    wait_for(pid);
+    expect_output("TERM 1\n");
+    char ready[256];
+    in_scene(ready, sizeof ready, "ready");
+    check(unlink(ready) == 0, "unlink");
+    pid = start(capture, COMMAND(actor, "waits", scene));
+    await("ready");
+    pause_ms(50);
+    kill(pid, SIGTERM);
+    wait_for(pid);
+    expect_output("TERM 1\n");
+}
+
+static void test_group_signals(void) {
+    check(pipe(output) == 0, "pipe");
+    int status = wait_for(start(capture, COMMAND(actor, "group-signals", scene)));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) fail("the observer: %#x", status);
+    show();
+    if (record.code != 5) {
+        char text[1024] = "";
+        ssize_t n = read(output[0], text, sizeof text - 1);
+        fail("the command ended with %d:\n%s", (int)record.code, n > 0 ? text : "");
+    }
+}
+
+/* A timer that was set before Runtell started is meant for the command. */
+static void set_alarm(void) {
+    alarm(1);
+}
+
+static void test_alarm(void) {
+    if (run(set_alarm, COMMAND("sleep", "10")) != 0) fail("the observer was killed");
+    show();
+    expect_code(0, SIGALRM);
+}
+
+static char state_of(pid_t pid) {
+    char name[64], line[256], state = '?';
+    snprintf(name, sizeof name, "/proc/%d/status", (int)pid);
+    FILE *f = fopen(name, "r");
+    while (f && fgets(line, sizeof line, f)) sscanf(line, "State: %c", &state);
+    if (f) fclose(f);
+    return state;
+}
+
+/* Only Runtell is told to continue. It has to tell the command. */
+static void continue_alone(preparation prepare) {
+    char ready[256];
+    in_scene(ready, sizeof ready, "ready");
+    pid_t pid = start(prepare, COMMAND(actor, "suspends", scene));
+    await("ready");
+    for (int i = 0; i < 200 && state_of(pid) != 'T'; i++) pause_ms(10);
+    if (state_of(pid) != 'T') fail("the observer did not stop");
+    pause_ms(100);
+    kill(pid, SIGCONT);
+    wait_for(pid);
+    read_record();
+    expect_code(0, 0);
+    check(unlink(ready) == 0, "unlink");
+}
+
 /* A shell with job control: sees the observer stop and continue with the command. */
+static preparation extra;
+
+static void capture_and_extra(void) {
+    capture();
+    if (extra) extra();
+}
+
 static void as_shell(const char *terminal, const char *name, const char *more) {
     setsid();
     int fd = open(terminal, O_RDWR);
     if (fd < 0) _exit(10);
     signal(SIGTTOU, SIG_IGN);
-    pid_t pid = start(capture, COMMAND(actor, name, scene, more));
+    pid_t pid = start(capture_and_extra, COMMAND(actor, name, scene, more));
     setpgid(pid, pid);
     if (tcsetpgrp(fd, pid) != 0) _exit(11);
     int status;
@@ -793,6 +907,50 @@ static void no_leak_check(void) {
     setenv("ASAN_OPTIONS", "detect_leaks=0", 1);
 }
 
+/* Without a tracer Runtell has to notice by itself that the command was stopped. */
+static void test_stopping(void) {
+    no_leak_check();
+    check(pipe(output) == 0, "pipe");
+    continue_alone(NULL);
+    continue_alone(forbid_ptrace);
+    extra = forbid_ptrace;
+    int code = in_terminal("signals", NULL, CTRL_Z CTRL_C);
+    if (code != 20) fail("Ctrl+Z: %d", code);
+    expect_output("INT 1 TERM 0 CONT 1 USR1 0 TSTP 0\n");
+    code = in_terminal("suspends", NULL, "");
+    if (code != 20) fail("SIGSTOP: %d", code);
+}
+
+#if defined(__SANITIZE_ADDRESS__)
+#define SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define SANITIZED 1
+#endif
+#endif
+
+/* The command has started: whatever happens to us, its result is the result. */
+static void test_low_memory(void) {
+#ifdef SANITIZED
+    skip("the sanitizer needs memory itself");
+#endif
+    char go[256];
+    const struct rlimit nothing = {1 << 20, 1 << 20};
+    pid_t pid = start(NULL, COMMAND(actor, "many-arguments", scene));
+    await("ready");
+    check(prlimit(pid, RLIMIT_AS, &nothing, NULL) == 0, "prlimit");
+    in_scene(go, sizeof go, "go");
+    close(open(go, O_WRONLY | O_CREAT, 0644));
+    int status = wait_for(pid);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) fail("the observer: %#x", status);
+    show();
+    expect_code(3, 0);
+    if (!strstr(out, "2 start actor by 1:\n2 exit 3\n1 write ok @/after\n1 exit 3\n"
+                     "1 gap dropped files net env children\n")) {
+        fail("got:\n%s", out);
+    }
+}
+
 static void test_forbidden(void) {
     no_leak_check();
     int code = run(forbid_ptrace, COMMAND(actor, "files", scene));
@@ -879,6 +1037,8 @@ static const struct {
     {"static", test_static},
     {"descriptors", test_descriptors},
     {"addresses", test_addresses},
+    {"deep", test_deep},
+    {"own-root", test_own_root},
     {"denied", test_denied},
     {"library", test_library},
     {"interrupted", test_interrupted},
@@ -895,6 +1055,11 @@ static const struct {
     {"killed-observer", test_killed_observer},
     {"starting", test_starting},
     {"signals", test_signals},
+    {"blocked-signal", test_blocked_signal},
+    {"group-signals", test_group_signals},
+    {"alarm", test_alarm},
+    {"stopping", test_stopping},
+    {"low-memory", test_low_memory},
     {"terminal", test_terminal},
     {"traces", test_traces},
     {"ring", test_ring},

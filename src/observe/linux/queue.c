@@ -18,8 +18,8 @@ typedef struct head {
     uint64_t proc;
     uint64_t time_us;
     int64_t number; /* parent or exit code */
-    uint32_t a;     /* operation, reason or signal */
-    uint32_t b;     /* result, what is lost, or whether argv is known */
+    uint32_t a;     /* operation, reason or signal; at the end: whether the tracer stays */
+    uint32_t b;     /* result, what is lost, or whether argv is known; at the end: dropped */
 } head;
 
 /* ---- Writing ---- */
@@ -51,50 +51,57 @@ static void put_string(rt_queue *q, const char *s) {
     q->end += size;
 }
 
-static uint64_t put(rt_queue *q, head h, const char *first, const char *second,
-                    const char *const *list) {
+static bool put(rt_queue *q, head h, const char *first, const char *second,
+                const char *const *list) {
     size_t size = sizeof h + string_size(first) + string_size(second);
     for (size_t i = 0; list && list[i]; i++) size += string_size(list[i]);
     if (size > UINT32_MAX || !reserve(q, size)) {
         q->dropped = true;
-        return 0;
+        return false;
     }
-    uint64_t position = q->taken + (q->end - q->start);
     h.size = (uint32_t)size;
     memcpy(q->data + q->end, &h, sizeof h);
     q->end += sizeof h;
     put_string(q, first);
     put_string(q, second);
     for (size_t i = 0; list && list[i]; i++) put_string(q, list[i]);
-    return position;
+    return true;
 }
 
 uint64_t rt_queue_event(rt_queue *q, const rt_event *e) {
     if (q->broken) return 0;
     if (q->end - q->start > QUEUE_LIMIT) rt_queue_flush(q, UINT64_MAX, true);
+    uint64_t position = q->taken + (q->end - q->start);
     head h = {0, (uint32_t)e->type, e->proc, e->time_us, 0, 0, 0};
     switch (e->type) {
     case RT_EVENT_PROCESS:
         h.number = (int64_t)e->u.process.parent;
         h.b = e->u.process.argv != NULL;
-        return put(q, h, e->u.process.path, NULL, e->u.process.argv);
+        if (!put(q, h, e->u.process.path, NULL, e->u.process.argv)) {
+            h.b = false; /* what follows needs to know the program at least */
+            put(q, h, e->u.process.path, NULL, NULL);
+        }
+        break;
     case RT_EVENT_EXIT:
         h.number = e->u.exit.code;
         h.a = (uint32_t)e->u.exit.signal;
-        return put(q, h, NULL, NULL, NULL);
+        put(q, h, NULL, NULL, NULL);
+        break;
     case RT_EVENT_FILE:
         h.a = (uint32_t)e->u.file.op;
         h.b = (uint32_t)e->u.file.result;
-        return put(q, h, e->u.file.path, e->u.file.to, NULL);
+        put(q, h, e->u.file.path, e->u.file.to, NULL);
+        break;
     case RT_EVENT_GAP:
         h.a = (uint32_t)e->u.gap.reason;
         h.b = e->u.gap.lost;
-        return put(q, h, e->u.gap.what, NULL, NULL);
+        put(q, h, e->u.gap.what, NULL, NULL);
+        break;
     case RT_EVENT_NET:
     case RT_EVENT_ENV:
         break; /* not observed yet */
     }
-    return 0;
+    return position;
 }
 
 bool rt_queue_make_load(rt_queue *q, uint64_t position) {
@@ -156,15 +163,22 @@ void rt_queue_flush(rt_queue *q, uint64_t time_us, bool wait) {
 }
 
 void rt_queue_finish(rt_queue *q, bool stays) {
-    if (q->broken) return;
-    head h = {0, FINISHED, 0, 0, 0, stays, 0};
-    put(q, h, NULL, NULL, NULL);
     rt_queue_flush(q, UINT64_MAX, true);
+    if (q->broken) return;
+    head h = {sizeof h, FINISHED, 0, 0, 0, stays, q->dropped};
+    struct pollfd p = {q->fd, POLLOUT, 0};
+    while (write(q->fd, &h, sizeof h) < 0 && (errno == EAGAIN || errno == EINTR)) poll(&p, 1, -1);
 }
 
 /* ---- Reading ---- */
 
-/* The strings are inside `text` and end with a NUL: the tracer wrote them. */
+/* More than any event but one with many arguments. */
+#define STREAM_SIZE (128u * 1024)
+
+/*
+ * The strings are inside `text` and end with a NUL: the tracer wrote them. False if a
+ * program had to be reported without its arguments.
+ */
 static bool pass_on(const head *h, const char *text, size_t size, rt_sink sink) {
     const char *end = text + size;
     const char *first = size ? text : NULL;
@@ -175,14 +189,13 @@ static bool pass_on(const head *h, const char *text, size_t size, rt_sink sink) 
     case RT_EVENT_PROCESS: {
         size_t n = 0;
         for (const char *p = rest; p < end; p += strlen(p) + 1) n++;
-        argv = malloc((n + 1) * sizeof *argv);
-        if (!argv) return false;
+        if (h->b) argv = malloc((n + 1) * sizeof *argv);
         n = 0;
-        for (const char *p = rest; p < end; p += strlen(p) + 1) argv[n++] = p;
-        argv[n] = NULL;
+        for (const char *p = rest; argv && p < end; p += strlen(p) + 1) argv[n++] = p;
+        if (argv) argv[n] = NULL;
         e.u.process.parent = (uint64_t)h->number;
         e.u.process.path = first;
-        e.u.process.argv = h->b ? argv : NULL;
+        e.u.process.argv = argv;
         break;
     }
     case RT_EVENT_EXIT:
@@ -203,20 +216,53 @@ static bool pass_on(const head *h, const char *text, size_t size, rt_sink sink) 
     }
     sink.event(sink.context, &e);
     free(argv);
+    return !h->b || argv || e.type != RT_EVENT_PROCESS;
+}
+
+bool rt_stream_begin(rt_stream *s) {
+    memset(s, 0, sizeof *s);
+    s->data = malloc(STREAM_SIZE);
+    s->capacity = STREAM_SIZE;
+    return s->data != NULL;
+}
+
+void rt_stream_end(rt_stream *s) {
+    free(s->data);
+    s->data = NULL;
+}
+
+/* Makes room for an event of this size. */
+static bool grow(rt_stream *s, size_t size) {
+    if (size <= s->capacity) return true;
+    char *data = realloc(s->data, size);
+    if (!data) return false;
+    s->data = data;
+    s->capacity = size;
     return true;
 }
 
-rt_stream_state rt_stream_read(rt_stream *s, int fd, rt_sink sink) {
-    if (s->capacity - s->size < 64 * 1024) {
-        size_t capacity = s->capacity ? s->capacity * 2 : 128 * 1024;
-        char *data = realloc(s->data, capacity);
-        if (!data) return RT_STREAM_NOMEM;
-        s->data = data;
-        s->capacity = capacity;
-    }
+/* The start of an event that does not fit. Only the arguments of a program are so long. */
+static void pass_on_start(rt_stream *s, head h, rt_sink sink) {
+    char *path = s->data + sizeof h;
+    size_t size = s->size - sizeof h;
+    const char *end = memchr(path, '\0', size);
+    h.b = false;
+    if (h.type == RT_EVENT_PROCESS && end) pass_on(&h, path, (size_t)(end + 1 - path), sink);
+    s->dropped = true;
+    s->skip = h.size - s->size;
+    s->size = 0;
+}
+
+bool rt_stream_read(rt_stream *s, int fd, rt_sink sink) {
     ssize_t n = read(fd, s->data + s->size, s->capacity - s->size);
-    if (n < 0) return errno == EINTR || errno == EAGAIN ? RT_STREAM_OPEN : RT_STREAM_CLOSED;
-    if (n == 0) return RT_STREAM_CLOSED;
+    if (n < 0) return errno == EINTR || errno == EAGAIN;
+    if (n == 0) return false;
+    if (s->skip) { /* there is nothing else in the buffer */
+        size_t skipped = s->skip < (size_t)n ? s->skip : (size_t)n;
+        s->skip -= skipped;
+        n -= (ssize_t)skipped;
+        memmove(s->data, s->data + skipped, (size_t)n);
+    }
     s->size += (size_t)n;
 
     size_t used = 0;
@@ -227,12 +273,18 @@ rt_stream_state rt_stream_read(rt_stream *s, int fd, rt_sink sink) {
         if (h.type == FINISHED) {
             s->finished = true;
             s->stays = h.a;
+            s->dropped |= h.b;
         } else if (!pass_on(&h, s->data + used + sizeof h, h.size - sizeof h, sink)) {
-            return RT_STREAM_NOMEM;
+            s->dropped = true;
         }
         used += h.size;
     }
     memmove(s->data, s->data + used, s->size - used);
     s->size -= used;
-    return RT_STREAM_OPEN;
+    if (s->size >= sizeof(head)) {
+        head h;
+        memcpy(&h, s->data, sizeof h);
+        if (!grow(s, h.size) && s->size == s->capacity) pass_on_start(s, h, sink);
+    }
+    return !s->finished;
 }

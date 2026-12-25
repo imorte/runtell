@@ -28,7 +28,7 @@ void rt_task_forget_call(rt_task *task) {
     free(task->to);
     task->path = NULL;
     task->to = NULL;
-    task->hidden = false;
+    task->hidden = 0;
     task->call = NULL;
 }
 
@@ -56,7 +56,7 @@ rt_process *rt_tasks_add_process(rt_tasks *t, pid_t pid, rt_process *parent) {
     if (parent) {
         process->parent = parent->pid;
         process->program = parent->program;
-        process->own_root = parent->own_root;
+        process->own_view = parent->own_view;
         if (process->program) process->program->users++;
     }
     process->next = t->processes[bucket(pid)];

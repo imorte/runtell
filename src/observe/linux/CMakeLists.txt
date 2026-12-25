@@ -8,6 +8,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
     observer.c
     queue.c
     remote.c
+    signals.c
     tasks.c
     tracer.c)
 else()

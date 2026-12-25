@@ -7,10 +7,12 @@
 #include <linux/fs.h>
 #include <linux/io_uring.h>
 #include <linux/ptrace.h>
+#include <linux/sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -20,7 +22,7 @@
 /* ---- Events ---- */
 
 static const char *program_path(const rt_process *process) {
-    return process->program ? process->program->path : "unknown";
+    return process->program ? process->program->path : "/unknown";
 }
 
 static void send(rt_tracer *t, const rt_process *process, rt_event *e) {
@@ -102,8 +104,24 @@ static char *join(const char *base, const char *path) {
     return joined;
 }
 
-static bool may_not_look(int error) {
-    return error == EPERM || error == EACCES || error == ENOSYS;
+/* A path could not be found out. Says so, unless there was nothing to find. */
+static void report_hidden(rt_tracer *t, rt_process *process, int error) {
+    switch (error) {
+    case 0:
+    case ENOENT: /* no such descriptor */
+    case ESRCH:  /* the process was killed */
+    case EFAULT: /* no such address */
+    case EINVAL: /* the descriptor is not a file */
+        break;
+    case EPERM:
+    case EACCES:
+    case ENOSYS:
+        gap(t, process, RT_GAP_PROTECTED, RT_LOST_FILES);
+        break;
+    default: /* such as a path that is too long for the system to tell */
+        gap(t, process, RT_GAP_DROPPED, RT_LOST_FILES);
+        break;
+    }
 }
 
 /*
@@ -112,19 +130,28 @@ static bool may_not_look(int error) {
  */
 static char *argument(rt_tracer *t, rt_task *task, uint64_t address, int dir,
                       bool below_dir) {
-    char path[PATH_MAX], base[RT_LINK_SIZE];
+    char path[PATH_MAX], base[RT_LINK_SIZE] = "", descriptor[24];
+    const char *start = "cwd"; /* where the path starts, in /proc */
+    bool own_view = task->process->own_view;
     if (address == 0) return NULL;
-    bool ok = rt_remote_path(task->tid, address, path);
-    if (ok && path[0] == '\0') return NULL;
-    if (ok && path[0] == '/' && !below_dir) {
-        base[0] = '\0';
-        ok = !task->process->own_root || rt_remote_link(task->tid, "root", base);
-    } else if (ok) {
-        ok = dir == AT_FDCWD ? rt_remote_link(task->tid, "cwd", base)
-                             : rt_remote_descriptor(task->tid, dir, base);
+    if (!rt_remote_path(task->tid, address, path)) {
+        task->hidden = errno;
+        return NULL;
     }
-    if (!ok) {
-        if (may_not_look(errno)) task->hidden = true;
+    if (path[0] == '\0') return NULL;
+    bool absolute = path[0] == '/' && !below_dir;
+    if (absolute) {
+        start = "root";
+    } else if (dir != AT_FDCWD) {
+        snprintf(descriptor, sizeof descriptor, "fd/%d", dir);
+        start = descriptor;
+    }
+    if ((!absolute || own_view) && !rt_remote_link(task->tid, start, base)) {
+        task->hidden = errno;
+        return NULL;
+    }
+    if (own_view && !rt_remote_same_file(task->tid, start, base, path)) {
+        task->hidden = EXDEV;
         return NULL;
     }
     char *joined = join(base, path);
@@ -135,6 +162,22 @@ static char *argument(rt_tracer *t, rt_task *task, uint64_t address, int dir,
 static char *call_path(rt_tracer *t, rt_task *task, const uint64_t *args, int dir, int path) {
     if (path < 0) return NULL;
     return argument(t, task, args[path], dir < 0 ? AT_FDCWD : (int)args[dir], false);
+}
+
+/* The file behind a descriptor. False if there is none to report. */
+static bool descriptor_path(rt_tracer *t, rt_task *task, int fd, char *path) {
+    char name[24];
+    snprintf(name, sizeof name, "fd/%d", fd);
+    if (!rt_remote_link(task->tid, name, path)) {
+        report_hidden(t, task->process, errno);
+        return false;
+    }
+    if (strncmp(path, "/memfd:", 7) == 0) return false; /* generated code, not a file */
+    if (task->process->own_view && !rt_remote_same_file(task->tid, name, path, "")) {
+        report_hidden(t, task->process, EXDEV);
+        return false;
+    }
+    return true;
 }
 
 /* ---- Files opened for reading ---- */
@@ -169,11 +212,7 @@ static void mapped(rt_tracer *t, rt_task *task, rt_result result) {
         return;
     }
     char path[RT_LINK_SIZE];
-    if (!rt_remote_descriptor(task->tid, task->fd, path)) {
-        if (may_not_look(errno)) gap(t, process, RT_GAP_PROTECTED, RT_LOST_FILES);
-        return;
-    }
-    if (strncmp(path, "/memfd:", 7) == 0) return; /* generated code, not a file */
+    if (!descriptor_path(t, task, task->fd, path)) return;
     file(t, process, RT_FILE_LOAD, result, path, NULL);
     remember(process, task->fd, 0, true);
 }
@@ -194,7 +233,7 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
             uint64_t flags, mode, resolve;
         } how;
         if (!rt_remote_read(task->tid, args[call->flags], &how, sizeof how)) {
-            if (may_not_look(errno)) gap(t, process, RT_GAP_PROTECTED, RT_LOST_FILES);
+            report_hidden(t, process, errno);
             return false;
         }
         task->flags = how.flags;
@@ -217,6 +256,9 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
             gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
         }
         return false;
+    case RT_CALL_VIEW:
+        if (call->number == SYS_unshare && !(args[0] & CLONE_NEWNS)) return false;
+        break;
     case RT_CALL_PTRACE:
         if (args[0] != PTRACE_TRACEME && args[0] != PTRACE_ATTACH && args[0] != PTRACE_SEIZE) {
             return false;
@@ -233,7 +275,7 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
     task->to = call_path(t, task, args, call->to_dir, call->to);
     task->call = call;
     if (call->kind == RT_CALL_EXEC) return true; /* if it works, the program will be known */
-    if (task->hidden) gap(t, process, RT_GAP_PROTECTED, RT_LOST_FILES);
+    report_hidden(t, process, task->hidden);
     return call->path < 0 || task->path || task->to;
 }
 
@@ -273,7 +315,7 @@ static void opened(rt_tracer *t, rt_task *task, int64_t value) {
     const char *path = task->path;
     if (fd >= 0) forget(process, fd);
     if (task->call->kind == RT_CALL_OPEN_HANDLE && fd >= 0 &&
-        rt_remote_descriptor(task->tid, fd, found)) {
+        descriptor_path(t, task, fd, found)) {
         path = found;
     }
     if (flags & O_PATH) {
@@ -348,10 +390,13 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         break;
     case RT_CALL_CHROOT:
         file(t, process, RT_FILE_PROBE, result, task->path, NULL);
-        if (result == RT_RESULT_OK) process->own_root = true;
+        if (result == RT_RESULT_OK) process->own_view = true;
+        break;
+    case RT_CALL_VIEW:
+        if (result == RT_RESULT_OK) process->own_view = true;
         break;
     case RT_CALL_EXEC: /* it failed, or the thread would not have come back */
-        if (task->hidden) gap(t, process, RT_GAP_PROTECTED, RT_LOST_FILES);
+        report_hidden(t, process, task->hidden);
         file(t, process, RT_FILE_PROBE, result, task->path, NULL);
         break;
     case RT_CALL_MAP:
@@ -431,8 +476,16 @@ static bool lost_privileges(const rt_tracer *t, pid_t pid) {
 void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
     rt_process *process = task->process;
     char found[RT_LINK_SIZE];
-    const char *path = task->path ? task->path : "unknown";
-    if (rt_remote_link(process->pid, "exe", found)) path = found;
+    const char *path = task->path ? task->path : "/unknown";
+    int hidden = 0;
+    if (!rt_remote_link(process->pid, "exe", found)) {
+        if (!task->path) hidden = errno == ENOENT ? EXDEV : errno;
+    } else {
+        path = found;
+        if (process->own_view && !rt_remote_same_file(process->pid, "exe", found, "")) {
+            hidden = EXDEV;
+        }
+    }
     size_t size = 0;
     char *text = read_argv(process->pid, &size);
     rt_program *program = rt_program_new(path, text, size);
@@ -446,6 +499,7 @@ void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
     process->starting = false;
     process->announced = false;
     announce(t, process);
+    report_hidden(t, process, hidden);
     if (atomic_load(&t->shared->unfiltered)) gap(t, process, RT_GAP_TRACE, RT_LOST_FILES);
     if (lost_privileges(t, process->pid)) gap(t, process, RT_GAP_PROTECTED, RT_LOST_ALL);
     rt_task_forget_call(task);

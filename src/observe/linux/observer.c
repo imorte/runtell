@@ -14,18 +14,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-
-/* How far apart the two may get a signal that was sent to both of them. */
-#define SAME_SIGNAL_US 20000
-
-/* Signals that are meant for the command. */
-static const int forwarded[] = {SIGINT,  SIGQUIT, SIGTERM, SIGHUP, SIGUSR1,
-                                SIGUSR2, SIGTSTP, SIGTTIN, SIGTTOU};
 
 typedef struct run {
     rt_shared *shared;
@@ -33,10 +25,10 @@ typedef struct run {
     pid_t tracer;  /* 0: none */
     pid_t command; /* 0: it has ended */
     int events;    /* from the tracer, -1: closed */
-    int signals;
-    sigset_t blocked;
+    rt_stream stream;
     rt_start start;
     int status; /* of the command */
+    bool held;  /* signals are held */
 } run;
 
 static void close_fd(int *fd) {
@@ -56,59 +48,6 @@ static uint64_t monotonic_us(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
-}
-
-/* ---- Signals ---- */
-
-/*
- * The command shares our terminal and our process group. Ctrl+C reaches both of us:
- * it is only kept from ending Runtell. A signal sent to Runtell alone is passed on.
- */
-static bool block_signals(run *r) {
-    struct sigaction action = {.sa_handler = SIG_DFL};
-    sigemptyset(&r->blocked);
-    for (size_t i = 0; i < sizeof forwarded / sizeof *forwarded; i++) {
-        sigaddset(&r->blocked, forwarded[i]);
-    }
-    sigaddset(&r->blocked, SIGCHLD);
-    sigprocmask(SIG_BLOCK, &r->blocked, &r->start.signals);
-    sigaction(SIGCHLD, &action, &r->start.child_action); /* if ignored, waitpid fails */
-    r->signals = signalfd(-1, &r->blocked, SFD_CLOEXEC | SFD_NONBLOCK);
-    return r->signals >= 0;
-}
-
-static void restore_signals(run *r) {
-    const struct timespec now = {0, 0};
-    while (sigtimedwait(&r->blocked, NULL, &now) > 0) {
-    }
-    sigaction(SIGCHLD, &r->start.child_action, NULL);
-    sigprocmask(SIG_SETMASK, &r->start.signals, NULL);
-    close_fd(&r->signals);
-}
-
-static void forward(run *r, int signal) {
-    const struct timespec moment = {0, SAME_SIGNAL_US * 1000};
-    uint64_t now = rt_shared_now(r->shared);
-    if (r->tracer) {
-        /* Whoever sent it may have sent it to the whole group. */
-        nanosleep(&moment, NULL);
-        uint64_t seen = atomic_load(&r->shared->signal_us[signal]);
-        if (seen && seen + SAME_SIGNAL_US >= now) return;
-    }
-    kill(r->command, signal);
-}
-
-static void take_signals(run *r) {
-    struct signalfd_siginfo info;
-    while (read(r->signals, &info, sizeof info) == (ssize_t)sizeof info) {
-        if (info.ssi_signo == SIGCHLD) {
-            if (r->command && waitpid(r->command, &r->status, WNOHANG) == r->command) {
-                r->command = 0;
-            }
-        } else if (r->command && info.ssi_code <= 0) { /* not from the terminal */
-            forward(r, (int)info.ssi_signo);
-        }
-    }
 }
 
 /* ---- Events ---- */
@@ -177,9 +116,11 @@ static bool start_command(run *r, int *error) {
         return false;
     }
     r->start.failure = failure[1];
+    rt_signal_set early = rt_signals_before_command(&r->start.signals);
     r->command = fork();
     if (r->command == 0) rt_command_run(&r->start);
     *error = r->command < 0 ? errno : 0;
+    if (r->command > 0) rt_signals_send(early, r->command);
     close_fd(&failure[1]);
     close_fd(&r->start.link);
     if (r->command < 0) {
@@ -198,75 +139,103 @@ static bool start_command(run *r, int *error) {
     return false;
 }
 
-static void stop_listening(run *r, rt_stream *stream) {
-    close_fd(&r->events);
-    if (!stream->stays) wait_for(r->tracer, NULL);
-    free(stream->data);
-    stream->data = NULL;
+static void take_signals(run *r) {
+    bool traced = r->events >= 0;
+    rt_signal_set set = rt_signals_for_command(&r->start.signals, r->command, r->tracer);
+    int status;
+    if (!r->command) return;
+    /* With a tracer it is the tracer who stops us together with the command. */
+    if (waitpid(r->command, &status, WNOHANG | (traced ? 0 : WUNTRACED)) == r->command) {
+        if (WIFSTOPPED(status)) {
+            rt_signals_stop_with(r->command);
+        } else {
+            r->status = status;
+            r->command = 0;
+            return;
+        }
+    }
+    rt_signals_send(set, r->command);
 }
 
+/* From here on nothing may fail: the command is running, and its result counts. */
 static void observe(run *r) {
     pid_t command = r->command;
-    rt_stream stream = {NULL, 0, 0, false, false};
+    rt_stream *stream = &r->stream;
     while (r->command || r->events >= 0) {
-        struct pollfd fds[2] = {{r->signals, POLLIN, 0}, {r->events, POLLIN, 0}};
+        struct pollfd fds[2] = {{r->start.signals.fd, POLLIN, 0}, {r->events, POLLIN, 0}};
         if (poll(fds, 2, -1) < 0) continue;
         if (fds[0].revents) take_signals(r);
         if (r->events < 0 || !fds[1].revents) continue;
-        rt_stream_state state = rt_stream_read(&stream, r->events, r->sink);
-        if (state != RT_STREAM_OPEN && !stream.finished) report_dropped(r, command);
-        if (state != RT_STREAM_OPEN || stream.finished) stop_listening(r, &stream);
+        if (rt_stream_read(stream, r->events, r->sink)) continue;
+        close_fd(&r->events);
+        if (stream->dropped || !stream->finished) report_dropped(r, command);
+        /* If programs are left running, the tracer stays with them. */
+        if (!stream->finished || !stream->stays) {
+            wait_for(r->tracer, NULL);
+            r->tracer = 0;
+        }
     }
+}
+
+/* Everything that needs memory or can fail, before the command is started. */
+static rt_status prepare(run *r, rt_command *command, const char *const *argv, rt_error *err) {
+    rt_status status = rt_command_find(command, argv, err);
+    if (status != RT_OK) return status;
+    r->shared = mmap(NULL, sizeof *r->shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS,
+                     -1, 0);
+    if (r->shared == MAP_FAILED) r->shared = NULL;
+    if (!rt_stream_begin(&r->stream) || !r->shared) {
+        return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+    }
+    if (!rt_signals_hold(&r->start.signals)) {
+        return rt_fail(err, RT_ERR_IO, 0, "cannot wait for signals: %s", strerror(errno));
+    }
+    r->held = true;
+    r->shared->start_us = monotonic_us();
+    r->shared->runtell = getpid();
+    r->start.command = command;
+    r->start.shared = r->shared;
+    r->start.filter = rt_call_filter();
+    return RT_OK;
+}
+
+static void clean_up(run *r, rt_command *command) {
+    if (r->held) rt_signals_release(&r->start.signals);
+    if (r->shared) munmap(r->shared, sizeof *r->shared);
+    rt_stream_end(&r->stream);
+    rt_command_free(command);
 }
 
 static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run_result *result,
                              rt_error *err) {
-    run r = {.sink = sink, .events = -1, .signals = -1};
+    run r = {.sink = sink, .events = -1};
     rt_command command;
     int error = 0;
     r.start.link = -1;
-    rt_status status = rt_command_find(&command, options->argv, err);
-    if (status != RT_OK) return status;
-    r.start.command = &command;
-    r.shared = mmap(NULL, sizeof *r.shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1,
-                    0);
-    if (r.shared == MAP_FAILED) {
-        rt_command_free(&command);
-        return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+    rt_status status = prepare(&r, &command, options->argv, err);
+    if (status != RT_OK) {
+        clean_up(&r, &command);
+        return status;
     }
-    r.shared->start_us = monotonic_us();
-    r.shared->runtell = getpid();
-    r.start.shared = r.shared;
-    r.start.filter = rt_call_filter();
 
     bool privileged = rt_command_needs_privileges(&command);
-    if (!block_signals(&r)) {
-        status = rt_fail(err, RT_ERR_IO, 0, "cannot wait for signals: %s", strerror(errno));
-    } else {
-        if (!privileged) start_tracer(&r);
-        if (!start_command(&r, &error)) status = rt_command_failed(&command, error, err);
-    }
-
-    if (status == RT_OK && atomic_load(&r.shared->traced)) {
-        observe(&r);
-    } else {
+    if (!privileged) start_tracer(&r);
+    if (!start_command(&r, &error)) status = rt_command_failed(&command, error, err);
+    bool traced = status == RT_OK && atomic_load(&r.shared->traced);
+    if (!traced) {
         close_fd(&r.events);
         if (r.tracer) wait_for(r.tracer, NULL);
         r.tracer = 0;
-        if (status == RT_OK) {
-            pid_t pid = r.command;
-            report_untraced(&r, privileged ? RT_GAP_PROTECTED : RT_GAP_TRACE);
-            observe(&r);
-            report_untraced_exit(&r, pid);
-        }
     }
     if (status == RT_OK) {
+        pid_t pid = r.command;
+        if (!traced) report_untraced(&r, privileged ? RT_GAP_PROTECTED : RT_GAP_TRACE);
+        observe(&r);
+        if (!traced) report_untraced_exit(&r, pid);
         result->code = WIFSIGNALED(r.status) ? 0 : WEXITSTATUS(r.status);
         result->signal = WIFSIGNALED(r.status) ? WTERMSIG(r.status) : 0;
     }
-    if (r.signals >= 0) restore_signals(&r);
-    munmap(r.shared, sizeof *r.shared);
-    rt_command_free(&command);
+    clean_up(&r, &command);
     return status;
 }
 

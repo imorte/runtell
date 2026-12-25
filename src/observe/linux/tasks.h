@@ -35,7 +35,7 @@ typedef struct rt_process {
     bool announced; /* a PROCESS event was sent */
     bool starting;  /* the command, before it becomes the program we were asked to run */
     bool stopped;   /* by a signal such as SIGSTOP */
-    bool own_root;  /* it or an ancestor used chroot */
+    bool own_view;  /* the same path may lead it to another file than us */
     unsigned char gaps[RT_GAP_RUNNING + 1]; /* what was already reported as lost, by reason */
     rt_opened opened[RT_OPENED];
     unsigned next_opened;
@@ -50,7 +50,7 @@ typedef struct rt_task {
     const rt_call *call;
     char *path;
     char *to;
-    bool hidden; /* the system did not let us read a path */
+    int hidden; /* errno: why we could not find out a path, 0 if we could */
     uint64_t flags;
     int fd;
     struct rt_task *next;

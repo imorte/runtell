@@ -10,7 +10,6 @@
 #include "queue.h"
 #include "tasks.h"
 
-#include <signal.h>
 #include <stdatomic.h>
 #include <stdnoreturn.h>
 
@@ -23,9 +22,6 @@ typedef struct rt_shared {
     atomic_bool traced;        /* the tracer is attached and works */
     atomic_bool unfiltered;    /* the filter could not be installed */
     atomic_bool no_privileges; /* we had to forbid gaining privileges */
-
-    /* When the command last received each signal, 0 for never. */
-    _Atomic uint64_t signal_us[NSIG];
 } rt_shared;
 
 /* Microseconds since the run started, at least 1. */

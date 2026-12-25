@@ -51,10 +51,10 @@ set_target_properties(plugin PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${act
 add_executable(test_observer test_observer.c)
 target_link_libraries(test_observer PRIVATE runtell_core)
 
-foreach(name files static descriptors addresses denied library interrupted no-descriptors
-        raw raw-32 forks executes signaled threads many untraced leaves-behind
-        killed-observer starting signals terminal traces ring forbidden nested other-user
-        unreadable privileges)
+foreach(name files static descriptors addresses deep own-root denied library interrupted
+        no-descriptors raw raw-32 forks executes signaled threads many untraced leaves-behind
+        killed-observer starting signals blocked-signal group-signals alarm stopping
+        low-memory terminal traces ring forbidden nested other-user unreadable privileges)
   add_test(NAME linux-${name} COMMAND test_observer $<TARGET_FILE:observe> ${actors} ${name})
   set_tests_properties(linux-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()

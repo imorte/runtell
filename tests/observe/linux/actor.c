@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -164,6 +165,56 @@ static int addresses(void) {
     check(open(longest, O_RDONLY) < 0 && errno == ENAMETOOLONG, "open a long name");
     longest[250] = '\0';
     check(open(longest, O_RDONLY) < 0 && errno == ENOENT, "open a shorter one");
+    return 0;
+}
+
+/* So deep that the system cannot tell the path any more. */
+static int deep(void) {
+    char name[201];
+    memset(name, 'd', sizeof name - 1);
+    name[sizeof name - 1] = '\0';
+    for (int i = 0; i < 31; i++) check(mkdir(name, 0755) == 0 && chdir(name) == 0, "mkdir");
+    check(touch("deep"), "touch");
+    return 0;
+}
+
+static void write_line(const char *path, const char *line) {
+    FILE *f = fopen(path, "w");
+    check(f && fputs(line, f) >= 0 && fclose(f) == 0, path);
+}
+
+/* Gets a root directory of its own, in which only the scene is the same as outside. */
+static int own_root(void) {
+    char inside[4200], part[4200];
+    uid_t user = geteuid();
+    gid_t group = getegid();
+    if (unshare(CLONE_NEWNS | (user ? CLONE_NEWUSER : 0)) != 0) return 77;
+    if (user) {
+        char line[32];
+        snprintf(line, sizeof line, "0 %d 1", (int)user);
+        write_line("/proc/self/uid_map", line);
+        write_line("/proc/self/setgroups", "deny");
+        snprintf(line, sizeof line, "0 %d 1", (int)group);
+        write_line("/proc/self/gid_map", line);
+    }
+    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) return 77;
+    check(mkdir("root", 0755) == 0 && mkdir("same", 0755) == 0, "mkdir");
+    if (mount("none", "root", "tmpfs", 0, NULL) != 0) return 77;
+    snprintf(inside, sizeof inside, "root%s", args[-1]);
+    for (char *p = inside + 5; *p; p++) {
+        if (*p != '/') continue;
+        snprintf(part, sizeof part, "%.*s", (int)(p - inside), inside);
+        mkdir(part, 0755);
+    }
+    check(mkdir(inside, 0755) == 0 && mkdir("root/old", 0755) == 0, "mkdir inside");
+    check(mount(".", inside, NULL, MS_BIND | MS_REC, NULL) == 0, "mount");
+    check(syscall(SYS_pivot_root, "root", "root/old") == 0 && chdir("/") == 0, "pivot_root");
+    check(umount2("/old", MNT_DETACH) == 0, "umount");
+    snprintf(part, sizeof part, "%s/same/file", args[-1]);
+    check(touch(part), "touch the same");
+    check(touch("/inside"), "touch inside");
+    check(touch("relative"), "touch relative");
+    check(chdir(args[-1]) == 0 && touch("same/again"), "touch again");
     return 0;
 }
 
@@ -443,6 +494,69 @@ static int signals(void) {
     return 0;
 }
 
+/* Takes a signal without ever being interrupted by it, and looks for a second one. */
+static int waits(void) {
+    const struct timespec moment = {0, 200000000};
+    sigset_t set;
+    int signal, n = 1;
+    sigemptyset(&set);
+    sigaddset(&set, SIGTERM);
+    sigprocmask(SIG_BLOCK, &set, NULL);
+    check(touch("ready"), "touch");
+    check(sigwait(&set, &signal) == 0, "sigwait");
+    pause_ms(5);
+    while (sigtimedwait(&set, NULL, &moment) > 0) n++;
+    printf("TERM %d\n", n);
+    return 0;
+}
+
+/* A child sends every signal to the whole group, except those nobody can block. */
+static int group_signals(void) {
+    const struct timespec now = {0, 0};
+    unsigned long long all = ~0ULL; /* the C library would leave two out */
+    int got[65] = {0}, signal, wrong = 0;
+    syscall(SYS_rt_sigprocmask, SIG_SETMASK, &all, NULL, sizeof all);
+    pid_t child = fork();
+    if (child == 0) {
+        for (signal = 1; signal <= 64; signal++) {
+            if (signal == SIGKILL || signal == SIGSTOP || signal == SIGTSTP || signal == SIGTTIN ||
+                signal == SIGTTOU || signal == SIGCHLD) {
+                continue;
+            }
+            syscall(SYS_kill, 0, signal);
+        }
+        _exit(0);
+    }
+    pause_ms(200);
+    while ((signal = (int)syscall(SYS_rt_sigtimedwait, &all, NULL, &now, sizeof all)) > 0) {
+        got[signal]++;
+    }
+    for (signal = 1; signal <= 64; signal++) {
+        if (signal == SIGCHLD || got[signal] == 1) continue;
+        wrong += got[signal] > 1;
+        printf("%d x%d\n", signal, got[signal]);
+    }
+    return wrong ? 1 : 5;
+}
+
+/* Starts a program with more arguments than Runtell has room for. */
+static int many_arguments(void) {
+    static char argument[1000];
+    static char *argv[400] = {"many", "exit", "."};
+    memset(argument, 'x', sizeof argument - 1);
+    for (int i = 3; i < 399; i++) argv[i] = argument;
+    check(touch("ready"), "touch");
+    while (access("go", F_OK) != 0) pause_ms(5);
+    pid_t child = fork();
+    if (child == 0) {
+        execv(self, argv);
+        _exit(1);
+    }
+    check(WEXITSTATUS(ended(child)) == 3, "child");
+    check(touch("after"), "touch");
+    return 3;
+}
+
 /* Stops itself once. */
 static int suspends(void) {
     check(touch("ready"), "touch");
@@ -466,6 +580,8 @@ static const struct {
     {"files", files},
     {"descriptors", descriptors},
     {"addresses", addresses},
+    {"deep", deep},
+    {"own-root", own_root},
     {"denied", denied},
 #ifndef STATIC
     {"library", library},
@@ -489,6 +605,9 @@ static const struct {
     {"traces", traces},
     {"ring", ring},
     {"signals", signals},
+    {"waits", waits},
+    {"group-signals", group_signals},
+    {"many-arguments", many_arguments},
     {"suspends", suspends},
     {"slow", slow},
 };

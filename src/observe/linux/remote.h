@@ -27,11 +27,15 @@ bool rt_remote_path(pid_t tid, uint64_t address, char *to);
  */
 bool rt_remote_link(pid_t tid, const char *name, char *to);
 
+/*
+ * For a process with its own root or its own mounts: true if `path` leads it to the same
+ * file as us. The path starts at the link `name`, which reads as `base`.
+ */
+bool rt_remote_same_file(pid_t tid, const char *name, const char *base, const char *path);
+
 /* Describes the file that the link leads to. */
 bool rt_remote_stat(pid_t tid, const char *name, struct stat *st);
 
-/* The same for an open descriptor. */
-bool rt_remote_descriptor(pid_t tid, int fd, char *to);
 bool rt_remote_is_directory(pid_t tid, int fd);
 
 /*
@@ -40,7 +44,10 @@ bool rt_remote_is_directory(pid_t tid, int fd);
  */
 bool rt_remote_ring_is_harmless(pid_t tid, int fd);
 
-/* Finds the process a thread belongs to and the parent of that process. */
+/*
+ * Finds the process a thread belongs to and the parent of that process. False if that is
+ * not possible; errno tells why.
+ */
 bool rt_remote_family(pid_t tid, pid_t *process, pid_t *parent);
 
 #endif
