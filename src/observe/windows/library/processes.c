@@ -1,6 +1,5 @@
 /* Hooks for everything that starts or ends a process. */
 #include "library.h"
-#include "text.h"
 
 #include "detours.h"
 
@@ -31,6 +30,8 @@ static BOOL(WINAPI *create_with_logon)(const wchar_t *user, const wchar_t *domai
                                        const wchar_t *directory, STARTUPINFOW *startup,
                                        PROCESS_INFORMATION *info);
 
+volatile LONG rt_processes_created;
+
 /* `process` is suspended. */
 static void adopt(HANDLE process) {
     DWORD pid = GetProcessId(process);
@@ -48,6 +49,7 @@ static void adopt(HANDLE process) {
 static BOOL finish(BOOL ok, DWORD flags, const PROCESS_INFORMATION *info) {
     if (ok) {
         DWORD error = GetLastError();
+        InterlockedIncrement(&rt_processes_created);
         adopt(info->hProcess);
         if (!(flags & CREATE_SUSPENDED)) ResumeThread(info->hThread);
         SetLastError(error);
@@ -82,8 +84,10 @@ static BOOL WINAPI on_create_with_token(HANDLE token, DWORD logon, const wchar_t
         return create_with_token(token, logon, program, line, flags, environment, directory,
                                  startup, info);
     }
+    void *old = rt_thread_enter(RT_CREATING);
     BOOL ok = create_with_token(token, logon, program, line, flags | CREATE_SUSPENDED, environment,
                                 directory, startup, info);
+    rt_thread_leave(old);
     return finish(ok, flags, info);
 }
 
@@ -96,8 +100,10 @@ static BOOL WINAPI on_create_with_logon(const wchar_t *user, const wchar_t *doma
         return create_with_logon(user, domain, password, logon, program, line, flags, environment,
                                  directory, startup, info);
     }
+    void *old = rt_thread_enter(RT_CREATING);
     BOOL ok = create_with_logon(user, domain, password, logon, program, line,
                                 flags | CREATE_SUSPENDED, environment, directory, startup, info);
+    rt_thread_leave(old);
     return finish(ok, flags, info);
 }
 
@@ -116,6 +122,7 @@ static NTSTATUS NTAPI on_create_user_process(HANDLE *process, HANDLE *thread,
     /* STATUS_PROCESS_CLONED: this is the copy of a process that was just cloned. */
     if (!ours || !NT_SUCCESS(status) || status == STATUS_PROCESS_CLONED) return status;
     DWORD error = GetLastError();
+    InterlockedIncrement(&rt_processes_created);
     if (parameters) {
         adopt(*process);
     } else {
@@ -173,30 +180,10 @@ LONG rt_processes_attach(void) {
     return error;
 }
 
-/* GetProcAddress could make the loader do more than look up a name. */
-static BOOL CALLBACK find_export(void *context, ULONG ordinal, const char *name, void *code) {
-    (void)context;
-    (void)ordinal;
-    if (!name || !code) return TRUE;
-    if (strcmp(name, "CreateProcessWithTokenW") == 0) {
-        CopyMemory(&create_with_token, &code, sizeof code);
-    } else if (strcmp(name, "CreateProcessWithLogonW") == 0) {
-        CopyMemory(&create_with_logon, &code, sizeof code);
-    }
-    return TRUE;
-}
-
 void rt_processes_found_module(HMODULE module, const UNICODE_STRING *name) {
-    static const wchar_t advapi[] = L"advapi32.dll";
-    if (name->Length != sizeof advapi - sizeof *advapi || create_with_token ||
-        !rt_starts_with(name->Buffer, name->Length / sizeof(wchar_t), advapi)) {
-        return;
-    }
-    /* No other thread can be running this code: the loader has only just mapped it. */
-    if (!DetourEnumerateExports(module, NULL, find_export)) return;
-    if (DetourTransactionBegin() != NO_ERROR) return;
-    DetourUpdateThread(GetCurrentThread());
-    if (create_with_token) DetourAttach((void **)&create_with_token, on_create_with_token);
-    if (create_with_logon) DetourAttach((void **)&create_with_logon, on_create_with_logon);
-    DetourTransactionCommit();
+    static const rt_late_hook hooks[] = {
+        {"CreateProcessWithTokenW", (void **)&create_with_token, on_create_with_token},
+        {"CreateProcessWithLogonW", (void **)&create_with_logon, on_create_with_logon},
+    };
+    rt_attach_exports(module, name, L"advapi32.dll", hooks, sizeof hooks / sizeof *hooks);
 }

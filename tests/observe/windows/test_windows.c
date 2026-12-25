@@ -971,6 +971,89 @@ static void press(DWORD event, DWORD expected, const wchar_t *const *argv) {
     CloseHandle(info.hThread);
 }
 
+/* How often a program was started where we could not follow. */
+static size_t count_unseen(const outcome *o) {
+    size_t n = 0;
+    for (size_t i = 0; i < o->record.count; i++) {
+        const rt_event *e = &o->record.events[i];
+        n += e->type == RT_EVENT_GAP && e->u.gap.reason == RT_GAP_PROTECTED &&
+             e->u.gap.lost == RT_LOST_CHILDREN;
+    }
+    return n;
+}
+
+static void check_unseen(outcome o, size_t expected) {
+    int before = failures;
+    CHECK(o.tool_code == 0 && count_unseen(&o) == expected);
+    CHECK(count_type(&o, RT_EVENT_GAP) == expected);
+    if (failures != before) dump(&o, 200);
+    release(&o);
+}
+
+/* Services start programs that we cannot see. Asking them must not go unnoticed. */
+static void test_services(void) {
+    static const wchar_t *const each[] = {L"C:\\Windows\\System32\\sc.exe",
+                                          L"C:\\Windows\\SysWOW64\\sc.exe"};
+    static const wchar_t service[] = L"seclogon"; /* harmless and usually not running */
+    outcome o;
+    for (size_t i = 0; i < COUNT(each); i++) {
+        bool started = false;
+        check_unseen(RUN(each[i], L"query", service), 0);
+        for (int k = 0; k < 100 && !started; k++) {
+            static wchar_t line[200];
+            swprintf(line, 200, L"sc.exe stop %ls", service);
+            run_line(line, L"plain.txt", NULL, NULL);
+            o = RUN(each[i], L"start", service);
+            started = o.record.code == 0;
+            check_unseen(o, started ? 1 : 0);
+        }
+        CHECK(started);
+        check_unseen(RUN(each[i], L"start", service), 0); /* it is running already */
+    }
+
+    /* The Task Scheduler, even if it is only asked what there is. */
+    check_unseen(RUN(L"schtasks.exe", L"/query", L"/tn", L"no such task"), 1);
+
+    /* WMI, from a thread without windows and from one with them. */
+    const wchar_t *powershell[] = {L"powershell.exe", L"-NoProfile", L"-Command", NULL, NULL};
+    powershell[3] = L"$null = Get-CimInstance Win32_ComputerSystem";
+    check_unseen(run_as(NULL, powershell), 0);
+    powershell[3] = L"$null = Invoke-CimMethod Win32_Process -MethodName Create "
+                    L"-Arguments @{CommandLine = 'cmd.exe /c exit'}";
+    check_unseen(run_as(NULL, powershell), 1);
+    if (GetFileAttributesW(L"C:\\Windows\\System32\\vbscript.dll") != INVALID_FILE_ATTRIBUTES) {
+        save(L"wmi.vbs", "GetObject(\"winmgmts:Win32_Process\").Create \"cmd.exe /c exit\", Null, "
+                         "Null, 0\n");
+        check_unseen(RUN(L"cscript.exe", L"//nologo", L"wmi.vbs"), 1);
+    } else {
+        printf("no VBScript\n");
+    }
+
+    o = RUN(L"wsl.exe", L"--status");
+    CHECK(o.tool_code == 127 || count_unseen(&o) >= 1); /* it may start another wsl.exe */
+    release(&o);
+}
+
+/* The shell starts most programs itself, but asks others to open some things. */
+static void test_shell(void) {
+    /* Settings is an app, and those are started by a service. */
+    static const wchar_t *const ways[] = {L"ShellExecuteW", L"ShellExecuteA", L"ShellExecuteExW",
+                                          L"ShellExecuteExA"};
+    for (size_t i = 0; i < COUNT(ways); i++) {
+        outcome o = RUN(probe64, L"open", ways[i]);
+        printf("%ls: %s", ways[i], o.output);
+        check_unseen(o, strstr(o.output, "opened") ? 1 : 0);
+    }
+
+    /* With administrator rights already there, the shell does not need the service. */
+    int before = failures;
+    outcome o = RUN(probe64, L"spawn-elevated");
+    printf("%s", o.output);
+    CHECK(o.tool_code == 0 && count_type(&o, RT_EVENT_PROCESS) + count_unseen(&o) == 2);
+    if (failures != before) dump(&o, 200);
+    release(&o);
+}
+
 static void test_control(void) {
     static const DWORD events[] = {CTRL_C_EVENT, CTRL_BREAK_EVENT};
     wchar_t session[MAX_PATH], record[MAX_PATH], runtell[MAX_PATH];
@@ -1382,6 +1465,8 @@ int wmain(int argc, wchar_t **argv) {
         {L"real", test_real},
         {L"relative", test_relative},
         {L"restricted", test_restricted},
+        {L"services", test_services},
+        {L"shell", test_shell},
         {L"signed", test_signed},
         {L"split", test_split},
         {L"threads", test_threads},

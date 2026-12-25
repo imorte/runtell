@@ -336,6 +336,49 @@ static int spawn_signed(void) {
                   &info);
 }
 
+/* Asks for administrator rights, as "Run as administrator" does. */
+static int spawn_elevated(wchar_t *self) {
+    SHELLEXECUTEINFOW execute = {sizeof execute};
+    DWORD code = 0;
+    execute.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NO_CONSOLE | SEE_MASK_FLAG_NO_UI;
+    execute.lpVerb = L"runas";
+    execute.lpFile = self;
+    execute.lpParameters = L"exit 24";
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (!ShellExecuteExW(&execute)) {
+        printf("cannot start: error %lu\n", GetLastError());
+        return 1;
+    }
+    WaitForSingleObject(execute.hProcess, INFINITE);
+    GetExitCodeProcess(execute.hProcess, &code);
+    printf("ended with %lu\n", code);
+    return 0;
+}
+
+/* Opens an app, which the shell cannot do itself. */
+static int open_app(const wchar_t *how) {
+    static const wchar_t app[] = L"ms-settings:";
+    static const char app_a[] = "ms-settings:";
+    SHELLEXECUTEINFOW wide = {sizeof wide};
+    SHELLEXECUTEINFOA narrow = {sizeof narrow};
+    BOOL ok = FALSE;
+    wide.fMask = narrow.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    wide.nShow = narrow.nShow = SW_SHOWNORMAL;
+    wide.lpFile = app;
+    narrow.lpFile = app_a;
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (wcscmp(how, L"ShellExecuteExW") == 0) ok = ShellExecuteExW(&wide);
+    if (wcscmp(how, L"ShellExecuteExA") == 0) ok = ShellExecuteExA(&narrow);
+    if (wcscmp(how, L"ShellExecuteW") == 0) {
+        ok = (INT_PTR)ShellExecuteW(NULL, NULL, app, NULL, NULL, SW_SHOWNORMAL) > 32;
+    }
+    if (wcscmp(how, L"ShellExecuteA") == 0) {
+        ok = (INT_PTR)ShellExecuteA(NULL, NULL, app_a, NULL, NULL, SW_SHOWNORMAL) > 32;
+    }
+    printf("%s\n", ok ? "opened" : "not possible");
+    return 0;
+}
+
 /* Many short processes, one after the other. */
 static int spawn_many(wchar_t *self, int count) {
     for (int i = 0; i < count; i++) {
@@ -457,6 +500,8 @@ int wmain(int argc, wchar_t **argv) {
     if (wcscmp(action, L"spawn-limited") == 0) return spawn_limited(argv[0]);
     if (wcscmp(action, L"spawn-native") == 0) return spawn_native(argv[0]);
     if (wcscmp(action, L"spawn-signed") == 0) return spawn_signed();
+    if (wcscmp(action, L"spawn-elevated") == 0) return spawn_elevated(argv[0]);
+    if (wcscmp(action, L"open") == 0 && argc > 2) return open_app(argv[2]);
     if (wcscmp(action, L"spawn-many") == 0 && argc > 2) return spawn_many(argv[0], _wtoi(argv[2]));
     if (wcscmp(action, L"leave") == 0 && argc > 2) return leave(argv[0], argv[2]);
     if (wcscmp(action, L"linger") == 0 && argc > 2) return linger(_wtoi(argv[2]));

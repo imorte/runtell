@@ -23,6 +23,7 @@ extern DWORD rt_move_slot;
 
 #define RT_QUIET 1u    /* our own code is running: report nothing at all */
 #define RT_CREATING 2u /* a process is being created: do not report it twice */
+#define RT_SHELL 4u    /* ShellExecute is running */
 
 static inline bool rt_thread_is(uintptr_t flags) {
     return ((uintptr_t)NtCurrentTeb()->TlsSlots[rt_thread_slot] & flags) != 0;
@@ -47,8 +48,27 @@ LONG rt_processes_attach(void);
 /* Reports the libraries that are loaded already and, from now on, every other one. */
 void rt_modules_start(HINSTANCE self);
 
-/* Called for every library that appears: advapi32.dll has functions to hook. */
+/* A function of a library that the program may load later or never. */
+typedef struct rt_late_hook {
+    const char *name;
+    void **original;
+    void *hook;
+} rt_late_hook;
+
+/*
+ * Hooks these functions if `module` is the library called `wanted`, in lower case. They
+ * all have to do with new processes, so if this fails it reports a gap for children.
+ */
+void rt_attach_exports(HMODULE module, const UNICODE_STRING *name, const wchar_t *wanted,
+                       const rt_late_hook *hooks, size_t count);
+
+/* Called for the program and every library that appears: some have functions to hook. */
 void rt_processes_found_module(HMODULE module, const UNICODE_STRING *name);
+void rt_services_found_module(HMODULE module, const UNICODE_STRING *path,
+                              const UNICODE_STRING *name);
+
+/* How many processes this one has created. */
+extern volatile LONG rt_processes_created;
 
 /* `time` is from rt_log_now. `to` is NULL except for RT_FILE_RENAME. */
 void rt_file_event(uint64_t time, rt_file_op op, rt_result result, const char *path,

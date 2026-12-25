@@ -33,6 +33,7 @@ add_library(${name} SHARED
   modules.c
   paths.c
   processes.c
+  services.c
   ../shared/child.c
   ../shared/log.c
   ../shared/nt.c

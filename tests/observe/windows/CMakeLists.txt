@@ -7,7 +7,7 @@ target_sources(observe PRIVATE ${PROJECT_SOURCE_DIR}/src/cli/runtell.manifest)
 
 set(tests
   arguments control crash damaged disk files killed leave libraries lookup names processes real
-  relative signed split
+  relative services shell signed split
   threads)
 
 # The program that is observed, for this architecture and for the other one.
@@ -53,3 +53,5 @@ foreach(name IN LISTS tests)
 endforeach()
 # It measures time.
 set_tests_properties(windows-real PROPERTIES RUN_SERIAL TRUE)
+# It stops a service that other tests need.
+set_tests_properties(windows-services PROPERTIES RUN_SERIAL TRUE)

@@ -2,6 +2,8 @@
 #include "library.h"
 #include "paths.h"
 
+#include "detours.h"
+
 #include <string.h>
 
 #define LDR_LOADED 1
@@ -16,6 +18,48 @@ static void report(const UNICODE_STRING *name) {
     rt_paths_give(p);
 }
 
+/* ---- Hooks for libraries that may come later ---- */
+
+typedef struct search {
+    const rt_late_hook *hooks;
+    size_t count;
+} search;
+
+/* GetProcAddress could make the loader do more than look up a name. */
+static BOOL CALLBACK find_export(void *context, ULONG ordinal, const char *name, void *code) {
+    const search *s = context;
+    (void)ordinal;
+    for (size_t i = 0; name && code && i < s->count; i++) {
+        if (strcmp(name, s->hooks[i].name) == 0) *s->hooks[i].original = code;
+    }
+    return TRUE;
+}
+
+void rt_attach_exports(HMODULE module, const UNICODE_STRING *name, const wchar_t *wanted,
+                       const rt_late_hook *hooks, size_t count) {
+    size_t length = wcslen(wanted);
+    if (name->Length != length * sizeof(wchar_t) || *hooks[0].original ||
+        !rt_starts_with(name->Buffer, length, wanted)) {
+        return;
+    }
+    search s = {hooks, count};
+    bool missing = false;
+    DetourEnumerateExports(module, &s, find_export);
+    /* No other thread can be running this code: the loader has only just mapped it. */
+    LONG error = DetourTransactionBegin();
+    if (!error) {
+        DetourUpdateThread(GetCurrentThread());
+        for (size_t i = 0; i < count; i++) {
+            if (*hooks[i].original) DetourAttach(hooks[i].original, hooks[i].hook);
+            else missing = true;
+        }
+        error = DetourTransactionCommit(); /* also tells if an attach has failed */
+    }
+    if (error || missing) rt_log_gap(RT_GAP_INJECT, RT_LOST_CHILDREN);
+}
+
+/* ---- */
+
 /* Called while the loader holds its lock, so nothing here may wait for anything. */
 static void CALLBACK on_loaded(ULONG reason, const rt_dll_loaded *data, void *context) {
     (void)context;
@@ -23,6 +67,7 @@ static void CALLBACK on_loaded(ULONG reason, const rt_dll_loaded *data, void *co
     DWORD error = GetLastError();
     report(data->full_name);
     rt_processes_found_module(data->base, data->base_name);
+    rt_services_found_module(data->base, data->full_name, data->base_name);
     SetLastError(error);
 }
 
@@ -38,10 +83,12 @@ void rt_modules_start(HINSTANCE self) {
     for (LIST_ENTRY *at = head->Flink; at != head; at = at->Flink) {
         const LDR_DATA_TABLE_ENTRY *entry =
             CONTAINING_RECORD(at, LDR_DATA_TABLE_ENTRY, InMemoryOrderLinks);
-        if (!program && entry->DllBase != (void *)self) {
-            report(&entry->FullDllName);
+        if (entry->DllBase != (void *)self) {
             /* The base name comes right after the full name. */
-            rt_processes_found_module(entry->DllBase, &entry->FullDllName + 1);
+            const UNICODE_STRING *name = &entry->FullDllName + 1;
+            if (!program) report(&entry->FullDllName);
+            rt_processes_found_module(entry->DllBase, name);
+            rt_services_found_module(entry->DllBase, &entry->FullDllName, name);
         }
         program = false;
     }
