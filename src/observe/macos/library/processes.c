@@ -42,6 +42,8 @@ static void report_plan(const rt_plan *plan, rt_start_kind kind, uint64_t proc, 
         e.u.gap.lost = plan->lost;
         e.u.gap.what = plan->blind;
         rt_emit(&e);
+        /* It cannot report its end itself, and not every parent waits. */
+        if (!rt_is_starter()) rt_ask_for_watch(proc, false);
     }
 }
 

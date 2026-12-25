@@ -45,6 +45,12 @@ bool rt_is_starter(void);
  */
 const rt_session *rt_current_session(void);
 
+/*
+ * Asks Runtell to look how a process ends, for when nobody else may report it.
+ * Waits, though not for long, until that is the case if `wait` is set.
+ */
+void rt_ask_for_watch(uint64_t pid, bool wait);
+
 /* Path behind `path` as seen from `fd`; `path` itself if it is absolute. NULL if unknown. */
 const char *rt_locate(int fd, const char *path, char buffer[RT_PATH_SIZE]);
 

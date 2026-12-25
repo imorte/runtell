@@ -364,6 +364,10 @@ static int do_wait_for_signal(void) {
 }
 
 static int print_names(void) {
+    /* Go finds the path of the program behind the environment. */
+    char **behind = environ;
+    while (*behind) behind++;
+    if (strncmp(behind[1] ? behind[1] : "", "executable_path=", 16) != 0) printf("moved ");
     printf("names:");
     for (char **e = environ; *e; e++) printf(" %.*s", (int)strcspn(*e, "="), *e);
     printf("\n");

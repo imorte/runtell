@@ -173,10 +173,13 @@ static void image_added(const struct mach_header *header, intptr_t slide) {
 /*
  * The program should not see our variables: it may print its environment or decide
  * something by it. Every program it starts gets them back from the hooks.
+ *
+ * The kernel puts another list right behind the environment, starting with the path of
+ * the program. Go looks for it there, so the places that become free repeat that path.
  */
-static void hide_variables(char **env) {
-    char **to = env;
-    for (char **from = env; *from; from++) {
+static void hide_variables(char **env, char **behind) {
+    char **to = env, **from = env;
+    for (; *from; from++) {
         if (strncmp(*from, RT_ENV_SESSION "=", sizeof RT_ENV_SESSION) == 0) continue;
         if (strncmp(*from, RT_ENV_INSERT "=", sizeof RT_ENV_INSERT) == 0) {
             char *value = *from + sizeof RT_ENV_INSERT;
@@ -189,6 +192,8 @@ static void hide_variables(char **env) {
         *to++ = *from;
     }
     *to = NULL;
+    if (behind != from + 1) return;
+    while (to < from) *++to = behind[0];
 }
 
 /* The library was started with "<process id>:<directory>". */
@@ -223,27 +228,30 @@ static void read_program(char **argv) {
     state.starter = strcmp(state.program, state.starter_path) == 0;
 }
 
-/*
- * Our parent cannot be observed and will not report how we end: ask Runtell to look.
- * runtell-start waits until that is the case, since the next program may be over in
- * no time and cannot report anything itself.
- */
-static void ask_for_watch(void) {
+void rt_ask_for_watch(uint64_t pid, bool wait) {
     char path[RT_PATH_SIZE];
-    uint64_t parent = (uint64_t)getppid();
-    if (state.nearest == (uint64_t)getpid()) return; /* the shell itself, after exec */
-    if (state.nearest == parent && !state.from_shell) return;
-    snprintf(path, sizeof path, "%s/" RT_WATCH_DIRECTORY "/%d", state.directory, getpid());
-    if (mkdir(path, 0700) != 0 || !state.starter) return;
-    uint64_t limit = rt_clock_us() + WATCH_TIMEOUT_US;
-    while (access(path, F_OK) == 0 && rt_clock_us() < limit) usleep(20);
+    int saved = errno;
+    snprintf(path, sizeof path, "%s/" RT_WATCH_DIRECTORY "/%llu", state.directory,
+             (unsigned long long)pid);
+    if (mkdir(path, 0700) == 0 && wait) {
+        uint64_t limit = rt_clock_us() + WATCH_TIMEOUT_US;
+        while (access(path, F_OK) == 0 && rt_clock_us() < limit) usleep(20);
+    }
+    errno = saved;
 }
 
-__attribute__((constructor)) static void set_up(int argc, char **argv, char **env) {
+/* If our parent cannot be observed, it will not report how we end. */
+static bool parent_is_blind(void) {
+    if (state.nearest == (uint64_t)getpid()) return false; /* the shell itself, after exec */
+    return state.from_shell || state.nearest != (uint64_t)getppid();
+}
+
+__attribute__((constructor)) static void set_up(int argc, char **argv, char **env,
+                                                char **behind) {
     int saved = errno;
     (void)argc;
     if (!read_session(env)) return;
-    hide_variables(env);
+    hide_variables(env, behind);
     read_program(argv);
     atomic_store(&state.pid, getpid());
     rt_session session = {state.library, state.starter_path, state.directory, (uint64_t)getpid()};
@@ -251,7 +259,8 @@ __attribute__((constructor)) static void set_up(int argc, char **argv, char **en
     if (pthread_key_create(&state.quiet, NULL) != 0) return;
     /* Without a session there is nobody to report to. */
     if (access(state.directory, W_OK) == 0) {
-        ask_for_watch();
+        /* The program after runtell-start may be over in no time and cannot report. */
+        if (parent_is_blind()) rt_ask_for_watch((uint64_t)getpid(), state.starter);
         if (!state.starter) report_start(RT_START_LOADED, (uint64_t)getppid());
         atomic_store(&state.ready, true);
         pthread_atfork(NULL, NULL, notice_fork);
