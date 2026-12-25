@@ -52,7 +52,8 @@ struct rt_timeline {
     process *processes;
     size_t process_count, process_capacity;
     size_t buckets[BUCKETS];
-    bool lost; /* something is missing, and we do not know what */
+    bool lost;     /* something is missing, and we do not know what */
+    bool admitted; /* the same, but there is a gap for it already */
     uint64_t now_us;
 
     /* While replaying. */
@@ -75,7 +76,7 @@ void rt_timeline_clear(rt_timeline *t, uint64_t root) {
     }
     t->root = root;
     t->step_count = t->process_count = 0;
-    t->lost = false;
+    t->lost = t->admitted = false;
     for (size_t i = 0; i < BUCKETS; i++) t->buckets[i] = NONE;
 }
 
@@ -85,10 +86,6 @@ void rt_timeline_free(rt_timeline *t) {
     free(t->steps);
     free(t->processes);
     free(t);
-}
-
-void rt_timeline_lose(rt_timeline *t) {
-    t->lost = true;
 }
 
 static bool grow(rt_timeline *t, void **items, size_t *capacity, size_t count, size_t size) {
@@ -273,6 +270,7 @@ void rt_timeline_add(void *context, const rt_event *event) {
         process *p = find(t, event->proc);
         if (event->type == RT_EVENT_GAP) {
             size_t at = add_step(t, event);
+            if (event->u.gap.reason == RT_GAP_DROPPED && !event->u.gap.what) t->admitted = true;
             if (p && p->start != NONE && t->steps[p->start].event.time_us == event->time_us) {
                 p->gap = at;
             }
@@ -332,7 +330,8 @@ void rt_timeline_finish(rt_timeline *t, uint64_t now_us) {
             e.u.gap.what = t->steps[p->start].event.u.process.path;
             add_step(t, &e);
         }
-        if (!t->lost) settle_expected(t, p); /* its report may be among what is missing */
+        /* The report we expect may be among what is missing. */
+        if (!t->lost && !t->admitted) settle_expected(t, p);
     }
     if (t->step_count) qsort(t->steps, t->step_count, sizeof *t->steps, by_time);
 }
@@ -367,7 +366,7 @@ void rt_timeline_replay(rt_timeline *t, const char *session_dir, uint64_t start_
     t->next = 0;
     if (rt_segments_replay(session_dir, start_us, t->root, own, NULL) != RT_OK) t->lost = true;
     flush(t, NULL);
-    if (!t->lost) return;
+    if (!t->lost || t->admitted) return;
     rt_event gap;
     memset(&gap, 0, sizeof gap);
     gap.type = RT_EVENT_GAP;

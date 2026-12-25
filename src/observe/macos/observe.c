@@ -285,9 +285,8 @@ static void read_timeline(const run *r, const rt_run_options *options, const rt_
     rt_sink into = {add_merged, &m};
     rt_timeline_clear(t, (uint64_t)r->child);
     add_command_start(r, options, t);
-    if (rt_segments_replay(r->directory, r->start_us, (uint64_t)r->child, into, NULL) != RT_OK) {
-        rt_timeline_lose(t);
-    }
+    /* If it fails it has passed on a gap. */
+    rt_segments_replay(r->directory, r->start_us, (uint64_t)r->child, into, NULL);
     add_exits_until(&m, UINT64_MAX);
     add_exit(t, r->child, end_us, result->code, result->signal);
 }

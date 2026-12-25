@@ -20,9 +20,6 @@ void rt_timeline_free(rt_timeline *t);
 /* Forgets everything. `root` is the process id of the command. */
 void rt_timeline_clear(rt_timeline *t, uint64_t root);
 
-/* Some events could not be read: there will be a gap. */
-void rt_timeline_lose(rt_timeline *t);
-
 /* For rt_segments_replay: `context` is the timeline. Also for Runtell's own events. */
 void rt_timeline_add(void *context, const rt_event *event);
 
