@@ -586,7 +586,8 @@ static void test_sh(void) {
 }
 
 /* What the text does must not depend on our changes to it. */
-static void test_sh_same(void) {
+static void test_same(const char *shell) {
+    if (access(shell, X_OK) != 0) skip("this shell is not here");
     use_system_path();
     static const char *const texts[] = {
         "echo $0 $1 $#; exit 7",
@@ -610,15 +611,29 @@ static void test_sh_same(void) {
         "kill -9 $$",
         "true &\nwait $!; echo $?",
     };
-    static const char *const shells[] = {"/bin/sh", "/bin/bash", "/bin/zsh", "/bin/dash"};
-    for (size_t s = 0; s < sizeof shells / sizeof *shells; s++) {
-        if (access(shells[s], X_OK) != 0) continue;
-        for (size_t i = 0; i < sizeof texts / sizeof *texts; i++) {
-            int before = failures;
-            RUN(shells[s], "-c", texts[i], "name", "arg");
-            if (failures > before) fail("in %s -c '%s'", shells[s], texts[i]);
-        }
+    for (size_t i = 0; i < sizeof texts / sizeof *texts; i++) {
+        fprintf(stderr, "%s -c '%s'\n", shell, texts[i]); /* seen if it fails or hangs */
+        RUN(shell, "-c", texts[i], "name", "arg");
     }
+}
+
+static void test_sh_same(void) {
+    test_same("/bin/sh");
+}
+
+static void test_bash_same(void) {
+    test_same("/bin/bash");
+}
+
+static void test_zsh_same(void) {
+    test_same("/bin/zsh");
+}
+
+static void test_dash_same(void) {
+    test_same("/bin/dash");
+}
+
+static void test_shell_options(void) {
     RUN("/bin/sh", "-e", "-c", "false; echo no");
     RUN("/bin/sh", "-xc", "echo traced");
     RUN("/bin/bash", "-eo", "pipefail", "-c", "false | true; echo no");
@@ -1003,6 +1018,10 @@ static const struct {
     {"failures", test_failures},
     {"sh", test_sh},
     {"sh-same", test_sh_same},
+    {"bash-same", test_bash_same},
+    {"zsh-same", test_zsh_same},
+    {"dash-same", test_dash_same},
+    {"shell-options", test_shell_options},
     {"signal-to-shell", test_signal_to_shell},
     {"scripts", test_scripts},
     {"env", test_env},

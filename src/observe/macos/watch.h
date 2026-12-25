@@ -36,8 +36,8 @@ bool rt_watch_process(rt_watch *w, pid_t pid);
 void rt_watch_close(rt_watch *w);
 
 /*
- * Handles what has happened, waiting for at most `timeout_us`, or without limit if
- * it is negative. True if `child` has ended; the caller still has to wait for it.
+ * Handles what has happened, waiting for at most `timeout_us`. True if `child` has
+ * ended; the caller still has to wait for it.
  */
 bool rt_watch_step(rt_watch *w, pid_t child, int64_t timeout_us);
 

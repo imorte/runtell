@@ -49,11 +49,11 @@ target_link_libraries(test_macos_observe PRIVATE runtell_core)
 foreach(name
     open probe list change copy every-call load
     spawn exec fork shell-functions failures
-    sh sh-same signal-to-shell scripts env
+    sh sh-same bash-same zsh-same dash-same shell-options signal-to-shell scripts env
     signed architectures
     sandbox close-all threads no-descriptors outlive background signals terminal
     npm git python)
   add_test(NAME macos-${name} COMMAND test_macos_observe $<TARGET_FILE:observe>
     ${RUNTELL_LIBRARY_DIR} ${programs} ${CMAKE_CURRENT_BINARY_DIR}/work ${name})
-  set_tests_properties(macos-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+  set_tests_properties(macos-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 endforeach()

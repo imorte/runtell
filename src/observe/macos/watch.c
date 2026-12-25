@@ -76,7 +76,7 @@ static void add_exit(rt_watch *w, pid_t pid, int status) {
 
 bool rt_watch_step(rt_watch *w, pid_t child, int64_t timeout_us) {
     struct timespec limit = {(time_t)(timeout_us / 1000000), (long)(timeout_us % 1000000) * 1000};
-    const struct timespec *wait = timeout_us < 0 ? NULL : &limit;
+    const struct timespec *wait = &limit;
     static const struct timespec no_time = {0, 0};
     bool ended = false;
     for (int n = BATCH; n == BATCH; wait = &no_time) {

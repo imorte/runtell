@@ -30,6 +30,7 @@
 #define GRACE_US 200000
 #define GRACE_STEP_US 5000
 #define MAX_UNREPORTED 32
+#define WAIT_STEP_US 100000
 
 extern char **environ;
 
@@ -206,11 +207,13 @@ static rt_status start_command(run *r, const rt_run_options *options, rt_error *
 
 static rt_status wait_for_command(run *r, rt_run_result *result, rt_error *err) {
     int status;
-    if (r->watching && rt_watch_process(&r->watch, r->child)) {
-        while (!rt_watch_step(&r->watch, r->child, -1)) continue;
-    }
-    while (waitpid(r->child, &status, 0) != r->child) {
-        if (errno != EINTR) {
+    pid_t ended = 0;
+    bool watched = r->watching && rt_watch_process(&r->watch, r->child);
+    while (ended != r->child) {
+        /* Besides waiting for the notice, look now and then: never hang if it is lost. */
+        if (watched && rt_watch_step(&r->watch, r->child, WAIT_STEP_US)) watched = false;
+        ended = waitpid(r->child, &status, watched ? WNOHANG : 0);
+        if (ended < 0 && errno != EINTR) {
             return rt_fail(err, RT_ERR_IO, 0, "cannot wait for the command: %s", strerror(errno));
         }
     }
