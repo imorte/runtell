@@ -39,8 +39,11 @@ bool rt_segment_append(void *segment, const rt_event *event);
 /*
  * Runtell's side: reads all segments in the directory after the command has
  * ended and passes the events to the sink in time order. `start_us` is the start
- * of the run on the same clock. If events were lost, a gap is reported for
- * `root_proc`, the process id of the command.
+ * of the run on the same clock. If events were lost, for example because a file could
+ * not be read, a gap is reported for `root_proc`, the process id of the command.
+ *
+ * The only failure is RT_ERR_NOMEM. Even then all events read so far and the gap have
+ * been passed on.
  */
 rt_status rt_segments_replay(const char *session_dir, uint64_t start_us, uint64_t root_proc,
                              rt_sink sink, rt_error *err);

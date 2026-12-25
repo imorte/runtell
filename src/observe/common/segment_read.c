@@ -193,26 +193,28 @@ static bool add_segment(replay *r, const char *data, uint32_t used) {
 }
 
 /* Reads only the used part: a segment is mostly empty for a short program. */
-static rt_status read_segment(replay *r, FILE *f, const char *name, rt_error *err) {
+static bool read_segment(replay *r, FILE *f) {
     uint32_t used = 0;
     if (fread(&used, sizeof used, 1, f) != 1) used = 0;
     if (used == 0) {
-        if (ferror(f)) return rt_fail(err, RT_ERR_IO, 0, "cannot read %s", name);
-        return RT_OK; /* mapped but never written */
+        if (ferror(f)) r->lost = true;
+        return true; /* mapped but never written */
     }
     if (used < RT_SEGMENT_HEADER || used > RT_SEGMENT_SIZE) {
         r->lost = true;
-        return RT_OK;
+        return true;
     }
     char **buffers = realloc(r->buffers, (r->buffer_count + 1) * sizeof *buffers);
     if (buffers) r->buffers = buffers;
     char *data = buffers ? malloc(used) : NULL;
-    if (!data) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+    if (!data) return false;
     r->buffers[r->buffer_count++] = data;
     rewind(f);
-    if (fread(data, 1, used, f) != used) return rt_fail(err, RT_ERR_IO, 0, "cannot read %s", name);
-    if (!add_segment(r, data, used)) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
-    return RT_OK;
+    if (fread(data, 1, used, f) != used) {
+        r->lost = true;
+        return true;
+    }
+    return add_segment(r, data, used);
 }
 
 static bool is_segment(const char *name) {
@@ -220,11 +222,11 @@ static bool is_segment(const char *name) {
     return n > s && strcmp(name + n - s, RT_SEGMENT_SUFFIX) == 0;
 }
 
-static rt_status read_named(replay *r, const char *dir, const char *name, rt_error *err) {
-    if (!is_segment(name)) return RT_OK;
+static bool read_named(replay *r, const char *dir, const char *name) {
+    if (!is_segment(name)) return true;
     size_t size = strlen(dir) + strlen(name) + 2;
     char *path = malloc(size);
-    if (!path) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+    if (!path) return false;
     snprintf(path, size, "%s/%s", dir, name);
 #ifdef _WIN32
     wchar_t wide[MAX_PATH * 4];
@@ -233,38 +235,59 @@ static rt_status read_named(replay *r, const char *dir, const char *name, rt_err
 #else
     FILE *f = fopen(path, "rb");
 #endif
-    rt_status status = f ? read_segment(r, f, name, err)
-                         : rt_fail(err, RT_ERR_IO, 0, "cannot open %s: %s", name, strerror(errno));
-    if (f) fclose(f);
+    bool ok = true;
+    if (f) {
+        ok = read_segment(r, f);
+        fclose(f);
+    } else {
+        r->lost = true;
+    }
     free(path);
-    return status;
+    return ok;
 }
 
-static rt_status read_directory(replay *r, const char *dir, rt_error *err) {
-    rt_status status = RT_OK;
+/* One file that cannot be read must not cost the others: it only counts as lost. */
+static bool read_directory(replay *r, const char *dir) {
+    bool ok = true;
 #ifdef _WIN32
     wchar_t pattern[MAX_PATH * 4];
     WIN32_FIND_DATAW found;
+    HANDLE h = INVALID_HANDLE_VALUE;
     int n = MultiByteToWideChar(CP_UTF8, 0, dir, -1, pattern, MAX_PATH * 4 - 2);
-    if (n == 0) return rt_fail(err, RT_ERR_IO, 0, "cannot open %s", dir);
-    wcscpy(pattern + n - 1, L"\\*");
-    HANDLE h = FindFirstFileW(pattern, &found);
-    if (h == INVALID_HANDLE_VALUE) return rt_fail(err, RT_ERR_IO, 0, "cannot open %s", dir);
+    if (n > 0) {
+        wcscpy(pattern + n - 1, L"\\*");
+        h = FindFirstFileW(pattern, &found);
+    }
+    if (h == INVALID_HANDLE_VALUE) {
+        r->lost = true;
+        return true;
+    }
     do {
         char name[MAX_PATH * 4];
         if (WideCharToMultiByte(CP_UTF8, 0, found.cFileName, -1, name, sizeof name, NULL, NULL)) {
-            status = read_named(r, dir, name, err);
+            ok = read_named(r, dir, name);
         }
-    } while (status == RT_OK && FindNextFileW(h, &found));
+    } while (ok && FindNextFileW(h, &found));
+    if (ok && GetLastError() != ERROR_NO_MORE_FILES) r->lost = true;
     FindClose(h);
 #else
     DIR *d = opendir(dir);
-    if (!d) return rt_fail(err, RT_ERR_IO, 0, "cannot open %s: %s", dir, strerror(errno));
-    struct dirent *entry;
-    while (status == RT_OK && (entry = readdir(d))) status = read_named(r, dir, entry->d_name, err);
+    if (!d) {
+        r->lost = true;
+        return true;
+    }
+    while (ok) {
+        errno = 0; /* the only way to tell the end from an error */
+        struct dirent *entry = readdir(d);
+        if (!entry) {
+            if (errno) r->lost = true;
+            break;
+        }
+        ok = read_named(r, dir, entry->d_name);
+    }
     closedir(d);
 #endif
-    return status;
+    return ok;
 }
 
 static int by_time(const void *a, const void *b) {
@@ -278,34 +301,33 @@ rt_status rt_segments_replay(const char *session_dir, uint64_t start_us, uint64_
     replay r;
     uint64_t last = 0;
     memset(&r, 0, sizeof r);
-    rt_status status = read_directory(&r, session_dir, err);
-    if (status == RT_OK) {
-        if (r.count) qsort(r.items, r.count, sizeof *r.items, by_time);
-        for (size_t i = 0; i < r.count; i++) {
-            rt_event ev;
-            const char **argv;
-            if (!decode(&r.items[i], &ev, &argv)) {
-                r.lost = true;
-                continue;
-            }
-            ev.time_us = ev.time_us > start_us ? ev.time_us - start_us : 0;
-            last = ev.time_us;
-            sink.event(sink.context, &ev);
-            free((void *)argv);
+    bool ok = read_directory(&r, session_dir);
+    if (!ok) r.lost = true;
+    if (r.count) qsort(r.items, r.count, sizeof *r.items, by_time);
+    for (size_t i = 0; i < r.count; i++) {
+        rt_event ev;
+        const char **argv;
+        if (!decode(&r.items[i], &ev, &argv)) {
+            r.lost = true;
+            continue;
         }
-        if (r.lost) {
-            rt_event gap;
-            memset(&gap, 0, sizeof gap);
-            gap.type = RT_EVENT_GAP;
-            gap.proc = root_proc;
-            gap.time_us = last;
-            gap.u.gap.reason = RT_GAP_DROPPED;
-            gap.u.gap.lost = RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN;
-            sink.event(sink.context, &gap);
-        }
+        ev.time_us = ev.time_us > start_us ? ev.time_us - start_us : 0;
+        last = ev.time_us;
+        sink.event(sink.context, &ev);
+        free((void *)argv);
+    }
+    if (r.lost) {
+        rt_event gap;
+        memset(&gap, 0, sizeof gap);
+        gap.type = RT_EVENT_GAP;
+        gap.proc = root_proc;
+        gap.time_us = last;
+        gap.u.gap.reason = RT_GAP_DROPPED;
+        gap.u.gap.lost = RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN;
+        sink.event(sink.context, &gap);
     }
     for (size_t i = 0; i < r.buffer_count; i++) free(r.buffers[i]);
     free(r.buffers);
     free(r.items);
-    return status;
+    return ok ? RT_OK : rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
 }
