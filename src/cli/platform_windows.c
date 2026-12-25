@@ -302,6 +302,7 @@ static void remove_if_left(const wchar_t *path) {
 static void remove_left_sessions(const wchar_t *temporary) {
     WIN32_FIND_DATAW found;
     ULONGLONG start = GetTickCount64();
+    memset(&found, 0, sizeof found);
     wchar_t *pattern = join(temporary, L"runtell-*");
     HANDLE h = pattern ? FindFirstFileW(pattern, &found) : INVALID_HANDLE_VALUE;
     free(pattern);

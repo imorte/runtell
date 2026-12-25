@@ -216,6 +216,9 @@ expect_err("^runtell: /dev/fd/77: cannot write the record")
 shell(5 "mkfifo pipe; cat pipe > f7 & \"$1\" -o pipe \"$2\" exit 5 2> e; code=$?; wait; exit $code")
 file(READ ${DIRECTORY}/work/f7 out)
 expect_out("^{\"type\":\"header\".*{\"type\":\"end\"")
+# What the command leaves running does not hold it open either.
+shell(5 "cat pipe > f8 & \"$1\" -o pipe sh -c 'sleep 6 > e 2>&1 & exit 5' 2> e; code=$?
+  begin=$(date +%s); wait; end=$(date +%s); test $((end - begin)) -lt 4 || exit 9; exit $code")
 # Nobody reads: our problem, not the command's.
 shell(5 "{ \"$1\" -o /dev/stdout \"$2\" wait-for-reader 5; echo $? > code; } 2> e | true; exit $(cat code)")
 file(READ ${DIRECTORY}/work/e err)

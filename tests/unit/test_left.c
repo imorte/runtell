@@ -245,7 +245,7 @@ static void test_killed_and_living(void) {
 static void test_foreign(void) {
     make_session(LEFT, LOCK_TEXT END_OF_LINE); /* to see that the others are nearly right */
     make_session(NO_LOCK, NULL);
-    make_session(OTHER_LOCK, "something else" END_OF_LINE);
+    make_session(OTHER_LOCK, "This directory belongs to a program that is running!" END_OF_LINE);
     make_session("runtell-x", LOCK_TEXT END_OF_LINE);
     make_session("runtell-aB3dE67", LOCK_TEXT END_OF_LINE);
     make_session("other-aB3dE6", LOCK_TEXT END_OF_LINE);

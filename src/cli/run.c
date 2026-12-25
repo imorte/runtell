@@ -69,7 +69,7 @@ static rt_status save(rt_output *output, const rt_record *record, rt_error *err)
 static rt_status record_command(const rt_observer *observer, const char *const *argv,
                                 rt_record *record, rt_run_result *result, rt_error *err) {
     char started[32] = "";
-    rt_session session;
+    rt_session session = {NULL, NULL, 0};
     char *cwd = rt_current_directory();
     char *library = rt_library_directory();
     rt_paths paths;

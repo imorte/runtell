@@ -283,7 +283,7 @@ static void test_strings(void) {
  */
 static void test_speed(void) {
     static const char *const pieces[] = {
-        "a://",  "a://b:c/", "a://b:c@", "https:/", "sk-",  "npm_",    "npm_=",  "\"",
+        "ab://", "ab://b:c/", "ab://b:c@", "https://b:c/", "a://", "https:/", "sk-",  "npm_",    "npm_=",  "\"",
         "'",     "\"'",      "\\\"",    "a=",      "a:",   "a: ",     "a ",     "-",
         "-u ",   "password ", "token: ", "token:",  "key=", "\"key\":", "{\"a\":", "-----BEGIN ",
         "eyJ",   "bot123:",  "123456:",  "@",       "a@",   "a:b@c ",  "PASSWORD '", "set ",
