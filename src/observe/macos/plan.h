@@ -1,0 +1,52 @@
+/*
+ * Decides how to start a program so that it, and what it starts, can be observed.
+ * Used by Runtell for the command itself and by the library for everything else.
+ *
+ * System programs neither load our library nor pass our variables on. For env and
+ * the shells the command is changed so that they set the variables again:
+ *
+ *   env node x           env DYLD_INSERT_LIBRARIES=... node x
+ *   sh -c 'node x'       sh -c 'export DYLD_INSERT_LIBRARIES=...; exec node x'
+ *   sh script            sh -c 'export DYLD_INSERT_LIBRARIES=...; . "$0"' script
+ *
+ * Programs they start that would be lost again, such as other system programs, go
+ * through runtell-start, which reports them and replaces itself with them.
+ */
+#ifndef RUNTELL_MACOS_PLAN_H
+#define RUNTELL_MACOS_PLAN_H
+
+#include "program.h"
+
+/* All paths are absolute. The strings belong to the caller. */
+typedef struct rt_session {
+    const char *library;
+    const char *starter;
+    const char *directory; /* for segments */
+    uint64_t self;         /* process id of whoever is asking */
+} rt_session;
+
+typedef struct rt_plan {
+    /* What to hand to the system. */
+    const char *path;
+    char *const *argv;
+    char *const *envp;
+    bool changed; /* different from what the caller asked for */
+
+    /* What to report. */
+    bool starts;         /* false if starting it will fail */
+    bool loads;          /* our library should load into it right away */
+    const char *program; /* absolute path of what the caller asked for */
+    const char *blind;   /* program that cannot be observed, or NULL */
+    rt_gap_reason reason;
+    unsigned lost;
+} rt_plan;
+
+/*
+ * `directory` is where the program will start, NULL for the current one. Everything
+ * in `out` lives in `memory` or belongs to the caller. If this fails, `out` still
+ * describes the call as it was asked for.
+ */
+void rt_plan_start(const rt_session *session, rt_scratch *memory, const char *directory,
+                   const char *path, char *const *argv, char *const *envp, rt_plan *out);
+
+#endif

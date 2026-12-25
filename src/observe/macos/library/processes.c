@@ -1,0 +1,310 @@
+/* Hooks for starting programs, waiting for them and exiting. */
+#include "channel.h"
+#include "library.h"
+
+#include <AvailabilityMacros.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <stdatomic.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+pid_t waitpid_nocancel(pid_t pid, int *status, int options) __asm("_waitpid$NOCANCEL");
+int waitid_nocancel(idtype_t type, id_t id, siginfo_t *info, int options)
+    __asm("_waitid$NOCANCEL");
+
+/* ---- Reporting ---- */
+
+static void report_plan(const rt_plan *plan, rt_start_kind kind, uint64_t proc, uint64_t parent,
+                        uint64_t time_us, const char *const *argv) {
+    rt_start start = {kind, plan->loads, parent, 0};
+    rt_event e;
+    memset(&e, 0, sizeof e);
+    e.type = RT_EVENT_PROCESS;
+    e.proc = proc;
+    e.time_us = time_us;
+    e.u.process.parent = rt_start_encode(start);
+    e.u.process.path = plan->program;
+    e.u.process.argv = argv;
+    rt_emit(&e);
+    if (plan->blind) {
+        memset(&e, 0, sizeof e);
+        e.type = RT_EVENT_GAP;
+        e.proc = proc;
+        e.time_us = time_us;
+        e.u.gap.reason = plan->reason;
+        e.u.gap.lost = plan->lost;
+        e.u.gap.what = plan->blind;
+        rt_emit(&e);
+    }
+}
+
+/* ---- Directories that posix_spawn will change to ---- */
+
+/*
+ * Relative paths of programs count from there, and the system does not let us read
+ * it back. Entries are found by the address of the caller's variable.
+ */
+#define TRACKED_ACTIONS 32
+static struct {
+    _Atomic(const void *) owner;
+    char directory[RT_PATH_SIZE];
+} tracked[TRACKED_ACTIONS];
+static _Atomic(bool) tracking_failed;
+
+static char *tracked_directory(const void *owner) {
+    for (size_t i = 0; i < TRACKED_ACTIONS; i++) {
+        if (atomic_load(&tracked[i].owner) == owner) return tracked[i].directory;
+    }
+    return NULL;
+}
+
+static void forget_directory(const void *owner) {
+    for (size_t i = 0; i < TRACKED_ACTIONS; i++) {
+        const void *expected = owner;
+        atomic_compare_exchange_strong(&tracked[i].owner, &expected, NULL);
+    }
+}
+
+static void remember_directory(const void *owner, const char *path) {
+    char full[RT_PATH_SIZE];
+    char *known = tracked_directory(owner);
+    if (!rt_absolute(known, path, full)) return;
+    for (size_t i = 0; !known && i < TRACKED_ACTIONS; i++) {
+        const void *expected = NULL;
+        if (atomic_compare_exchange_strong(&tracked[i].owner, &expected, owner)) {
+            known = tracked[i].directory;
+        }
+    }
+    if (known) strlcpy(known, full, RT_PATH_SIZE);
+    else atomic_store(&tracking_failed, true);
+}
+
+static int hook_actions_init(posix_spawn_file_actions_t *actions) {
+    forget_directory(actions);
+    return posix_spawn_file_actions_init(actions);
+}
+RT_INTERPOSE(hook_actions_init, posix_spawn_file_actions_init);
+
+static int hook_actions_destroy(posix_spawn_file_actions_t *actions) {
+    forget_directory(actions);
+    return posix_spawn_file_actions_destroy(actions);
+}
+RT_INTERPOSE(hook_actions_destroy, posix_spawn_file_actions_destroy);
+
+static int changes_directory(posix_spawn_file_actions_t *actions, const char *path, int rc) {
+    int saved = errno;
+    if (rc == 0) remember_directory(actions, path);
+    errno = saved;
+    return rc;
+}
+
+static int changes_to_descriptor(posix_spawn_file_actions_t *actions, int fd, int rc) {
+    char path[PATH_MAX];
+    int saved = errno;
+    if (rc == 0 && fcntl(fd, F_GETPATH, path) == 0) remember_directory(actions, path);
+    errno = saved;
+    return rc;
+}
+
+static int hook_addchdir_np(posix_spawn_file_actions_t *actions, const char *path) {
+    return changes_directory(actions, path, posix_spawn_file_actions_addchdir_np(actions, path));
+}
+RT_INTERPOSE(hook_addchdir_np, posix_spawn_file_actions_addchdir_np);
+
+static int hook_addfchdir_np(posix_spawn_file_actions_t *actions, int fd) {
+    return changes_to_descriptor(actions, fd, posix_spawn_file_actions_addfchdir_np(actions, fd));
+}
+RT_INTERPOSE(hook_addfchdir_np, posix_spawn_file_actions_addfchdir_np);
+
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+static int hook_addchdir(posix_spawn_file_actions_t *actions, const char *path) {
+    return changes_directory(actions, path, posix_spawn_file_actions_addchdir(actions, path));
+}
+RT_INTERPOSE(hook_addchdir, posix_spawn_file_actions_addchdir);
+
+static int hook_addfchdir(posix_spawn_file_actions_t *actions, int fd) {
+    return changes_to_descriptor(actions, fd, posix_spawn_file_actions_addfchdir(actions, fd));
+}
+RT_INTERPOSE(hook_addfchdir, posix_spawn_file_actions_addfchdir);
+#endif
+
+/* ---- Starting ---- */
+
+/* False if the call should go through untouched and unreported. */
+static bool make_plan(rt_scratch *memory, const char *directory, const char *path,
+                      char *const *argv, char *const *envp, rt_plan *plan) {
+    int saved = errno;
+    const rt_session *session = rt_observing() && path ? rt_current_session() : NULL;
+    bool ok = session && rt_scratch_open(memory);
+    if (ok) {
+        rt_plan_start(session, memory, directory, path, argv, envp, plan);
+        if (!plan->starts) {
+            rt_scratch_close(memory);
+            ok = false;
+        }
+    }
+    errno = saved;
+    return ok;
+}
+
+/* The changed call failed, but the original one may work: too long, for one. */
+static void fall_back(rt_plan *plan, const char *path, char *const *argv, char *const *envp) {
+    plan->path = path;
+    plan->argv = argv;
+    plan->envp = envp;
+    plan->loads = false;
+    plan->reason = RT_GAP_INJECT;
+    plan->lost = RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN;
+    if (!plan->blind) plan->blind = plan->program;
+}
+
+/* A process that replaces its program reports before, because there is no after. */
+static void report_exec(const rt_plan *plan, char *const *argv) {
+    report_plan(plan, RT_START_EXEC, (uint64_t)getpid(), (uint64_t)getppid(), rt_clock_us(),
+                (const char *const *)argv);
+}
+
+/* Takes back the last report_exec, with its gap. */
+static void report_failed_exec(const rt_plan *plan) {
+    rt_plan failed = *plan;
+    failed.loads = false;
+    failed.blind = NULL;
+    report_plan(&failed, RT_START_FAILED, (uint64_t)getpid(), 0, rt_clock_us(), NULL);
+}
+
+static int hook_execve(const char *path, char *const *argv, char *const *envp) {
+    rt_scratch memory;
+    rt_plan plan;
+    if (!make_plan(&memory, NULL, path, argv, envp, &plan)) return execve(path, argv, envp);
+    report_exec(&plan, argv);
+    execve(plan.path, plan.argv, plan.envp);
+    if (plan.changed) {
+        report_failed_exec(&plan);
+        fall_back(&plan, path, argv, envp);
+        report_exec(&plan, argv);
+        execve(path, argv, envp);
+    }
+    int error = errno;
+    report_failed_exec(&plan);
+    rt_scratch_close(&memory);
+    errno = error;
+    return -1;
+}
+RT_INTERPOSE(hook_execve, execve);
+
+static bool replaces_itself(const posix_spawnattr_t *attributes) {
+    short flags = 0;
+    return attributes && posix_spawnattr_getflags(attributes, &flags) == 0 &&
+           flags & POSIX_SPAWN_SETEXEC;
+}
+
+static int hook_posix_spawn(pid_t *pid, const char *path,
+                            const posix_spawn_file_actions_t *actions,
+                            const posix_spawnattr_t *attributes, char *const *argv,
+                            char *const *envp) {
+    rt_scratch memory;
+    rt_plan plan;
+    const char *directory = actions ? tracked_directory(actions) : NULL;
+    bool blindly = actions && path && path[0] != '/' && atomic_load(&tracking_failed);
+    if (blindly || !make_plan(&memory, directory, path, argv, envp, &plan)) {
+        return posix_spawn(pid, path, actions, attributes, argv, envp);
+    }
+    bool exec = replaces_itself(attributes);
+    uint64_t before = rt_clock_us(); /* the child may report before we get to it */
+    pid_t child = 0;
+    if (exec) report_exec(&plan, argv);
+    int rc = posix_spawn(&child, plan.path, actions, attributes, plan.argv, plan.envp);
+    if (rc != 0 && plan.changed) {
+        if (exec) report_failed_exec(&plan);
+        fall_back(&plan, path, argv, envp);
+        if (exec) report_exec(&plan, argv);
+        rc = posix_spawn(&child, path, actions, attributes, argv, envp);
+    }
+    if (exec) {
+        report_failed_exec(&plan); /* or we would not be here */
+    } else if (rc == 0) {
+        report_plan(&plan, RT_START_SPAWN, (uint64_t)child, (uint64_t)getpid(), before,
+                    (const char *const *)argv);
+        if (pid) *pid = child;
+    }
+    rt_scratch_close(&memory);
+    return rc;
+}
+RT_INTERPOSE(hook_posix_spawn, posix_spawn);
+
+/* ---- Ending ---- */
+
+/* Everything ends up here, also returning from main. */
+static void hook_exit(int code) {
+    if (rt_observing()) {
+        rt_event e;
+        memset(&e, 0, sizeof e);
+        e.type = RT_EVENT_EXIT;
+        e.u.exit.code = code & 0xff;
+        rt_emit(&e);
+    }
+    _exit(code);
+}
+RT_INTERPOSE(hook_exit, _exit);
+
+static pid_t waited(pid_t pid, int status) {
+    if (pid > 0 && rt_observing() && (WIFEXITED(status) || WIFSIGNALED(status))) {
+        rt_event e;
+        memset(&e, 0, sizeof e);
+        e.type = RT_EVENT_EXIT;
+        e.proc = (uint64_t)pid;
+        e.u.exit.code = RT_EXIT_WAITED | (WIFEXITED(status) ? WEXITSTATUS(status) : 0);
+        e.u.exit.signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+        rt_emit(&e);
+    }
+    return pid;
+}
+
+static pid_t hook_waitpid(pid_t pid, int *status, int options) {
+    int own = 0;
+    pid_t child = waitpid(pid, status ? status : &own, options);
+    return waited(child, child > 0 && status ? *status : own);
+}
+RT_INTERPOSE(hook_waitpid, waitpid);
+
+static pid_t hook_waitpid_nocancel(pid_t pid, int *status, int options) {
+    int own = 0;
+    pid_t child = waitpid_nocancel(pid, status ? status : &own, options);
+    return waited(child, child > 0 && status ? *status : own);
+}
+RT_INTERPOSE(hook_waitpid_nocancel, waitpid_nocancel);
+
+/* wait and wait3 call this one. */
+static pid_t hook_wait4(pid_t pid, int *status, int options, struct rusage *usage) {
+    int own = 0;
+    pid_t child = wait4(pid, status ? status : &own, options, usage);
+    return waited(child, child > 0 && status ? *status : own);
+}
+RT_INTERPOSE(hook_wait4, wait4);
+
+static int waited_info(int rc, const siginfo_t *info) {
+    if (rc != 0 || !info || info->si_pid <= 0) return rc;
+    if (info->si_code == CLD_EXITED) {
+        waited(info->si_pid, (info->si_status & 0xff) << 8);
+    } else if (info->si_code == CLD_KILLED || info->si_code == CLD_DUMPED) {
+        waited(info->si_pid, info->si_status & 0x7f);
+    }
+    return rc;
+}
+
+static int hook_waitid(idtype_t type, id_t id, siginfo_t *info, int options) {
+    return waited_info(waitid(type, id, info, options), info);
+}
+RT_INTERPOSE(hook_waitid, waitid);
+
+static int hook_waitid_nocancel(idtype_t type, id_t id, siginfo_t *info, int options) {
+    return waited_info(waitid_nocancel(type, id, info, options), info);
+}
+RT_INTERPOSE(hook_waitid_nocancel, waitid_nocancel);

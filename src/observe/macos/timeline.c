@@ -1,0 +1,365 @@
+#include "timeline.h"
+#include "channel.h"
+#include "segment.h"
+
+#include <libproc.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/proc.h>
+#include <sys/proc_info.h>
+
+#define NONE SIZE_MAX
+#define BUCKETS 4096
+#define LOST_ALL (RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN)
+
+/* A start, an exit or a gap. */
+typedef struct step {
+    rt_event event;
+    size_t order;
+    bool dropped;
+    char *text; /* owns the strings of the event */
+    const char **argv;
+} step;
+
+/* One life of a process id: the system uses them again. */
+typedef struct process {
+    uint64_t pid;
+    size_t older; /* the previous entry in the same bucket */
+
+    /* The program it runs now, as indexes of steps or NONE. */
+    size_t start;
+    size_t gap;
+    bool forked;   /* it is still the parent's program */
+    bool busy;     /* and has done something */
+    bool expected; /* our library should load, but has not reported yet */
+    bool loaded;
+
+    /* What the last exec replaced, in case it fails. */
+    size_t previous;
+    bool previous_dropped;
+
+    uint64_t last_us;
+    uint64_t end_us;
+    bool ended;
+    bool waited; /* the parent saw it end, which settles the code */
+    int64_t code;
+    int signal;
+} process;
+
+struct rt_timeline {
+    uint64_t root;
+    step *steps;
+    size_t step_count, step_capacity;
+    process *processes;
+    size_t process_count, process_capacity;
+    size_t buckets[BUCKETS];
+    bool out_of_memory;
+
+    /* While replaying. */
+    rt_sink sink;
+    size_t next;
+};
+
+/* ---- Storage ---- */
+
+rt_timeline *rt_timeline_new(uint64_t root) {
+    rt_timeline *t = calloc(1, sizeof *t);
+    if (!t) return NULL;
+    t->root = root;
+    for (size_t i = 0; i < BUCKETS; i++) t->buckets[i] = NONE;
+    return t;
+}
+
+void rt_timeline_free(rt_timeline *t) {
+    if (!t) return;
+    for (size_t i = 0; i < t->step_count; i++) {
+        free(t->steps[i].text);
+        free((void *)t->steps[i].argv);
+    }
+    free(t->steps);
+    free(t->processes);
+    free(t);
+}
+
+static bool grow(rt_timeline *t, void **items, size_t *capacity, size_t count, size_t size) {
+    if (count < *capacity) return true;
+    size_t bigger = *capacity ? *capacity * 2 : 64;
+    void *p = realloc(*items, bigger * size);
+    if (!p) {
+        t->out_of_memory = true;
+        return false;
+    }
+    *items = p;
+    *capacity = bigger;
+    return true;
+}
+
+static const char *keep(char **to, const char *s) {
+    if (!s) return NULL;
+    size_t n = strlen(s) + 1;
+    char *copy = memcpy(*to, s, n);
+    *to += n;
+    return copy;
+}
+
+static bool copy_start(step *s, const rt_event *event) {
+    const char *const *argv = event->u.process.argv;
+    size_t size = strlen(event->u.process.path) + 1, count = 0;
+    for (; argv && argv[count]; count++) size += strlen(argv[count]) + 1;
+    s->text = malloc(size);
+    s->argv = argv ? malloc((count + 1) * sizeof *s->argv) : NULL;
+    if (!s->text || (argv && !s->argv)) return false;
+    char *to = s->text;
+    s->event.u.process.path = keep(&to, event->u.process.path);
+    for (size_t i = 0; i < count; i++) s->argv[i] = keep(&to, argv[i]);
+    if (argv) s->argv[count] = NULL;
+    s->event.u.process.argv = s->argv;
+    return true;
+}
+
+/* Returns the index of a copy of the event, or NONE. */
+static size_t add_step(rt_timeline *t, const rt_event *event) {
+    if (!grow(t, (void **)&t->steps, &t->step_capacity, t->step_count, sizeof *t->steps)) {
+        return NONE;
+    }
+    step *s = &t->steps[t->step_count];
+    memset(s, 0, sizeof *s);
+    s->event = *event;
+    s->order = t->step_count++; /* freed with the timeline from here on */
+    bool ok = true;
+    if (event->type == RT_EVENT_PROCESS) {
+        ok = copy_start(s, event);
+    } else if (event->type == RT_EVENT_GAP && event->u.gap.what) {
+        ok = (s->text = strdup(event->u.gap.what)) != NULL;
+        s->event.u.gap.what = s->text;
+    }
+    if (!ok) {
+        s->dropped = true;
+        t->out_of_memory = true;
+        return NONE;
+    }
+    return s->order;
+}
+
+static void drop(rt_timeline *t, size_t at) {
+    if (at != NONE) t->steps[at].dropped = true;
+}
+
+/* The latest life of this process id, or NULL. */
+static process *find(const rt_timeline *t, uint64_t pid) {
+    for (size_t i = t->buckets[pid % BUCKETS]; i != NONE; i = t->processes[i].older) {
+        if (t->processes[i].pid == pid) return &t->processes[i];
+    }
+    return NULL;
+}
+
+static process *add_process(rt_timeline *t, uint64_t pid) {
+    if (!grow(t, (void **)&t->processes, &t->process_capacity, t->process_count,
+              sizeof *t->processes)) {
+        return NULL;
+    }
+    process *p = &t->processes[t->process_count];
+    memset(p, 0, sizeof *p);
+    p->pid = pid;
+    p->start = p->gap = p->previous = NONE;
+    p->older = t->buckets[pid % BUCKETS];
+    t->buckets[pid % BUCKETS] = t->process_count++;
+    return p;
+}
+
+/* ---- Working out what happened ---- */
+
+/* The program was started so that our library loads, and never reported. */
+static void settle_expected(rt_timeline *t, process *p) {
+    if (!p->expected || p->start == NONE) return;
+    const rt_event *start = &t->steps[p->start].event;
+    rt_event gap;
+    memset(&gap, 0, sizeof gap);
+    gap.type = RT_EVENT_GAP;
+    gap.proc = p->pid;
+    gap.time_us = start->time_us;
+    gap.u.gap.reason = RT_GAP_INJECT;
+    gap.u.gap.lost = LOST_ALL;
+    gap.u.gap.what = start->u.process.path;
+    p->expected = false;
+    add_step(t, &gap);
+}
+
+/* The parts of a shell that start programs are processes nobody has reported. */
+static uint64_t known_parent(const rt_timeline *t, uint64_t pid, const rt_start *start) {
+    if (pid == t->root) return 0;
+    if (start->parent != pid && find(t, start->parent)) return start->parent;
+    if (start->nearest != pid && find(t, start->nearest)) return start->nearest;
+    return t->root;
+}
+
+static void undo_exec(rt_timeline *t, process *p) {
+    if (p->previous == NONE) return;
+    drop(t, p->start);
+    drop(t, p->gap);
+    if (p->previous_dropped) t->steps[p->previous].dropped = false;
+    p->forked = p->previous_dropped;
+    p->busy = !p->forked;
+    p->start = p->previous;
+    p->previous = p->gap = NONE;
+    p->expected = false;
+    p->loaded = true;
+}
+
+static void add_start(rt_timeline *t, const rt_event *event) {
+    rt_start start = rt_start_decode(event->u.process.parent);
+    rt_event clean = *event;
+    process *p = find(t, event->proc);
+    bool same_life =
+        p && !p->ended && start.kind != RT_START_SPAWN && start.kind != RT_START_FORK;
+
+    if (start.kind == RT_START_FAILED) {
+        if (same_life) undo_exec(t, p);
+        return;
+    }
+    if (same_life && start.kind == RT_START_LOADED && p->expected) {
+        p->expected = false;
+        p->loaded = true;
+        return;
+    }
+    if (same_life && p->start != NONE) {
+        settle_expected(t, p);
+        clean.u.process.parent = t->steps[p->start].event.u.process.parent;
+        /* A fork that does nothing but start a program is one event, not two. */
+        p->previous_dropped = p->forked && !p->busy;
+        if (p->previous_dropped) drop(t, p->start);
+        p->previous = p->start;
+    } else {
+        clean.u.process.parent = known_parent(t, event->proc, &start);
+        if (!same_life && !(p = add_process(t, event->proc))) return;
+    }
+    p->start = add_step(t, &clean);
+    p->gap = NONE;
+    p->forked = start.kind == RT_START_FORK;
+    p->busy = false;
+    p->expected = start.loads;
+    p->loaded = p->forked || start.kind == RT_START_LOADED;
+    p->last_us = event->time_us;
+}
+
+static void add_exit(rt_timeline *t, const rt_event *event) {
+    process *p = find(t, event->proc);
+    bool waited = event->u.exit.code & RT_EXIT_WAITED;
+    if (!p) return;
+    if (!p->ended) p->end_us = event->time_us;
+    if (!p->ended || (waited && !p->waited)) {
+        p->code = event->u.exit.code & ~RT_EXIT_WAITED;
+        p->signal = event->u.exit.signal;
+    }
+    p->ended = true;
+    p->waited |= waited;
+}
+
+void rt_timeline_add(void *context, const rt_event *event) {
+    rt_timeline *t = context;
+    if (event->type == RT_EVENT_PROCESS) {
+        add_start(t, event);
+    } else if (event->type == RT_EVENT_EXIT) {
+        add_exit(t, event);
+    } else {
+        process *p = find(t, event->proc);
+        if (event->type == RT_EVENT_GAP) {
+            size_t at = add_step(t, event);
+            if (p && p->start != NONE && t->steps[p->start].event.time_us == event->time_us) {
+                p->gap = at;
+            }
+        } else if (p) {
+            p->busy = true;
+            p->last_us = event->time_us;
+        }
+    }
+}
+
+static bool is_running(const process *p) {
+    struct proc_bsdshortinfo info;
+    return !p->ended &&
+           proc_pidinfo((int)p->pid, PROC_PIDT_SHORTBSDINFO, 0, &info, sizeof info) ==
+               (int)sizeof info &&
+           info.pbsi_status != SZOMB;
+}
+
+bool rt_timeline_running(const rt_timeline *t) {
+    for (size_t i = 0; i < t->process_count; i++) {
+        if (t->processes[i].loaded && is_running(&t->processes[i])) return true;
+    }
+    return false;
+}
+
+static int rank(const step *s) {
+    return s->event.type == RT_EVENT_PROCESS ? 0 : s->event.type == RT_EVENT_GAP ? 1 : 2;
+}
+
+static int by_time(const void *a, const void *b) {
+    const step *x = a, *y = b;
+    if (x->event.time_us != y->event.time_us) return x->event.time_us < y->event.time_us ? -1 : 1;
+    if (rank(x) != rank(y)) return rank(x) - rank(y);
+    return x->order < y->order ? -1 : x->order > y->order;
+}
+
+rt_status rt_timeline_finish(rt_timeline *t, uint64_t now_us, rt_error *err) {
+    for (size_t i = 0; i < t->process_count; i++) {
+        process *p = &t->processes[i];
+        rt_event e;
+        memset(&e, 0, sizeof e);
+        e.proc = p->pid;
+        if (p->ended) {
+            e.type = RT_EVENT_EXIT;
+            /* Other threads can go on for a moment after one has called exit. */
+            e.time_us = p->last_us > p->end_us ? p->last_us : p->end_us;
+            e.u.exit.code = p->code;
+            e.u.exit.signal = p->signal;
+            add_step(t, &e);
+        } else if (p->loaded && p->start != NONE && is_running(p)) {
+            /* Left in the background: what it does from now on is not recorded. */
+            e.type = RT_EVENT_GAP;
+            e.time_us = now_us;
+            e.u.gap.reason = RT_GAP_DROPPED;
+            e.u.gap.lost = LOST_ALL;
+            e.u.gap.what = t->steps[p->start].event.u.process.path;
+            add_step(t, &e);
+        }
+        settle_expected(t, p);
+    }
+    if (t->out_of_memory) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+    if (t->step_count) qsort(t->steps, t->step_count, sizeof *t->steps, by_time);
+    return RT_OK;
+}
+
+/* ---- Passing on ---- */
+
+/* Passes on the steps before `event`, or all that are left. */
+static void flush(rt_timeline *t, const rt_event *event) {
+    for (; t->next < t->step_count; t->next++) {
+        const step *s = &t->steps[t->next];
+        if (event) {
+            uint64_t at = s->event.time_us;
+            if (at > event->time_us || (at == event->time_us && rank(s) == 2)) return;
+        }
+        if (!s->dropped) t->sink.event(t->sink.context, &s->event);
+    }
+}
+
+static void pass_on(void *context, const rt_event *event) {
+    rt_timeline *t = context;
+    if (event->type == RT_EVENT_PROCESS || event->type == RT_EVENT_EXIT ||
+        event->type == RT_EVENT_GAP) {
+        return; /* already among the steps */
+    }
+    flush(t, event);
+    t->sink.event(t->sink.context, event);
+}
+
+rt_status rt_timeline_replay(rt_timeline *t, const char *session_dir, uint64_t start_us,
+                             rt_sink sink, rt_error *err) {
+    rt_sink own = {pass_on, t};
+    t->sink = sink;
+    t->next = 0;
+    rt_status status = rt_segments_replay(session_dir, start_us, t->root, own, err);
+    if (status == RT_OK) flush(t, NULL);
+    return status;
+}
