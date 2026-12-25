@@ -23,6 +23,7 @@ typedef struct rt_session {
     const char *starter;
     const char *directory; /* for segments */
     uint64_t self;         /* process id of whoever is asking */
+    bool reachable;        /* false if new programs could not use these paths */
 } rt_session;
 
 typedef struct rt_plan {

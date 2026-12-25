@@ -70,6 +70,7 @@ static rt_status find_libraries(run *r, const rt_run_options *options, rt_error 
     r->session.starter = r->starter;
     r->session.directory = r->directory;
     r->session.self = (uint64_t)getpid();
+    r->session.reachable = true;
     return RT_OK;
 }
 

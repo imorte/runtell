@@ -36,7 +36,7 @@ typedef enum rt_start_kind {
     RT_START_SPAWN = 1, /* the parent, after posix_spawn */
     RT_START_EXEC,      /* the process itself, just before exec */
     RT_START_FAILED,    /* that exec did not happen */
-    RT_START_FORK,      /* a forked child */
+    RT_START_FORK,      /* a forked child, and its parent as well: either can be slow */
     RT_START_LOADED     /* our library in the new program */
 } rt_start_kind;
 

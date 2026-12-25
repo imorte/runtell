@@ -33,7 +33,6 @@ static struct {
     char directory[PATH_MAX];
     char program[RT_PATH_SIZE];
     char **argv;
-    rt_session session;
 } state;
 
 extern const struct mach_header_64 this_image __asm("___dso_handle");
@@ -117,17 +116,21 @@ bool rt_is_starter(void) {
     return state.starter;
 }
 
-static void report_start(rt_start_kind kind, uint64_t parent) {
+static void report_start(rt_start_kind kind, uint64_t pid, uint64_t parent, uint64_t time_us) {
     rt_start start = {kind, false, parent, state.nearest};
     rt_event e;
     memset(&e, 0, sizeof e);
     e.type = RT_EVENT_PROCESS;
-    e.proc = (uint64_t)atomic_load(&state.pid);
-    e.time_us = rt_clock_us();
+    e.proc = pid;
+    e.time_us = time_us;
     e.u.process.parent = rt_start_encode(start);
     e.u.process.path = state.program;
     e.u.process.argv = (const char *const *)state.argv;
     append(&e);
+}
+
+void rt_report_fork(uint64_t child, uint64_t parent, uint64_t time_us) {
+    report_start(RT_START_FORK, child, parent, time_us);
 }
 
 /* vfork does not run the handlers of pthread_atfork, so rt_emit checks as well. */
@@ -135,8 +138,7 @@ static void notice_fork(void) {
     pid_t now = getpid(), before = atomic_exchange(&state.pid, now);
     if (now == before || !atomic_load(&state.ready)) return;
     int saved = errno;
-    state.session.self = (uint64_t)now;
-    report_start(RT_START_FORK, (uint64_t)before);
+    rt_report_fork((uint64_t)now, (uint64_t)before, rt_clock_us());
     errno = saved;
 }
 
@@ -149,10 +151,16 @@ void rt_emit(rt_event *event) {
     errno = saved;
 }
 
-const rt_session *rt_current_session(void) {
-    if (access(state.directory, W_OK) != 0 || access(state.library, R_OK) != 0) return NULL;
+bool rt_current_session(rt_session *out) {
+    if (access(state.directory, W_OK) != 0 && errno == ENOENT) return false;
     notice_fork();
-    return &state.session;
+    out->library = state.library;
+    out->starter = state.starter_path;
+    out->directory = state.directory;
+    out->self = (uint64_t)atomic_load(&state.pid);
+    /* A sandbox can keep them out of reach. */
+    out->reachable = access(state.directory, W_OK) == 0 && access(state.library, R_OK) == 0;
+    return true;
 }
 
 const char *rt_locate(int fd, const char *path, char buffer[RT_PATH_SIZE]) {
@@ -267,14 +275,14 @@ __attribute__((constructor)) static void set_up(int argc, char **argv, char **en
     hide_variables(env, behind);
     read_program(argv);
     atomic_store(&state.pid, getpid());
-    rt_session session = {state.library, state.starter_path, state.directory, (uint64_t)getpid()};
-    state.session = session;
     if (pthread_key_create(&state.quiet, NULL) != 0) return;
     /* Without a session there is nobody to report to. */
     if (access(state.directory, W_OK) == 0) {
         /* The program after runtell-start may be over in no time and cannot report. */
         if (parent_is_blind()) rt_ask_for_watch((uint64_t)getpid(), state.starter);
-        if (!state.starter) report_start(RT_START_LOADED, (uint64_t)getppid());
+        if (!state.starter) {
+            report_start(RT_START_LOADED, (uint64_t)getpid(), (uint64_t)getppid(), rt_clock_us());
+        }
         atomic_store(&state.ready, true);
         pthread_atfork(NULL, NULL, notice_fork);
         _dyld_register_func_for_add_image(image_added);

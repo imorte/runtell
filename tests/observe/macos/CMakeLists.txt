@@ -54,7 +54,7 @@ foreach(name
     spawn exec fork shell-functions failures
     sh sh-same signal-to-shell scripts env
     signed architectures
-    close-all threads no-descriptors outlive background signals
+    sandbox close-all threads no-descriptors outlive background signals
     npm git python)
   add_test(NAME macos-${name} COMMAND test_macos_observe $<TARGET_FILE:observe>
     ${RUNTELL_LIBRARY_DIR} ${programs} ${CMAKE_CURRENT_BINARY_DIR}/work ${name})

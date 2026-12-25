@@ -36,14 +36,14 @@ void rt_quiet_end(void);
 /* Fills in the process and the time unless they are set. Preserves errno. */
 void rt_emit(rt_event *event);
 
+/* Reports a child that runs the same program, from either side of the fork. */
+void rt_report_fork(uint64_t child, uint64_t parent, uint64_t time_us);
+
 /* Only starts are of interest in runtell-start, not what it looks at. */
 bool rt_is_starter(void);
 
-/*
- * For starting programs. NULL when Runtell has ended and removed the session, or
- * the library is out of reach: dyld would end the new program.
- */
-const rt_session *rt_current_session(void);
+/* For starting programs. False if Runtell has ended and removed the session. */
+bool rt_current_session(rt_session *out);
 
 /*
  * Asks Runtell to look how a process ends, for when nobody else may report it.

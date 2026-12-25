@@ -741,6 +741,15 @@ static void test_architectures(void) {
 
 /* ---- Trouble ---- */
 
+static void test_sandbox(void) {
+    RUN(actor, "sandbox");
+    expect(STARTS | GAPS, "1 start 0 BIN/actor | BIN/actor sandbox\n"
+                          "2 start 1 BIN/actor | actor exit 5\n"
+                          "2 gap inject files,net,env,children BIN/actor\n"
+                          "2 exit 5\n"
+                          "1 exit 0\n");
+}
+
 static void test_close_all(void) {
     RUN(actor, "close-all");
     expect_count(200, "1 write ok noise");
@@ -903,6 +912,7 @@ static const struct {
     {"env", test_env},
     {"signed", test_signed},
     {"architectures", test_architectures},
+    {"sandbox", test_sandbox},
     {"close-all", test_close_all},
     {"threads", test_threads},
     {"no-descriptors", test_no_descriptors},

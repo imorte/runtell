@@ -23,6 +23,10 @@
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
+/* Like sandbox_init, whose ready-made profiles are gone from recent systems. */
+int sandbox_init_with_parameters(const char *profile, uint64_t flags,
+                                 const char *const parameters[], char **error);
+
 extern char **environ;
 static const char *self; /* absolute path of this program */
 
@@ -283,6 +287,16 @@ static int do_shell(void) {
 
 /* ---- Trouble ---- */
 
+/* Children can no longer write to the session, so they must be left alone. */
+static int do_sandbox(void) {
+    char *error = NULL;
+    char *plain[] = {"actor", "exit", "5", NULL};
+    const char *profile = "(version 1)(allow default)(deny file-write*)";
+    printf("sandbox %d\n", sandbox_init_with_parameters(profile, 0, NULL, &error));
+    spawn(self, plain, environ, NULL);
+    return 0;
+}
+
 /* If our library kept a descriptor open, its data would end up in this file. */
 static int do_close_all(void) {
     char text[100] = "";
@@ -394,6 +408,7 @@ int main(int argc, char **argv) {
     if (strcmp(what, "exec") == 0) return do_exec();
     if (strcmp(what, "fork") == 0) return do_fork();
     if (strcmp(what, "shell") == 0) return do_shell();
+    if (strcmp(what, "sandbox") == 0) return do_sandbox();
     if (strcmp(what, "close-all") == 0) return do_close_all();
     if (strcmp(what, "threads") == 0) return do_threads();
     if (strcmp(what, "no-descriptors") == 0) return do_no_descriptors();

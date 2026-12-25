@@ -470,9 +470,9 @@ void rt_plan_start(const rt_session *session, rt_scratch *memory, const char *di
     out->program = rt_absolute(directory, path, full) ? join(&p, full, "", "", "") : NULL;
     if (!out->program) out->program = path;
 
-    /* The command is another Runtell: programs can only answer to one of them. */
+    /* Set if the caller is another Runtell: programs can only answer to one of them. */
     bool nested = rt_env_get(envp, RT_ENV_SESSION) != NULL;
-    if (nested) {
+    if (nested || !session->reachable) {
         out->starts = true;
     } else {
         plan_program(&p, path, argv ? argv : nothing);

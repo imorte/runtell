@@ -217,6 +217,7 @@ static void add_start(rt_timeline *t, const rt_event *event) {
         if (same_life) undo_exec(t, p);
         return;
     }
+    if (start.kind == RT_START_FORK && p && !p->ended && p->forked) return; /* both sides */
     if (same_life && start.kind == RT_START_LOADED && p->expected) {
         p->expected = false;
         p->loaded = true;
@@ -285,7 +286,8 @@ static bool is_running(const process *p) {
 
 bool rt_timeline_running(const rt_timeline *t) {
     for (size_t i = 0; i < t->process_count; i++) {
-        if (t->processes[i].loaded && is_running(&t->processes[i])) return true;
+        const process *p = &t->processes[i];
+        if ((p->loaded || p->expected) && is_running(p)) return true;
     }
     return false;
 }

@@ -143,10 +143,10 @@ RT_INTERPOSE(hook_addfchdir, posix_spawn_file_actions_addfchdir);
 static bool make_plan(rt_scratch *memory, const char *directory, const char *path,
                       char *const *argv, char *const *envp, rt_plan *plan) {
     int saved = errno;
-    const rt_session *session = rt_observing() && path ? rt_current_session() : NULL;
-    bool ok = session && rt_scratch_open(memory);
+    rt_session session;
+    bool ok = rt_observing() && path && rt_current_session(&session) && rt_scratch_open(memory);
     if (ok) {
-        rt_plan_start(session, memory, directory, path, argv, envp, plan);
+        rt_plan_start(&session, memory, directory, path, argv, envp, plan);
         if (!plan->starts) {
             rt_scratch_close(memory);
             ok = false;
@@ -200,6 +200,19 @@ static int hook_execve(const char *path, char *const *argv, char *const *envp) {
     return -1;
 }
 RT_INTERPOSE(hook_execve, execve);
+
+/* The child reports itself, but perhaps not before we and Runtell are done. */
+static pid_t hook_fork(void) {
+    uint64_t before = rt_clock_us();
+    pid_t child = fork();
+    if (child > 0 && rt_observing() && !rt_is_starter()) {
+        int saved = errno;
+        rt_report_fork((uint64_t)child, (uint64_t)getpid(), before);
+        errno = saved;
+    }
+    return child;
+}
+RT_INTERPOSE(hook_fork, fork);
 
 static bool replaces_itself(const posix_spawnattr_t *attributes) {
     short flags = 0;
