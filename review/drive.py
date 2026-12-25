@@ -746,7 +746,81 @@ def more():
             prepare=project, timeout=200)
 
 
-ALL = [more, orphans, policy_gaps, exploit_protection, silent, quoting, fuzz, lookup, policies, variants, native, inside, loading, paths, disturbed, temporary, left_over,
+def last():
+    "the end of a command while it starts another program; strict CFG; another user"
+    import signal
+    d = fresh("break")
+    for prefix in ([], [RUNTELL, "--"], [], [RUNTELL, "--"]):
+        codes = {}
+        for i in range(30):
+            p = subprocess.Popen(prefix + [RV, "one-by-one"], cwd=d, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+            time.sleep(0.3 + i / 700)
+            os.kill(p.pid, signal.CTRL_BREAK_EVENT)
+            try:
+                code = p.wait(10)
+            except subprocess.TimeoutExpired:
+                code = "HANG"
+                p.kill()
+            codes[code] = codes.get(code, 0) + 1
+        print("Ctrl+Break, one thread that starts programs one by one,", "with" if prefix else "without",
+              "30 runs:", codes, left_processes("rv"))
+    (d / "spawn.py").write_text(
+        "import os, subprocess, sys, threading, time\n"
+        "def f():\n    for _ in range(100): subprocess.Popen([sys.argv[1], 'exit', '0'], stdout=sys.stdout)\n"
+        "for _ in range(4): threading.Thread(target=f, daemon=True).start()\n"
+        "time.sleep(float(sys.argv[2]))\nos._exit(7)\n")
+    for prefix in ([], [RUNTELL, "--"]):
+        hangs = 0
+        for i in range(12):
+            r, w = os.pipe()
+            os.set_inheritable(w, True)
+            p = subprocess.Popen(prefix + [sys.executable, "spawn.py", RV, str(0.05 + i / 400)], cwd=d,
+                                 stdout=w, stderr=subprocess.DEVNULL)
+            os.close(w)
+            p.wait(20)
+            import threading
+            t = threading.Thread(target=lambda: [None for _ in iter(lambda: os.read(r, 4096), b"")], daemon=True)
+            t.start()
+            t.join(5)
+            if t.is_alive():
+                hangs += 1
+                for _ in range(5):
+                    subprocess.run(["taskkill", "/f", "/im", "rv.exe"], capture_output=True)
+                t.join(5)
+            print(".", end="")
+        print(" the reader of a pipe,", "with" if prefix else "without", f"- in {hangs} of 12 runs no end after 5 s")
+
+    cfg = str(ROOT / "build-cfg" / "bin" / "runtell.exe")
+    if os.path.exists(cfg):
+        for title, tool in (("as it is", RUNTELL), ("library built with /guard:cf", cfg)):
+            code, out, err, _ = launch(f'"{tool}" -o p.rec -- "{RV}" policies', d, 100)
+            print(title, [x for x in clean(out).splitlines() if "strict cfg" in x], gaps(read(d / "p.rec")))
+    for i, m in enumerate(("StrictCFG", "EnforceModuleDependencySigning", "StrictHandle", "BlockDynamicCode",
+                           "BlockRemoteImageLoads", "RequireInfo", "DisallowChildProcessCreation")):
+        exe = f"rvn{i}.exe"
+        shutil.copy(RV, d / exe)
+        subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-ProcessMitigation -Name {exe} -Enable {m}"],
+                       capture_output=True)
+        compare(m, f'"{d}\\{exe}" touch x.txt 5', timeout=8)
+
+    password = "".join(random.SystemRandom().choice("abcdefghjkmnpqrstuvwxyz") for _ in range(14)) + "A1!"
+    subprocess.run(["net", "user", "rvother", password, "/add", "/y"], capture_output=True)
+    d = fresh("user")
+    shutil.copy(RV, d / "rv.exe")
+    subprocess.run(["icacls", str(d), "/grant", "*S-1-1-0:(OI)(CI)F", "/t"], capture_output=True)
+    (d / "o.ps1").write_text(
+        "$p = ConvertTo-SecureString $env:RV_WORD -AsPlainText -Force\n"
+        "$c = New-Object System.Management.Automation.PSCredential('rvother', $p)\n"
+        f"$x = Start-Process '{d}\\rv.exe' -ArgumentList 'leak' -Credential $c -WorkingDirectory '{d}' -PassThru\n"
+        "$null = $x.Handle\nif (!$x.WaitForExit(15000)) { 'HANGS'; $x.Kill() }\n\"code $($x.ExitCode)\"\n")
+    env = dict(os.environ, RV_WORD=password)
+    env.pop("PSModulePath", None)
+    compare("another user", "powershell -NoProfile -ExecutionPolicy Bypass -File o.ps1", cwd=d, env=env, show=True)
+    subprocess.run(["net", "user", "rvother", "/delete"], capture_output=True)
+
+
+ALL = [last, more, orphans, policy_gaps, exploit_protection, silent, quoting, fuzz, lookup, policies, variants, native, inside, loading, paths, disturbed, temporary, left_over,
        ending, forks, real]
 if __name__ == "__main__":
     WORK = WORK / '-'.join(sys.argv[1:2])

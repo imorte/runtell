@@ -698,6 +698,10 @@ int wmain(int argc, wchar_t **argv) {
     if (!wcscmp(a, L"space")) return space(_wtoi(argv[2]));
     if (!wcscmp(a, L"reload")) return reload(_wtoi(argv[2]));
     if (!wcscmp(a, L"console")) return console();
+    if (!wcscmp(a, L"one-by-one")) {
+        DWORD error;
+        for (;;) wait_for("child", start(L"exit 0", 0, NULL, &error), 0);
+    }
     if (!wcscmp(a, L"envhash")) return envhash();
     if (!wcscmp(a, L"move")) return printf("%d %lu\n", MoveFileExW(argv[2], argv[3], 3), GetLastError()), 0;
     if (!wcscmp(a, L"delete")) return printf("%d\n", DeleteFileW(argv[2])), 0;

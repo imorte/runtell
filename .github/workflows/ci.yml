@@ -29,28 +29,11 @@ jobs:
         continue-on-error: true
         shell: cmd
         run: review\build.cmd
-      - name: Compare, policy_gaps
-        if: always()
+      - name: Library with control flow guard
         continue-on-error: true
-        timeout-minutes: 2
-        run: python review/drive.py policy_gaps
-      - name: Compare, silent
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 3
-        run: python review/drive.py silent
-      - name: Compare, more
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 6
-        run: python review/drive.py more
-      - name: Compare, orphans
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 6
-        run: python review/drive.py orphans
-      - name: Compare, exploit_protection
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 7
-        run: python review/drive.py exploit_protection
+        run: |
+          cmake -B build-cfg -DBUILD_TESTING=OFF -DCMAKE_C_FLAGS=/guard:cf -DCMAKE_CXX_FLAGS=/guard:cf -DCMAKE_SHARED_LINKER_FLAGS=/GUARD:CF
+          cmake --build build-cfg --config RelWithDebInfo --parallel
+      - name: Compare
+        timeout-minutes: 9
+        run: python review/drive.py last
