@@ -1,0 +1,6 @@
+gaps allowed
+others allowed
+any read ok package.json
+any read ok index.js
+# A dry run writes nothing.
+never any write ? *

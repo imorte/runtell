@@ -1,0 +1,11 @@
+main runs start-calls-unix
+main starts a child argv posix_spawn.txt 0
+then a write ok posix_spawn.txt
+then main starts b child argv posix_spawnp.txt 0
+then b write ok posix_spawnp.txt
+then main starts c child argv execl.txt 0
+then c write ok execl.txt
+then main starts d child argv execlp.txt 0
+then d write ok execlp.txt
+then main starts e child argv execvp.txt 0
+then e write ok execvp.txt

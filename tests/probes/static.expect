@@ -1,0 +1,7 @@
+gaps allowed
+given file a.txt
+main runs static
+main read ok a.txt
+then main starts child child
+then child write ok from-child.txt
+then main delete ok from-child.txt

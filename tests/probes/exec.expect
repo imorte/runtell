@@ -1,0 +1,5 @@
+main runs exec
+main write ok before.txt
+then main becomes child
+then main write ok after.txt
+then main exits 4

@@ -1,0 +1,5 @@
+given directory old
+main runs make-directory
+main mkdir ok new
+then main mkdir ok new/inner
+then main mkdir error old

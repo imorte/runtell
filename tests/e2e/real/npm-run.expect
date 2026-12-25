@@ -1,0 +1,8 @@
+gaps allowed
+others allowed
+any read ok package.json
+then any read ok copy.js
+then any read ok input.txt
+any write ok output.txt
+any mkdir ok made
+then any rename ok output.txt -> made/output.txt

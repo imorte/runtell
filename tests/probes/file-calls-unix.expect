@@ -1,0 +1,48 @@
+given file open-read.txt
+given file freopen.txt
+given directory sub
+given file sub/openat-read.txt
+given file openat-up.txt
+given file sub/fstatat.txt
+given file sub/faccessat.txt
+given file sub/renameat.txt
+given file sub/unlinkat.txt
+given file sub/roundabout.txt
+given file lstat.txt
+given file access.txt
+given file remove.txt
+given file copy-from.txt
+given directory scandir
+main runs file-calls-unix
+main read ok open-read.txt
+main write ok open-write.txt
+main read ok open-both.txt
+main write ok open-both.txt
+main write ok creat.txt
+main read ok freopen.txt
+main read ok sub/openat-read.txt
+main write ok sub/openat-write.txt
+main read ok openat-up.txt
+main probe ok sub/fstatat.txt
+main probe ok sub/faccessat.txt
+main mkdir ok sub/mkdirat
+main rename ok sub/renameat.txt -> renamed-at.txt
+main delete ok sub/unlinkat.txt
+main delete ok sub/mkdirat
+main probe ok lstat.txt
+main probe ok access.txt
+main probe missing access-missing.txt
+main delete ok remove.txt
+main list ok scandir
+main read ok sub/roundabout.txt
+main read ok $TMP/probe-*
+main write ok $TMP/probe-*
+main delete ok $TMP/probe-*
+@macos main read ok copy-from.txt
+@macos main write ok copy-to.txt
+# Opened without reading its entries: the format does not say what that is.
+may main ? ok sub
+# Some systems look at the file first.
+may main probe ok remove.txt
+@macos may main probe ? copy-from.txt
+@macos may main probe ? copy-to.txt

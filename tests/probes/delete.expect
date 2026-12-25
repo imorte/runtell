@@ -1,0 +1,6 @@
+given file a.txt
+given directory directory
+main runs delete
+main delete ok a.txt
+then main delete ok directory
+then main delete missing gone.txt

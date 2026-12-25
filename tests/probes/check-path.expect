@@ -1,0 +1,6 @@
+given file here.txt
+given directory directory
+main runs check-path
+main probe ok here.txt
+then main probe ok directory
+then main probe missing gone.txt

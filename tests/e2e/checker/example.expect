@@ -1,0 +1,13 @@
+# The run that test.cmake writes down, as a probe's expectation would describe it.
+given file a.txt
+main runs parent
+main read ok a.txt
+then main starts child child argv "two words" 3
+then child write ok "with space.txt"
+child mkdir ok made
+then child rename ok made/{1-2}.tmp -> made/{1-2}.txt
+then child exits 3
+then main delete ok $TMP/scratch
+then main list ok .
+never any read ? secret.txt
+may any probe ? *

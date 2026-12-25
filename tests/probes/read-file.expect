@@ -1,0 +1,4 @@
+given file a.txt
+given file untouched.txt
+main runs read-file
+main read ok a.txt

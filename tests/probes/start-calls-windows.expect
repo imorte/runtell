@@ -1,0 +1,7 @@
+main runs start-calls-windows
+main starts a child argv command-line.txt 0
+then a write ok command-line.txt
+then main starts b child argv suspended.txt 0
+then b write ok suspended.txt
+then main starts c child argv spawnl.txt 0
+then c write ok spawnl.txt

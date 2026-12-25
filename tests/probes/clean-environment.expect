@@ -1,0 +1,4 @@
+gaps allowed
+main runs clean-environment
+main starts child child
+then child write ok from-child.txt

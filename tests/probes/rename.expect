@@ -1,0 +1,8 @@
+given file a.txt
+given file target.txt
+given directory directory
+main runs rename
+main rename ok a.txt -> b.txt
+then main rename ok b.txt -> target.txt
+then main rename ok directory -> moved
+then main rename missing gone.txt -> never.txt

@@ -1,0 +1,12 @@
+main runs node argv /usr/bin/npm test
+main read ok ~/.npmrc
+then main read ok package.json
+then main write ok ~/.npm/_logs/*
+then main starts test dash argv -c "node test.js"
+then test becomes node argv test.js
+then test read ok test.js
+then test read ok .env.local
+then test write ok $TMP/test-*
+then test delete ok $TMP/test-*
+then test exits 0
+then main exits 0

@@ -1,0 +1,9 @@
+gaps allowed
+main runs ? argv ./build.sh --fast
+then main starts grep ?
+then main starts node ? argv build.js
+then node read ok "имя с \"кавычками\" 🙂.txt"
+then node read denied "bad\xff\xfebytes\n.txt"
+then node rename ok out.tmp -> out.js
+then node exits signal 9
+main exits signal 9

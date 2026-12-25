@@ -1,0 +1,5 @@
+main runs start-failing
+main starts child child
+then child write ok from-child.txt
+then child exits 3
+then main exits 5

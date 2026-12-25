@@ -1,0 +1,5 @@
+given directory a-directory-with-a-rather-long-name-so-that-the-events-take-more-room
+main runs many-files
+main write ok a-directory-with-a-rather-long-name-so-that-the-events-take-more-room/{0-2499}.txt
+main read ok a-directory-with-a-rather-long-name-so-that-the-events-take-more-room/{0-2499}.txt
+main delete ok a-directory-with-a-rather-long-name-so-that-the-events-take-more-room/{0-2499}.txt

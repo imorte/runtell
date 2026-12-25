@@ -1,0 +1,3 @@
+main runs read-missing
+main read missing gone.txt
+then main read missing gone/a.txt

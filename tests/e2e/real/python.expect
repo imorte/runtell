@@ -1,0 +1,11 @@
+gaps allowed
+others allowed
+any read ok task.py
+then any read ok input.txt
+then any write ok output.txt
+then any mkdir ok made
+then any rename ok output.txt -> made/output.txt
+then any read missing missing.txt
+then any list ok made
+then any write ok from-child.txt
+then any delete ok from-child.txt

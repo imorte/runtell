@@ -1,0 +1,7 @@
+given directory full
+given file full/a.txt
+given file full/b.txt
+main runs list-directory
+main list ok full
+then main list ok .
+then main list missing gone

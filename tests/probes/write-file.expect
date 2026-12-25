@@ -1,0 +1,4 @@
+given file old.txt
+main runs write-file
+main write ok new.txt
+then main write ok old.txt

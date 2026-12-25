@@ -1,0 +1,15 @@
+given file a.txt
+given file b.txt
+given directory sub
+given file sub/a.txt
+given directory sub/deep
+main runs change-directory
+main read ok a.txt
+then main read ok sub/a.txt
+then main read ok b.txt
+then main write ok sub/deep/c.txt
+then main read ok b.txt
+then main delete ok sub/deep/c.txt
+# The format has no name for changing directory. Reporting it as a check is fair.
+may main probe ok sub
+may main probe ok sub/deep

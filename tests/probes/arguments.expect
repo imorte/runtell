@@ -1,0 +1,2 @@
+main runs arguments
+main starts child child needs-argv "with space" "" "quote\"inside" "back\\slash\\" "\\\"both\\\\" "a=b;c" "$HOME %PATH%" "*" "имя 🙂" "--"

@@ -1,0 +1,4 @@
+main runs close-descriptors
+main write ok after.txt
+then main starts child child
+then child write ok from-child.txt

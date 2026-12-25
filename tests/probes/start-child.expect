@@ -1,0 +1,3 @@
+main runs start-child
+main starts child child
+then child write ok from-child.txt

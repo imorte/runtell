@@ -1,0 +1,5 @@
+needs ordinary-user
+given read-only locked.txt
+main runs denied
+main write denied locked.txt
+then main read ok locked.txt

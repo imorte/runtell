@@ -1,0 +1,7 @@
+gaps allowed
+others allowed
+any read ok .git/HEAD
+any read ok .git/config
+any read ok .git/index
+any list ok .
+never any write ? tracked.txt

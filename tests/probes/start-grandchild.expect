@@ -1,0 +1,4 @@
+main runs start-grandchild
+main starts middle start-child
+then middle starts last child
+then last write ok from-child.txt

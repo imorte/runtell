@@ -1,0 +1,11 @@
+gaps allowed
+others allowed
+any read ok task.sh
+then any mkdir ok made
+then any read ok input.txt
+any write ok made/output.txt
+any rename ok made/output.txt -> made/moved.txt
+then any list ok made
+then any delete ok made/moved.txt
+then any write ok made/inner.txt
+main exits 3

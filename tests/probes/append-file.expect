@@ -1,0 +1,4 @@
+given file log.txt
+main runs append-file
+main write ok log.txt
+then main write ok new.txt

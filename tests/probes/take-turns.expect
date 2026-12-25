@@ -1,0 +1,18 @@
+main runs take-turns
+main write ok start.txt
+then main starts first child argv one.txt 0
+then first write ok one.txt
+then first exits 0
+then main read ok one.txt
+then main delete ok one.txt
+then main starts second child argv two.txt 0
+then second write ok two.txt
+then second exits 0
+then main read ok two.txt
+then main delete ok two.txt
+then main starts third child argv three.txt 0
+then third write ok three.txt
+then third exits 0
+then main read ok three.txt
+then main delete ok three.txt
+then main exits 0

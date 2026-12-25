@@ -1,0 +1,5 @@
+given file ~/settings.txt
+main runs home-and-tmp
+main read ok ~/settings.txt
+then main write ok $TMP/scratch.txt
+then main delete ok $TMP/scratch.txt

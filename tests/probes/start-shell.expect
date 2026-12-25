@@ -1,0 +1,6 @@
+# Shells differ in how they start programs, and some may not be observed.
+gaps allowed
+others allowed
+main runs start-shell
+any runs child
+then any write ok from-shell.txt

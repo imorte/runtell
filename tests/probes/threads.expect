@@ -1,0 +1,3 @@
+main runs threads
+main write ok thread-{0-7}-file-{0-24}.txt
+main read ok thread-{0-7}-file-{0-24}.txt

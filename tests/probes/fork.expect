@@ -1,0 +1,8 @@
+# The format says every event belongs to a process and a process has a parent, so the
+# child must be introduced even though no other program was started.
+main runs fork
+main write ok before.txt
+then main starts child fork
+then child write ok child.txt
+then child exits 6
+then main write ok after.txt

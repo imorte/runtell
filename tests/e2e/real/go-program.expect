@@ -1,0 +1,11 @@
+gaps allowed
+given file input.txt
+main runs ?
+main read ok input.txt
+then main write ok output.txt
+then main rename ok output.txt -> renamed.txt
+then main probe missing missing.txt
+then main starts child ? argv from-child.txt
+then child write ok from-child.txt
+then child exits 3
+then main delete ok from-child.txt
