@@ -51,6 +51,8 @@
  */
 #include "runtell/record.h"
 
+#include "arena.h"
+
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -85,11 +87,13 @@ static void die(const char *format, ...) {
     exit(2);
 }
 
-/* Memory is left to the system: the program checks one record and ends. */
+/* Never freed: the program checks one record and ends. */
+static rt_arena memory;
+
 static void *allocate(size_t count, size_t size) {
-    void *p = calloc(count ? count : 1, size);
+    void *p = rt_arena_alloc(&memory, count * size);
     if (!p) die("out of memory");
-    return p;
+    return memset(p, 0, count * size);
 }
 
 static char *copy_text(const char *text, size_t length) {

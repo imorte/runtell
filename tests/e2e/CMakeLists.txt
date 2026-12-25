@@ -3,6 +3,7 @@
 
 add_executable(check check.c)
 target_link_libraries(check PRIVATE runtell_core)
+target_include_directories(check PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 
 if(EXISTS ${PROJECT_SOURCE_DIR}/src/observe/${system}/CMakeLists.txt)
   set(observer_built ON)
