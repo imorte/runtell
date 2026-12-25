@@ -389,6 +389,22 @@ static void check_header(void) {
     }
 }
 
+/*
+ * $TMP may stand for /tmp as well as for the directory in TMPDIR, and the build with the
+ * probes may be there.
+ */
+static bool find_probe_in_tmp(const char *rest, place *out) {
+    static const char *const directories[] = {"/tmp/", "/private/tmp/"};
+    for (size_t i = 0; i < sizeof directories / sizeof *directories; i++) {
+        size_t size = strlen(directories[i]) + strlen(rest) + 1;
+        char *path = allocate(size, 1);
+        snprintf(path, size, "%s%s", directories[i], rest);
+        *out = find_root(path);
+        if (out->root == ROOT_BIN) return true;
+    }
+    return false;
+}
+
 /* Turns a path of the record into a place and complains if its form is wrong. */
 static place read_path(const char *path, bool *is_forbidden_out) {
     if (clean_os) {
@@ -405,8 +421,8 @@ static place read_path(const char *path, bool *is_forbidden_out) {
                     problem("unclean path:");
                     printf("%s\n", path);
                 }
-                place p = {names[i].root, resolved + 1};
-                return p;
+                place p = {names[i].root, resolved + 1}, probe;
+                return p.root == ROOT_TMP && find_probe_in_tmp(p.rest, &probe) ? probe : p;
             }
         }
     } else {

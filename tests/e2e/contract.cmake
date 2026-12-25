@@ -44,7 +44,7 @@ file(REMOVE ${ROOT}/work/written.txt)
 
 # Options after the command belong to the command.
 expect(0 "^$" "." ${COMMAND} --all)
-expect(0 "^$" "." -- ${COMMAND} -o nothing.rec)
+expect(0 "^$" "." -- ${COMMAND} --all -o nothing.rec)
 
 file(GLOB left ${ROOT}/work/* ${ROOT}/work/.* ${ROOT}/tmp/*)
 if(left)
