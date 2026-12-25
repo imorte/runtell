@@ -408,7 +408,7 @@ static int leaves_behind(void) {
         close(0);
         close(1);
         close(2);
-        pause_ms(600);
+        pause_ms(1500);
         _exit(!touch("late"));
     }
     return 0;

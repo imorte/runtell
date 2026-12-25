@@ -96,12 +96,6 @@ static void await(const char *name) {
     fail("%s did not appear", name);
 }
 
-static uint64_t now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
-}
-
 /* What to do in the new process before it becomes the observer. */
 typedef void (*preparation)(void);
 
@@ -640,9 +634,10 @@ static void test_untraced(void) {
 
 /* It is not waited for, not killed, and keeps working. */
 static void test_leaves_behind(void) {
-    uint64_t begin = now_ms();
+    char late[256];
+    in_scene(late, sizeof late, "late");
     run(NULL, COMMAND(actor, "leaves-behind", scene));
-    if (now_ms() - begin > 550) fail("the observer waited %d ms", (int)(now_ms() - begin));
+    if (access(late, F_OK) == 0) fail("the observer waited for the end");
     expect("1 start actor by 0: actor leaves-behind @\n"
            "1 exit 0\n"
            "2 start actor by 1: actor leaves-behind @\n"
@@ -841,12 +836,18 @@ static void as_shell(const char *terminal, const char *name, const char *more) {
         pause_ms(50);
         tcsetpgrp(fd, pid);
         kill(-pid, SIGCONT);
+        char resumed[256];
+        in_scene(resumed, sizeof resumed, "resumed");
+        close(open(resumed, O_WRONLY | O_CREAT, 0644));
         if (waitpid(pid, &status, WUNTRACED) != pid) _exit(13);
         if (WIFSTOPPED(status)) _exit(14);
         _exit(WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 20 : 15);
     }
     _exit(WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 21 : 16);
 }
+
+/* Not a key: waits until the shell has continued the command. */
+#define RESUMED "."
 
 static int in_terminal(const char *name, const char *more, const char *keys) {
     char *terminal;
@@ -857,13 +858,19 @@ static int in_terminal(const char *name, const char *more, const char *keys) {
     if (shell == 0) as_shell(terminal, name, more);
     await("ready");
     for (; *keys; keys++) {
+        if (*keys == RESUMED[0]) {
+            await("resumed");
+            continue;
+        }
         pause_ms(150);
         check(write(master, keys, 1) == 1, "write to the terminal");
     }
     int status = wait_for(shell);
-    char ready[256];
-    in_scene(ready, sizeof ready, "ready");
-    unlink(ready);
+    char file[256];
+    in_scene(file, sizeof file, "ready");
+    unlink(file);
+    in_scene(file, sizeof file, "resumed");
+    unlink(file);
     close(master);
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
@@ -876,7 +883,7 @@ static void test_terminal(void) {
     int code = in_terminal("signals", NULL, CTRL_C);
     if (code != 21) fail("Ctrl+C: %d", code);
     expect_output("INT 1 TERM 0 CONT 0 USR1 0 TSTP 0\n");
-    code = in_terminal("signals", NULL, CTRL_Z CTRL_C);
+    code = in_terminal("signals", NULL, CTRL_Z RESUMED CTRL_C);
     if (code != 20) fail("Ctrl+Z: %d", code);
     expect_output("INT 1 TERM 0 CONT 1 USR1 0 TSTP 0\n");
     /* The command does not want to be stopped, so Runtell is not either. */
@@ -960,7 +967,7 @@ static void test_stopping(void) {
     continue_alone(NULL);
     continue_alone(forbid_ptrace);
     extra = forbid_ptrace;
-    int code = in_terminal("signals", NULL, CTRL_Z CTRL_C);
+    int code = in_terminal("signals", NULL, CTRL_Z RESUMED CTRL_C);
     if (code != 20) fail("Ctrl+Z: %d", code);
     expect_output("INT 1 TERM 0 CONT 1 USR1 0 TSTP 0\n");
     code = in_terminal("suspends", NULL, "");
