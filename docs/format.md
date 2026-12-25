@@ -89,6 +89,9 @@ be compared:
 | `$PROJECT` | Directory the command ran in |
 | `$TMP` | Temporary directory |
 
+The same names replace these directories inside `argv`. `.` and `..` are resolved without
+looking at the disk, so a path through a symlink followed by `..` can come out wrong.
+
 Unix file names can contain any bytes. A byte that is not valid UTF-8 is written as
 `\udc80` to `\udcff`, where the last two digits are the byte. Python reads this with
 the `surrogateescape` error handler.
