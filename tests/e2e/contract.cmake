@@ -1,6 +1,8 @@
 # Checks what CONTRIBUTING.md promises about running commands with runtell, apart from
 # the record: exit codes, stdin, and nothing left behind.
 
+cmake_minimum_required(VERSION 3.20)
+
 include(${CMAKE_CURRENT_LIST_DIR}/skip.cmake)
 
 set(LEVEL runtell)

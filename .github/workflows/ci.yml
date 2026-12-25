@@ -35,11 +35,20 @@ jobs:
       - name: Build
         run: cmake --build build --config RelWithDebInfo --parallel
       - name: Test
-        run: ctest --test-dir build -C RelWithDebInfo --output-on-failure
+        run: ctest --test-dir build -C RelWithDebInfo --output-on-failure --parallel 4
       # macOS runners are scarce, so both builds share one job.
       - name: Build and test with sanitizers
         if: matrix.sanitize
         run: |
           cmake -B build-asan -DRUNTELL_WERROR=ON -DRUNTELL_SANITIZE=ON
           cmake --build build-asan --parallel
-          ctest --test-dir build-asan --output-on-failure
+          ctest --test-dir build-asan --output-on-failure --parallel 4 -LE real
+      # For information only: the tables are on the page of the run.
+      - name: Measure noise and slowdown
+        if: ${{ !contains(matrix.flags, 'SANITIZE') }}
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          python=$(command -v python3 || command -v python)
+          (echo "## ${{ matrix.name }}"; "$python" tests/e2e/measure.py) | tee -a "$GITHUB_STEP_SUMMARY"

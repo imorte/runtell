@@ -23,7 +23,8 @@ func main() {
 	}
 	self, err := os.Executable()
 	must(err)
-	child, err := os.StartProcess(self, []string{self, "from-child.txt"}, &os.ProcAttr{})
+	files := []*os.File{os.Stdin, os.Stdout, os.Stderr}
+	child, err := os.StartProcess(self, []string{self, "from-child.txt"}, &os.ProcAttr{Files: files})
 	must(err)
 	state, err := child.Wait()
 	must(err)

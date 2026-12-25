@@ -1,5 +1,7 @@
 # Tests the checker: it must accept a good record and notice every way to spoil it.
 
+cmake_minimum_required(VERSION 3.20)
+
 set(here ${CMAKE_CURRENT_LIST_DIR})
 file(REMOVE_RECURSE ${ROOT})
 file(MAKE_DIRECTORY ${ROOT})

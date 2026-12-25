@@ -12,6 +12,8 @@
 #   OBSERVER_BUILT  whether this system's observer is part of the build
 #   TOOL, CHECK, PROBE_DIR, LIBRARY_DIR, SYSTEM
 
+cmake_minimum_required(VERSION 3.20)
+
 include(${CMAKE_CURRENT_LIST_DIR}/skip.cmake)
 
 if(NOT ALONE)

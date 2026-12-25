@@ -1,6 +1,8 @@
 # Checks what docs/format.md promises about reading records with "runtell show". This
 # needs no observer, so it runs as soon as the command line is there.
 
+cmake_minimum_required(VERSION 3.20)
+
 include(${CMAKE_CURRENT_LIST_DIR}/skip.cmake)
 
 execute_process(COMMAND ${TOOL} show ${FIXTURES}/ok.rec
