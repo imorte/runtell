@@ -54,9 +54,9 @@ foreach(name
     spawn exec fork shell-functions failures
     sh sh-same signal-to-shell scripts env
     signed architectures
-    sandbox close-all threads no-descriptors outlive background signals
+    sandbox close-all threads no-descriptors outlive background signals terminal
     npm git python)
   add_test(NAME macos-${name} COMMAND test_macos_observe $<TARGET_FILE:observe>
     ${RUNTELL_LIBRARY_DIR} ${programs} ${CMAKE_CURRENT_BINARY_DIR}/work ${name})
-  set_tests_properties(macos-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+  set_tests_properties(macos-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
 endforeach()

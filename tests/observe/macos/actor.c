@@ -377,6 +377,22 @@ static int do_wait_for_signal(void) {
     return 0;
 }
 
+static volatile sig_atomic_t interrupts;
+
+static void on_interrupt(int number) {
+    (void)number;
+    interrupts++;
+}
+
+/* A second signal would follow the first one at once. */
+static int do_count_interrupts(void) {
+    signal(SIGINT, on_interrupt);
+    touch("ready");
+    for (int i = 0; i < 500 && !interrupts; i++) usleep(10000);
+    for (int i = 0; i < 20; i++) usleep(10000);
+    return interrupts;
+}
+
 static int print_names(void) {
     /* Go finds the path of the program behind the environment. */
     char **behind = environ;
@@ -415,6 +431,7 @@ int main(int argc, char **argv) {
     if (strcmp(what, "outlive") == 0) return do_outlive();
     if (strcmp(what, "background") == 0) return do_background();
     if (strcmp(what, "wait-for-signal") == 0) return do_wait_for_signal();
+    if (strcmp(what, "count-interrupts") == 0) return do_count_interrupts();
     fprintf(stderr, "actor: what is %s?\n", what);
     return 99;
 }

@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <util.h>
 
 #define SKIPPED 77
 #define NOT_STARTED 211
@@ -838,6 +839,40 @@ static void test_signals(void) {
     expect(STARTS, "1 start 0 BIN/actor | BIN/actor wait-for-signal\n1 killed 15\n");
 }
 
+/* A real Ctrl+C must reach the command once, not twice. */
+static void test_terminal(void) {
+    int master, status;
+    prepare_directory();
+    pid_t pid = forkpty(&master, NULL, NULL, NULL);
+    if (pid < 0) skip("there are no pseudo-terminals here");
+    if (pid == 0) {
+        if (chdir(run_dir) != 0) _exit(1);
+        execl(observe, observe, library_dir, session_dir, record_path, actor, "count-interrupts",
+              (char *)NULL);
+        _exit(1);
+    }
+    wait_for_file("ready");
+    if (write(master, "\003", 1) != 1) fail("cannot write to the terminal");
+    /* The last process does not end before its output has been read. */
+    char echoed[100];
+    while (read(master, echoed, sizeof echoed) > 0) continue;
+    status = finish(pid);
+    close(master);
+    if (status != 0) fail("Runtell did not survive Ctrl+C: %x", status);
+    read_record();
+    if (record.code != 1) fail("SIGINT arrived %d times", (int)record.code);
+
+    /* Without a keyboard somebody has sent it to us alone. */
+    prepare_directory();
+    const char *command[] = {actor, "count-interrupts", NULL};
+    pid = start_observed(command);
+    wait_for_file("ready");
+    kill(pid, SIGINT);
+    if (finish(pid) != 0) fail("Runtell did not survive SIGINT");
+    read_record();
+    if (record.code != 1) fail("SIGINT was passed on %d times", (int)record.code);
+}
+
 /* ---- Real programs ---- */
 
 static bool installed(const char *name) {
@@ -921,6 +956,7 @@ static const struct {
     {"outlive", test_outlive},
     {"background", test_background},
     {"signals", test_signals},
+    {"terminal", test_terminal},
     {"npm", test_npm},
     {"git", test_git},
     {"python", test_python},

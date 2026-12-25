@@ -118,14 +118,24 @@ static rt_status copy_environment(run *r, rt_error *err) {
 static volatile sig_atomic_t signal_target; /* the command, 0 before it has started */
 static volatile sig_atomic_t early_signal;  /* came before that */
 
+/* Whether a key like Ctrl+C would reach us, and with us the whole process group. */
+static bool in_foreground(void) {
+    int terminal = open(_PATH_TTY, O_RDONLY | O_NOCTTY | O_CLOEXEC);
+    if (terminal < 0) return false;
+    bool foreground = tcgetpgrp(terminal) == getpgrp();
+    close(terminal);
+    return foreground;
+}
+
 /*
- * A key like Ctrl+C reaches the whole process group, so the command has it already.
- * A signal sent to us alone is meant for the command.
+ * A signal sent to us is meant for the command. It already has those that come from the
+ * keyboard, and many programs take a second Ctrl+C as an order to stop at once. The
+ * sender does not help: macOS names the terminal, as if it had called kill.
  */
-static void on_signal(int number, siginfo_t *info, void *context) {
+static void on_signal(int number) {
     int saved = errno;
-    (void)context;
-    if (info && info->si_pid > 0) {
+    bool from_keyboard = (number == SIGINT || number == SIGQUIT) && in_foreground();
+    if (!from_keyboard) {
         if (signal_target > 0) kill(signal_target, number);
         else early_signal = number;
     }
@@ -145,8 +155,8 @@ static const int handled[] = {SIGINT, SIGQUIT, SIGTERM, SIGHUP};
 static void take_signals(struct sigaction before[HANDLED]) {
     struct sigaction action;
     memset(&action, 0, sizeof action);
-    action.sa_sigaction = on_signal;
-    action.sa_flags = SA_SIGINFO | SA_RESTART;
+    action.sa_handler = on_signal;
+    action.sa_flags = SA_RESTART;
     sigemptyset(&action.sa_mask);
     for (size_t i = 0; i < HANDLED; i++) {
         sigaction(handled[i], NULL, &before[i]);
