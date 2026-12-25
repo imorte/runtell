@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x64, os: ubuntu-latest }
+          - { name: Linux arm64, os: ubuntu-24.04-arm }
+          - { name: Linux x64 sanitizers, os: ubuntu-latest, flags: -DRUNTELL_SANITIZE=ON -DCMAKE_C_COMPILER=clang }
+          - { name: macOS arm64, os: macos-latest, sanitize: true }
+          - { name: Windows x64, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -B build -DRUNTELL_WERROR=ON ${{ matrix.flags }}
+      - name: Build
+        run: cmake --build build --config RelWithDebInfo --parallel
+      - name: Test
+        run: ctest --test-dir build -C RelWithDebInfo --output-on-failure
+      # macOS runners are scarce, so both builds share one job.
+      - name: Build and test with sanitizers
+        if: matrix.sanitize
+        run: |
+          cmake -B build-asan -DRUNTELL_WERROR=ON -DRUNTELL_SANITIZE=ON
+          cmake --build build-asan --parallel
+          ctest --test-dir build-asan --output-on-failure

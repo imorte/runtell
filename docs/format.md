@@ -1,0 +1,110 @@
+# Record format
+
+A record holds everything one run did. It is a text file in
+[JSON Lines](https://jsonlines.org): one JSON object per line, UTF-8, lines end
+with `\n`. Examples are in [`tests/fixtures`](../tests/fixtures).
+
+The first line is the header, the last line is the end, everything between them is
+events in time order.
+
+```json
+{"type":"header","format":1,"tool":"0.0.1","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["npm","test"]}
+{"type":"process","proc":1,"t":0,"parent":0,"path":"/usr/bin/node","argv":["node","/usr/bin/npm","test"]}
+{"type":"file","proc":1,"t":2100,"op":"read","result":"ok","path":"~/.npmrc"}
+{"type":"exit","proc":1,"t":97000,"code":0}
+{"type":"end","events":3,"code":0}
+```
+
+## Header
+
+| Field | Meaning |
+| --- | --- |
+| `format` | Format version, now 1 |
+| `tool` | Version of Runtell that made the record |
+| `os` | `macos`, `linux` or `windows` |
+| `arch` | `arm64` or `x86_64` |
+| `started` | Start time, UTC, ISO 8601 |
+| `cwd` | Directory the command ran in |
+| `argv` | The command and its arguments |
+
+## Events
+
+Every event has `proc`, the process it belongs to, and `t`, microseconds since the
+start. Processes are numbered from 1 in the order they appeared, so the numbers can
+be compared between runs. System process ids are not stored.
+
+**`process`**: a program started.
+`parent` is the process that started it, 0 for the command itself. `path` is the
+program, `argv` its arguments (optional). A second `process` event for a process
+that has not exited means it replaced itself with another program (exec).
+
+**`exit`**: a process ended.
+`code` is the exit code. `signal` is present if a signal killed it.
+
+**`file`**: a file was used.
+`op` is one of `read`, `write`, `list` (reading a directory), `probe` (only checking
+that it exists or what it is), `load` (a shared library), `mkdir`, `delete`,
+`rename`. `path` is the file, `to` the new path for `rename`. Opening a file for
+reading and writing gives two events.
+
+**`net`**: the network was used.
+`op` is `resolve`, `connect` or `listen`. `proto` is `tcp`, `udp`, `unix` or
+`other`. `host`, `addr` and `port` are present when known.
+
+**`env`**: an environment variable was looked up.
+`name` is the variable, `set` says whether it existed. `value` is present only if the
+user asked for values.
+
+**`gap`**: something could not be seen.
+`lost` lists what is missing from the record: `files`, `net`, `env`, `children`.
+`what` is the program concerned, if known. `reason` is one of:
+
+| Reason | Meaning |
+| --- | --- |
+| `protected` | The system does not allow observing this program |
+| `static` | The program is statically linked, so library calls are invisible |
+| `arch` | The program is built for an architecture we have no library for |
+| `inject` | Our library should have loaded but did not |
+| `trace` | System call tracing is not available |
+| `env-bulk` | The program read the whole environment at once |
+| `dropped` | Events were lost on the way |
+
+`result`, used by `file` and `net`, is `ok`, `missing`, `denied` or `error`.
+
+## End
+
+`events` is the number of events in the record. `code` and `signal` tell how the
+command ended. A record without this line, or with a different number of events, was
+cut short. It can still be read, but tools must say that it is incomplete.
+
+## Paths
+
+Paths are absolute and use `/` on every system; Windows drive letters are upper case
+(`C:/Windows`). Three directories are replaced so that runs on different machines can
+be compared:
+
+| In the record | Meaning |
+| --- | --- |
+| `~` | Home directory |
+| `$PROJECT` | Directory the command ran in |
+| `$TMP` | Temporary directory |
+
+Unix file names can contain any bytes. A byte that is not valid UTF-8 is written as
+`\udc80` to `\udcff`, where the last two digits are the byte. Python reads this with
+the `surrogateescape` error handler.
+
+## Secrets
+
+Values of environment variables are not stored unless the user asks for them. Secrets
+in `argv` are masked before the record is written. File contents and network traffic
+are never recorded.
+
+## Compatibility
+
+- Readers ignore fields they do not know.
+- Readers skip events whose `type`, `op`, `proto`, `result`, `reason` or `lost` they do
+  not know, and tell the user how many were skipped.
+- New fields and new names can therefore appear without changing `format`. The number
+  grows only when old readers would misunderstand a record. They must refuse such a
+  record.
+- Until version 1.0 of Runtell the format may still change in any way.

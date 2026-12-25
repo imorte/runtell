@@ -1,0 +1,6 @@
+{"type":"header","format":1,"tool":"1.4.0","os":"linux","arch":"riscv64","started":"2028-01-01T00:00:00Z","cwd":"$PROJECT","argv":["true"],"host":{"cpus":8,"load":[0.5,1e3,null]}}
+{"type":"process","proc":1,"t":0,"parent":0,"path":"/usr/bin/true","argv":["true"],"nice":-5}
+{"type":"file","proc":1,"t":5,"op":"chmod","result":"ok","path":"$PROJECT/a"}
+{"type":"gpu","proc":1,"t":6,"device":"/dev/dri/card0"}
+{"type":"file","proc":1,"t":7,"op":"read","result":"ok","path":"$PROJECT/a","bytes":99999999999999999999}
+{"type":"end","events":4,"code":0}

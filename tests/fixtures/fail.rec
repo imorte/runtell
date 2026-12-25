@@ -1,0 +1,20 @@
+{"type":"header","format":1,"tool":"0.0.1","os":"linux","arch":"x86_64","started":"2026-12-25T09:20:00Z","cwd":"$PROJECT","argv":["npm","test"]}
+{"type":"process","proc":1,"t":0,"parent":0,"path":"/usr/bin/node","argv":["node","/usr/bin/npm","test"]}
+{"type":"file","proc":1,"t":1310,"op":"load","result":"ok","path":"/usr/lib/x86_64-linux-gnu/libssl.so.1.1"}
+{"type":"env","proc":1,"t":1500,"name":"PATH","set":true}
+{"type":"env","proc":1,"t":1520,"name":"HOME","set":true}
+{"type":"file","proc":1,"t":2700,"op":"read","result":"ok","path":"~/.npmrc"}
+{"type":"file","proc":1,"t":2950,"op":"read","result":"ok","path":"$PROJECT/package.json"}
+{"type":"file","proc":1,"t":3400,"op":"write","result":"ok","path":"~/.npm/_logs/2026-12-25T09_20_00_377Z-debug-0.log"}
+{"type":"process","proc":2,"t":52000,"parent":1,"path":"/usr/bin/dash","argv":["sh","-c","node test.js"]}
+{"type":"process","proc":2,"t":55000,"parent":1,"path":"/usr/bin/node","argv":["node","test.js"]}
+{"type":"file","proc":2,"t":77000,"op":"read","result":"ok","path":"$PROJECT/test.js"}
+{"type":"file","proc":2,"t":78000,"op":"read","result":"missing","path":"$PROJECT/.env.local"}
+{"type":"file","proc":2,"t":78500,"op":"read","result":"ok","path":"$PROJECT/.env"}
+{"type":"env","proc":2,"t":79000,"name":"DATABASE_URL","set":false}
+{"type":"file","proc":2,"t":80000,"op":"write","result":"ok","path":"$TMP/test-02be77"}
+{"type":"net","proc":2,"t":81000,"op":"connect","proto":"tcp","result":"error","host":"localhost","addr":"127.0.0.1","port":5432}
+{"type":"file","proc":2,"t":82000,"op":"delete","result":"ok","path":"$TMP/test-02be77"}
+{"type":"exit","proc":2,"t":83000,"code":1}
+{"type":"exit","proc":1,"t":88000,"code":1}
+{"type":"end","events":18,"code":1}

@@ -1,0 +1,257 @@
+#include "runtell/record.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures;
+
+#define CHECK(condition)                                                                           \
+    do {                                                                                           \
+        if (!(condition)) {                                                                        \
+            fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #condition);                \
+            failures++;                                                                            \
+        }                                                                                          \
+    } while (0)
+
+#define HEADER                                                                                     \
+    "{\"type\":\"header\",\"format\":1,\"tool\":\"t\",\"os\":\"linux\",\"arch\":\"arm64\","        \
+    "\"started\":\"s\",\"cwd\":\"/\",\"argv\":[\"x\"]}\n"
+#define END0 "{\"type\":\"end\",\"events\":0,\"code\":0}\n"
+#define ENV(rest) "{\"type\":\"env\",\"proc\":1,\"t\":0," rest "}\n"
+
+typedef struct text {
+    char *data;
+    size_t length;
+} text;
+
+static text read_all(FILE *f) {
+    text t = {malloc(1 << 20), 0};
+    if (!t.data) abort();
+    t.length = fread(t.data, 1, 1 << 20, f);
+    return t;
+}
+
+static FILE *open_fixture(const char *dir, const char *name) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "cannot open %s\n", path);
+        exit(1);
+    }
+    return f;
+}
+
+static text load_fixture(const char *dir, const char *name) {
+    FILE *f = open_fixture(dir, name);
+    text t = read_all(f);
+    fclose(f);
+    return t;
+}
+
+static text write_record(const rt_record *r) {
+    rt_writer w;
+    FILE *f = tmpfile();
+    if (!f) {
+        perror("tmpfile");
+        exit(1);
+    }
+    CHECK(rt_writer_begin(&w, f, &r->header, NULL) == RT_OK);
+    for (size_t i = 0; i < r->count; i++) CHECK(rt_writer_event(&w, &r->events[i], NULL) == RT_OK);
+    CHECK(rt_writer_end(&w, r->code, r->signal, NULL) == RT_OK);
+    rewind(f);
+    text t = read_all(f);
+    fclose(f);
+    return t;
+}
+
+/* The fixtures are written exactly as the writer would write them. */
+static void test_round_trip(const char *dir, const char *name) {
+    rt_record from_text, from_file;
+    rt_error err = {RT_OK, 0, ""};
+    text original = load_fixture(dir, name);
+    if (rt_record_parse(original.data, original.length, &from_text, &err) != RT_OK) {
+        fprintf(stderr, "%s:%zu: %s\n", name, err.line, err.message);
+        failures++;
+        free(original.data);
+        return;
+    }
+    CHECK(from_text.complete);
+    CHECK(from_text.skipped == 0);
+    text again = write_record(&from_text);
+    CHECK(again.length == original.length && memcmp(again.data, original.data, again.length) == 0);
+
+    FILE *f = open_fixture(dir, name);
+    CHECK(rt_record_read(f, &from_file, &err) == RT_OK);
+    fclose(f);
+    text from_file_text = write_record(&from_file);
+    CHECK(from_file_text.length == original.length &&
+          memcmp(from_file_text.data, original.data, original.length) == 0);
+
+    free(from_file_text.data);
+    free(again.data);
+    free(original.data);
+    rt_record_free(&from_file);
+    rt_record_free(&from_text);
+}
+
+static void test_contents(const char *dir) {
+    rt_record r;
+    text t = load_fixture(dir, "gaps.rec");
+    CHECK(rt_record_parse(t.data, t.length, &r, NULL) == RT_OK);
+    CHECK(r.count == 12);
+    if (r.count == 12) {
+        CHECK(strcmp(r.header.os, "macos") == 0);
+        CHECK(strcmp(r.header.argv[1], "--fast") == 0 && r.header.argv[2] == NULL);
+        CHECK(r.events[1].u.gap.lost == (RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV));
+        CHECK(r.events[2].u.process.argv == NULL);
+        CHECK(r.events[5].u.gap.what == NULL);
+        CHECK(strcmp(r.events[7].u.file.path, "$PROJECT/bad\xff\xfe" "bytes\n.txt") == 0);
+        CHECK(r.events[7].u.file.result == RT_RESULT_DENIED);
+        CHECK(strcmp(r.events[8].u.file.to, "$PROJECT/out.js") == 0);
+        CHECK(r.signal == 9);
+    }
+    rt_record_free(&r);
+    free(t.data);
+
+    t = load_fixture(dir, "newer.rec");
+    CHECK(rt_record_parse(t.data, t.length, &r, NULL) == RT_OK);
+    CHECK(r.count == 2 && r.skipped == 2 && r.complete);
+    rt_record_free(&r);
+    free(t.data);
+}
+
+static void expect(const char *input, rt_status status, size_t line) {
+    rt_record r;
+    rt_error err = {RT_OK, 0, ""};
+    rt_status got = rt_record_parse(input, strlen(input), &r, &err);
+    if (got != status || (status != RT_OK && err.line != line)) {
+        fprintf(stderr, "status %d line %zu (%s), expected %d line %zu, for:\n%s\n", (int)got,
+                err.line, err.message, (int)status, line, input);
+        failures++;
+    }
+    if (got != RT_OK) CHECK(r.events == NULL && r.memory == NULL && err.message[0]);
+    rt_record_free(&r);
+}
+
+static void test_bad_input(void) {
+    expect(HEADER END0, RT_OK, 0);
+    expect("", RT_ERR_FORMAT, 0);
+    expect("hello\n", RT_ERR_FORMAT, 1);
+    expect("{}\n", RT_ERR_FORMAT, 1);
+    expect(END0, RT_ERR_FORMAT, 1);
+    expect("{\"type\":\"header\",\"format\":2}\n", RT_ERR_VERSION, 1);
+    expect("{\"type\":\"header\",\"format\":0}\n", RT_ERR_FORMAT, 1);
+    expect(HEADER HEADER, RT_ERR_FORMAT, 2);
+    expect(HEADER END0 END0, RT_ERR_FORMAT, 3);
+    expect(HEADER "\n", RT_ERR_FORMAT, 2);
+
+    expect(HEADER ENV("\"name\":\"A\",\"set\":true"), RT_OK, 0);
+    expect(HEADER ENV("\"name\":\"A\""), RT_ERR_FORMAT, 2);
+    expect(HEADER ENV("\"name\":1,\"set\":true"), RT_ERR_FORMAT, 2);
+    expect(HEADER ENV("\"name\":\"A\",\"set\":true,\"set\":true"), RT_ERR_FORMAT, 2);
+    expect(HEADER ENV("\"name\":\"A\\u0000B\",\"set\":true"), RT_ERR_FORMAT, 2);
+    expect(HEADER ENV("\"name\":\"\\ud83d\\ude42\",\"set\":true"), RT_OK, 0);
+    expect(HEADER ENV("\"name\":\"\\ud83d\",\"set\":true"), RT_ERR_FORMAT, 2);
+    expect(HEADER ENV("\"name\":\"\xff\",\"set\":true"), RT_ERR_FORMAT, 2);
+    expect(HEADER ENV("\"name\":\"\t\",\"set\":true"), RT_ERR_FORMAT, 2);
+    expect(HEADER ENV("\"name\":\"A\",\"set\":true,\"x\":01"), RT_ERR_FORMAT, 2);
+    expect(HEADER ENV("\"name\":\"A\",\"set\":true,\"x\":[1,{\"y\":[]}]"), RT_OK, 0);
+    expect(HEADER "{\"type\":\"env\",\"proc\":0,\"t\":0,\"name\":\"A\",\"set\":true}\n",
+           RT_ERR_FORMAT, 2);
+    expect(HEADER "{\"type\":\"file\",\"proc\":1,\"t\":0,\"op\":\"rename\",\"result\":\"ok\","
+                  "\"path\":\"a\"}\n",
+           RT_ERR_FORMAT, 2);
+}
+
+/* Both lines are valid JSON; the deep one must be refused, not recursed into. */
+static void test_nesting(void) {
+    static const size_t depths[] = {20, 1500};
+    for (size_t i = 0; i < 2; i++) {
+        char input[4096] = HEADER "{\"type\":\"x\",\"y\":";
+        char *p = input + strlen(input);
+        memset(p, '[', depths[i]);
+        memset(p + depths[i], ']', depths[i]);
+        strcpy(p + 2 * depths[i], "}\n");
+        expect(input, i == 0 ? RT_OK : RT_ERR_FORMAT, 2);
+    }
+}
+
+static void test_cut_short(const char *dir) {
+    text t = load_fixture(dir, "ok.rec");
+    size_t header = (size_t)((char *)memchr(t.data, '\n', t.length) - t.data);
+    /* However much of the file survives, what is there can be read. */
+    for (size_t length = header; length < t.length; length++) {
+        rt_record r;
+        CHECK(rt_record_parse(t.data, length, &r, NULL) == RT_OK);
+        CHECK(r.complete == (length == t.length - 1)); /* only the last newline is gone */
+        rt_record_free(&r);
+    }
+    free(t.data);
+
+    rt_record r;
+    const char *lost = HEADER "{\"type\":\"end\",\"events\":3,\"code\":0}\n";
+    CHECK(rt_record_parse(lost, strlen(lost), &r, NULL) == RT_OK);
+    CHECK(!r.complete);
+    rt_record_free(&r);
+}
+
+/* Damages good records at random. Run with sanitizers to make this worth it. */
+static void test_damaged(const char *dir, const char *name) {
+    static const char interesting[] = "\"\\{}[]:,u0-e\n\xff";
+    unsigned long long seed = 20261225;
+    text t = load_fixture(dir, name);
+    char *copy = malloc(t.length);
+    if (!copy) abort();
+    for (int round = 0; round < 3000; round++) {
+        rt_record r;
+        memcpy(copy, t.data, t.length);
+        for (int i = 0; i < 1 + round % 4; i++) {
+            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            size_t at = (size_t)(seed >> 33) % t.length;
+            unsigned pick = (unsigned)(seed >> 20) & 0xff;
+            copy[at] = pick & 1 ? interesting[(pick >> 1) % (sizeof interesting - 1)] : (char)pick;
+        }
+        rt_record_parse(copy, t.length, &r, NULL);
+        rt_record_free(&r);
+    }
+    free(copy);
+    free(t.data);
+}
+
+static void test_names(void) {
+    rt_file_op op;
+    rt_lost lost;
+    for (int i = RT_FILE_READ; i <= RT_FILE_RENAME; i++) {
+        CHECK(rt_file_op_from_name(rt_file_op_name((rt_file_op)i), &op) && op == (rt_file_op)i);
+    }
+    CHECK(strcmp(rt_file_op_name(RT_FILE_RENAME), "rename") == 0);
+    CHECK(strcmp(rt_event_type_name(RT_EVENT_GAP), "gap") == 0);
+    CHECK(strcmp(rt_result_name(RT_RESULT_ERROR), "error") == 0);
+    CHECK(strcmp(rt_net_op_name(RT_NET_LISTEN), "listen") == 0);
+    CHECK(strcmp(rt_net_proto_name(RT_PROTO_OTHER), "other") == 0);
+    CHECK(strcmp(rt_gap_reason_name(RT_GAP_DROPPED), "dropped") == 0);
+    CHECK(rt_lost_from_name("children", &lost) && lost == RT_LOST_CHILDREN);
+    CHECK(rt_file_op_name((rt_file_op)99) == NULL);
+    CHECK(!rt_file_op_from_name("chmod", &op));
+}
+
+int main(int argc, char **argv) {
+    static const char *const fixtures[] = {"ok.rec", "fail.rec", "gaps.rec"};
+    if (argc != 2) {
+        fprintf(stderr, "usage: test_record <fixtures directory>\n");
+        return 2;
+    }
+    test_names();
+    for (size_t i = 0; i < sizeof fixtures / sizeof *fixtures; i++) {
+        test_round_trip(argv[1], fixtures[i]);
+        test_damaged(argv[1], fixtures[i]);
+    }
+    test_contents(argv[1]);
+    test_bad_input();
+    test_nesting();
+    test_cut_short(argv[1]);
+    if (failures) fprintf(stderr, "%d checks failed\n", failures);
+    return failures ? 1 : 0;
+}

@@ -1,0 +1,396 @@
+#include "runtell/record.h"
+
+#include "arena.h"
+#include "json.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* A longer line is not something Runtell wrote. */
+#define MAX_LINE ((size_t)16 * 1024 * 1024)
+
+/* ---- Writing ---- */
+
+static void put_string(FILE *out, const char *key, const char *value) {
+    if (!value) return;
+    fprintf(out, ",\"%s\":", key);
+    rt_json_write_string(out, value);
+}
+
+static void put_strings(FILE *out, const char *key, const char *const *list) {
+    if (!list) return;
+    fprintf(out, ",\"%s\":[", key);
+    for (size_t i = 0; list[i]; i++) {
+        if (i) putc(',', out);
+        rt_json_write_string(out, list[i]);
+    }
+    putc(']', out);
+}
+
+static rt_status finish_line(rt_writer *w, rt_error *err) {
+    putc('\n', w->out);
+    if (ferror(w->out)) return rt_fail(err, RT_ERR_IO, 0, "cannot write the record: %s", strerror(errno));
+    return RT_OK;
+}
+
+rt_status rt_writer_begin(rt_writer *w, FILE *out, const rt_header *h, rt_error *err) {
+    w->out = out;
+    w->events = 0;
+    fprintf(out, "{\"type\":\"header\",\"format\":%d", RT_FORMAT_VERSION);
+    put_string(out, "tool", h->tool);
+    put_string(out, "os", h->os);
+    put_string(out, "arch", h->arch);
+    put_string(out, "started", h->started);
+    put_string(out, "cwd", h->cwd);
+    put_strings(out, "argv", h->argv);
+    putc('}', out);
+    return finish_line(w, err);
+}
+
+rt_status rt_writer_event(rt_writer *w, const rt_event *e, rt_error *err) {
+    FILE *out = w->out;
+    fprintf(out, "{\"type\":\"%s\",\"proc\":%" PRIu64 ",\"t\":%" PRIu64, rt_event_type_name(e->type),
+            e->proc, e->time_us);
+    switch (e->type) {
+    case RT_EVENT_PROCESS:
+        fprintf(out, ",\"parent\":%" PRIu64, e->u.process.parent);
+        put_string(out, "path", e->u.process.path);
+        put_strings(out, "argv", e->u.process.argv);
+        break;
+    case RT_EVENT_EXIT:
+        fprintf(out, ",\"code\":%" PRId64, e->u.exit.code);
+        if (e->u.exit.signal) fprintf(out, ",\"signal\":%d", e->u.exit.signal);
+        break;
+    case RT_EVENT_FILE:
+        put_string(out, "op", rt_file_op_name(e->u.file.op));
+        put_string(out, "result", rt_result_name(e->u.file.result));
+        put_string(out, "path", e->u.file.path);
+        put_string(out, "to", e->u.file.to);
+        break;
+    case RT_EVENT_NET:
+        put_string(out, "op", rt_net_op_name(e->u.net.op));
+        put_string(out, "proto", rt_net_proto_name(e->u.net.proto));
+        put_string(out, "result", rt_result_name(e->u.net.result));
+        put_string(out, "host", e->u.net.host);
+        put_string(out, "addr", e->u.net.addr);
+        if (e->u.net.port) fprintf(out, ",\"port\":%d", e->u.net.port);
+        break;
+    case RT_EVENT_ENV:
+        put_string(out, "name", e->u.env.name);
+        fprintf(out, ",\"set\":%s", e->u.env.is_set ? "true" : "false");
+        put_string(out, "value", e->u.env.value);
+        break;
+    case RT_EVENT_GAP: {
+        const char *lost[5];
+        size_t n = 0;
+        for (unsigned bit = 1; bit <= RT_LOST_CHILDREN; bit <<= 1) {
+            if (e->u.gap.lost & bit) lost[n++] = rt_lost_name((rt_lost)bit);
+        }
+        lost[n] = NULL;
+        put_string(out, "reason", rt_gap_reason_name(e->u.gap.reason));
+        put_strings(out, "lost", lost);
+        put_string(out, "what", e->u.gap.what);
+        break;
+    }
+    }
+    putc('}', out);
+    w->events++;
+    return finish_line(w, err);
+}
+
+rt_status rt_writer_end(rt_writer *w, int64_t code, int signal, rt_error *err) {
+    fprintf(w->out, "{\"type\":\"end\",\"events\":%" PRIu64 ",\"code\":%" PRId64, w->events, code);
+    if (signal) fprintf(w->out, ",\"signal\":%d", signal);
+    putc('}', w->out);
+    rt_status status = finish_line(w, err);
+    if (status == RT_OK && fflush(w->out) != 0) {
+        status = rt_fail(err, RT_ERR_IO, 0, "cannot write the record: %s", strerror(errno));
+    }
+    return status;
+}
+
+/* ---- Reading ---- */
+
+typedef struct reader {
+    rt_record *record;
+    rt_arena arena;
+    size_t capacity;
+    size_t line;
+    bool has_header;
+    bool has_end;
+    rt_error *err;
+
+    /* The object being decoded and the first thing found wrong with it. */
+    rt_json_object object;
+    const char *bad_field;
+} reader;
+
+static const rt_json_value *field(reader *r, const char *key, rt_json_kind kind, bool required) {
+    const rt_json_value *v = rt_json_get(&r->object, key);
+    if (v && v->kind == kind) return v;
+    if ((v || required) && !r->bad_field) r->bad_field = key;
+    return NULL;
+}
+
+static const char *string_field(reader *r, const char *key, bool required) {
+    const rt_json_value *v = field(r, key, RT_JSON_STRING, required);
+    return v ? v->string : NULL;
+}
+
+static const char *const *strings_field(reader *r, const char *key, bool required) {
+    const rt_json_value *v = field(r, key, RT_JSON_STRINGS, required);
+    return v ? v->strings : NULL;
+}
+
+static int64_t int_field(reader *r, const char *key, bool required, int64_t min, int64_t max) {
+    const rt_json_value *v = field(r, key, RT_JSON_INT, required);
+    if (!v) return min > 0 ? min : 0;
+    if (v->integer < min || v->integer > max) {
+        if (!r->bad_field) r->bad_field = key;
+        return min;
+    }
+    return v->integer;
+}
+
+static rt_status check_fields(reader *r) {
+    if (!r->bad_field) return RT_OK;
+    return rt_fail(r->err, RT_ERR_FORMAT, r->line, "field \"%s\" is missing or wrong", r->bad_field);
+}
+
+static rt_status read_header(reader *r) {
+    rt_header *h = &r->record->header;
+    const rt_json_value *format = field(r, "format", RT_JSON_INT, true);
+    if (format && format->integer > RT_FORMAT_VERSION) {
+        return rt_fail(r->err, RT_ERR_VERSION, r->line,
+                       "the record was made by a newer Runtell (format %" PRId64 ", this one reads %d)",
+                       format->integer, RT_FORMAT_VERSION);
+    }
+    h->format = (int)int_field(r, "format", true, 1, RT_FORMAT_VERSION);
+    h->tool = string_field(r, "tool", true);
+    h->os = string_field(r, "os", true);
+    h->arch = string_field(r, "arch", true);
+    h->started = string_field(r, "started", true);
+    h->cwd = string_field(r, "cwd", true);
+    h->argv = strings_field(r, "argv", true);
+    if (h->argv && !h->argv[0]) r->bad_field = "argv";
+    r->has_header = true;
+    return check_fields(r);
+}
+
+/*
+ * Names this version does not know come from a newer Runtell with the same format
+ * number. Such events are skipped and counted, not treated as damage.
+ */
+#define KNOWN(r, key, from_name, out) \
+    known_name(string_field(r, key, true), from_name(name_or_empty(r, key), out), &known)
+
+static const char *name_or_empty(reader *r, const char *key) {
+    const char *name = string_field(r, key, true);
+    return name ? name : "";
+}
+
+static void known_name(const char *name, bool found, bool *known) {
+    if (name && !found) *known = false;
+}
+
+static rt_status read_event(reader *r, const char *type_name) {
+    rt_event e;
+    bool known = true;
+    memset(&e, 0, sizeof e);
+    if (!rt_event_type_from_name(type_name, &e.type)) {
+        r->record->skipped++;
+        return RT_OK;
+    }
+    e.proc = (uint64_t)int_field(r, "proc", true, 1, INT64_MAX);
+    e.time_us = (uint64_t)int_field(r, "t", true, 0, INT64_MAX);
+
+    switch (e.type) {
+    case RT_EVENT_PROCESS:
+        e.u.process.parent = (uint64_t)int_field(r, "parent", true, 0, INT64_MAX);
+        e.u.process.path = string_field(r, "path", true);
+        e.u.process.argv = strings_field(r, "argv", false);
+        break;
+    case RT_EVENT_EXIT:
+        e.u.exit.code = int_field(r, "code", true, INT64_MIN, INT64_MAX);
+        e.u.exit.signal = (int)int_field(r, "signal", false, 0, INT_MAX);
+        break;
+    case RT_EVENT_FILE:
+        KNOWN(r, "op", rt_file_op_from_name, &e.u.file.op);
+        KNOWN(r, "result", rt_result_from_name, &e.u.file.result);
+        e.u.file.path = string_field(r, "path", true);
+        e.u.file.to = string_field(r, "to", known && e.u.file.op == RT_FILE_RENAME);
+        break;
+    case RT_EVENT_NET:
+        KNOWN(r, "op", rt_net_op_from_name, &e.u.net.op);
+        KNOWN(r, "proto", rt_net_proto_from_name, &e.u.net.proto);
+        KNOWN(r, "result", rt_result_from_name, &e.u.net.result);
+        e.u.net.host = string_field(r, "host", false);
+        e.u.net.addr = string_field(r, "addr", false);
+        e.u.net.port = (int)int_field(r, "port", false, 0, 65535);
+        break;
+    case RT_EVENT_ENV: {
+        const rt_json_value *set = field(r, "set", RT_JSON_BOOL, true);
+        e.u.env.name = string_field(r, "name", true);
+        e.u.env.is_set = set && set->boolean;
+        e.u.env.value = string_field(r, "value", false);
+        break;
+    }
+    case RT_EVENT_GAP: {
+        const char *const *lost = strings_field(r, "lost", true);
+        KNOWN(r, "reason", rt_gap_reason_from_name, &e.u.gap.reason);
+        for (size_t i = 0; lost && lost[i]; i++) {
+            rt_lost bit;
+            if (rt_lost_from_name(lost[i], &bit)) e.u.gap.lost |= (unsigned)bit;
+            else known = false;
+        }
+        if (lost && !lost[0]) r->bad_field = "lost";
+        e.u.gap.what = string_field(r, "what", false);
+        break;
+    }
+    }
+
+    rt_status status = check_fields(r);
+    if (status != RT_OK) return status;
+    if (!known) {
+        r->record->skipped++;
+        return RT_OK;
+    }
+    if (r->record->count == r->capacity) {
+        size_t bigger = r->capacity ? r->capacity * 2 : 256;
+        rt_event *events = NULL;
+        if (bigger <= SIZE_MAX / sizeof *events) {
+            events = realloc(r->record->events, bigger * sizeof *events);
+        }
+        if (!events) return rt_fail(r->err, RT_ERR_NOMEM, r->line, "%s", rt_json_no_memory);
+        r->record->events = events;
+        r->capacity = bigger;
+    }
+    r->record->events[r->record->count++] = e;
+    return RT_OK;
+}
+
+static rt_status read_end(reader *r) {
+    rt_record *record = r->record;
+    int64_t events = int_field(r, "events", true, 0, INT64_MAX);
+    record->code = int_field(r, "code", true, INT64_MIN, INT64_MAX);
+    record->signal = (int)int_field(r, "signal", false, 0, INT_MAX);
+    record->complete = (uint64_t)events == (uint64_t)record->count + record->skipped;
+    r->has_end = true;
+    return check_fields(r);
+}
+
+static rt_status read_line(reader *r, const char *text, size_t length) {
+    r->line++;
+    if (r->has_end) return rt_fail(r->err, RT_ERR_FORMAT, r->line, "there is text after the end");
+
+    const char *problem = rt_json_parse(text, length, &r->arena, &r->object);
+    if (problem == rt_json_no_memory) return rt_fail(r->err, RT_ERR_NOMEM, r->line, "%s", problem);
+    if (problem) return rt_fail(r->err, RT_ERR_FORMAT, r->line, "%s", problem);
+
+    r->bad_field = NULL;
+    const char *type = string_field(r, "type", true);
+    if (!type) return check_fields(r);
+    bool is_header = strcmp(type, "header") == 0;
+    if (is_header == r->has_header) {
+        return rt_fail(r->err, RT_ERR_FORMAT, r->line,
+                       is_header ? "there is a second header" : "this is not a Runtell record");
+    }
+    if (is_header) return read_header(r);
+    if (strcmp(type, "end") == 0) return read_end(r);
+    return read_event(r, type);
+}
+
+static void reader_begin(reader *r, rt_record *out, rt_error *err) {
+    memset(out, 0, sizeof *out);
+    memset(r, 0, sizeof *r);
+    r->record = out;
+    r->err = err;
+}
+
+static rt_status reader_finish(reader *r, rt_status status) {
+    if (status == RT_OK && !r->has_header) {
+        status = rt_fail(r->err, RT_ERR_FORMAT, 0, "the record is empty");
+    }
+    r->record->memory = r->arena.head;
+    if (status != RT_OK) rt_record_free(r->record);
+    return status;
+}
+
+/*
+ * A last line without a newline was cut off while being written. If it cannot be
+ * read, the rest of the record is still good.
+ */
+static rt_status read_last_line(reader *r, const char *text, size_t length) {
+    rt_error ignored;
+    rt_error *err = r->err;
+    if (length == 0) return RT_OK;
+    if (!r->has_header) return read_line(r, text, length);
+    r->err = &ignored;
+    rt_status status = read_line(r, text, length);
+    r->err = err;
+    if (status == RT_ERR_NOMEM) return rt_fail(err, status, r->line, "%s", rt_json_no_memory);
+    if (status != RT_OK) r->record->complete = false;
+    return RT_OK;
+}
+
+rt_status rt_record_parse(const char *text, size_t length, rt_record *out, rt_error *err) {
+    reader r;
+    rt_status status = RT_OK;
+    const char *end = text + length;
+    reader_begin(&r, out, err);
+    while (status == RT_OK && text < end) {
+        const char *newline = memchr(text, '\n', (size_t)(end - text));
+        if (!newline) {
+            status = read_last_line(&r, text, (size_t)(end - text));
+            break;
+        }
+        status = read_line(&r, text, (size_t)(newline - text));
+        text = newline + 1;
+    }
+    return reader_finish(&r, status);
+}
+
+rt_status rt_record_read(FILE *in, rt_record *out, rt_error *err) {
+    reader r;
+    rt_status status = RT_OK;
+    char *line = NULL;
+    size_t length = 0, capacity = 0;
+    int c;
+    reader_begin(&r, out, err);
+    while (status == RT_OK && (c = getc(in)) != EOF) {
+        if (c == '\n') {
+            status = read_line(&r, line ? line : "", length);
+            length = 0;
+            continue;
+        }
+        if (length == capacity) {
+            size_t bigger = capacity ? capacity * 2 : 4096;
+            char *copy = bigger <= MAX_LINE ? realloc(line, bigger) : NULL;
+            if (!copy) {
+                status = bigger > MAX_LINE
+                             ? rt_fail(err, RT_ERR_FORMAT, r.line + 1, "the line is too long")
+                             : rt_fail(err, RT_ERR_NOMEM, r.line + 1, "%s", rt_json_no_memory);
+                break;
+            }
+            line = copy;
+            capacity = bigger;
+        }
+        line[length++] = (char)c;
+    }
+    if (status == RT_OK && ferror(in)) {
+        status = rt_fail(err, RT_ERR_IO, 0, "cannot read the record: %s", strerror(errno));
+    }
+    if (status == RT_OK) status = read_last_line(&r, line ? line : "", length);
+    free(line);
+    return reader_finish(&r, status);
+}
+
+void rt_record_free(rt_record *record) {
+    rt_arena arena = {record->memory};
+    rt_arena_free(&arena);
+    free(record->events);
+    memset(record, 0, sizeof *record);
+}
