@@ -30,6 +30,11 @@ def find(build, name):
     return next((str(p) for p in sorted(build.rglob(name + SUFFIX)) if p.is_file()), None)
 
 
+def run(command, cwd, environment=None):
+    return subprocess.run(command, cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
+                          capture_output=True)
+
+
 class Watcher:
     """Runs commands under runtell or observe."""
 
@@ -48,13 +53,12 @@ class Watcher:
                 self.problems.append(result.stderr.decode(errors="replace").strip())
         self.name = None
 
-    def run(self, command, record, cwd):
+    def run(self, command, record, cwd, environment=None):
         if self.name == "runtell":
-            line = [self.runtell, "-o", record, "--", *command]
-            return subprocess.run(line, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True)
+            return run([self.runtell, "-o", record, "--", *command], cwd, environment)
         with tempfile.TemporaryDirectory() as session:
-            line = [self.observe, self.library_dir, session, record, *command]
-            return subprocess.run(line, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True)
+            return run([self.observe, self.library_dir, session, record, *command], cwd,
+                       environment)
 
 
 def commands(build):
@@ -116,13 +120,19 @@ def measure_noise(watcher, build):
         with tempfile.TemporaryDirectory() as parent:
             parent = pathlib.Path(parent).resolve()
             for number in range(2):
-                # The same directory both times, because raw records have full paths.
-                directory = parent / "work"
-                shutil.rmtree(directory, ignore_errors=True)
-                directory.mkdir()
-                prepare(directory)
+                # The same directories both times, because raw records have full paths, but
+                # empty again, because programs keep caches.
+                for part in ("work", "home", "tmp"):
+                    shutil.rmtree(parent / part, ignore_errors=True)
+                    (parent / part).mkdir()
+                environment = dict(os.environ)
+                for variable in ("HOME", "USERPROFILE"):
+                    environment[variable] = str(parent / "home")
+                for variable in ("TMPDIR", "TMP", "TEMP"):
+                    environment[variable] = str(parent / "tmp")
+                prepare(parent / "work")
                 record = str(parent / f"{number}.rec")
-                watcher.run(command, record, directory)
+                watcher.run(command, record, parent / "work", environment)
                 try:
                     runs.append(read_events(record))
                 except (OSError, ValueError) as error:
@@ -153,7 +163,7 @@ def measure_slowdown(watcher, build, runs):
             # Taking turns spreads whatever else the machine does over both.
             for _ in range(runs):
                 start = time.perf_counter()
-                subprocess.run(command, cwd=parent, stdin=subprocess.DEVNULL, capture_output=True)
+                run(command, parent)
                 middle = time.perf_counter()
                 watcher.run(command, str(parent / "x.rec"), parent)
                 times["alone"].append(middle - start)

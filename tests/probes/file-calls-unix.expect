@@ -44,5 +44,7 @@ main delete ok $TMP/probe-*
 may main ? ok sub
 # Some systems look at the file first.
 may main probe ok remove.txt
+# mkstemp looks at the directory first.
+@macos may main probe ok $TMP
 @macos may main probe ? copy-from.txt
 @macos may main probe ? copy-to.txt
