@@ -16,6 +16,7 @@
  */
 #include "runtell/record.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -970,6 +971,27 @@ static void test_background_shell(void) {
     free(variables);
 }
 
+/* For failures on machines that nobody can look at later. */
+static void show_session(void) {
+    char *out = read_file(work, "observed.out");
+    fprintf(stderr, "--- output\n%s--- session\n", out);
+    free(out);
+    DIR *d = opendir(session_dir);
+    if (!d) fprintf(stderr, "%s\n", strerror(errno));
+    struct dirent *entry;
+    while (d && (entry = readdir(d))) {
+        struct stat st;
+        uint32_t used = 0;
+        if (fstatat(dirfd(d), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+        int fd = openat(dirfd(d), entry->d_name, O_RDONLY);
+        if (fd >= 0 && S_ISREG(st.st_mode)) pread(fd, &used, sizeof used, 0);
+        if (fd >= 0) close(fd);
+        fprintf(stderr, "%o %lld %u %s\n", st.st_mode, (long long)st.st_size, used,
+                entry->d_name);
+    }
+    if (d) closedir(d);
+}
+
 /* Once the command has started, nothing may keep Runtell from telling how it ended. */
 static void test_wrecked_session(void) {
     prepare_directory();
@@ -978,6 +1000,7 @@ static void test_wrecked_session(void) {
     read_record();
     if (record.code != 7) fail("the command ended with 7, not %d", (int)record.code);
     expect(GAPS, "1 gap dropped files,net,env,children -\n");
+    if (failures) show_session();
 }
 
 /* Every signal arrives once, whether it was sent to everybody or to Runtell alone. */

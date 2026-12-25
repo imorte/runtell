@@ -455,7 +455,8 @@ static int do_stop_shell(char *text) {
 
 static int do_wreck(const char *session) {
     touch("before");
-    removefile(session, NULL, REMOVEFILE_RECURSIVE);
+    TRY(removefile(session, NULL, REMOVEFILE_RECURSIVE));
+    TRY(access(session, F_OK));
     touch("after");
     return 7;
 }
