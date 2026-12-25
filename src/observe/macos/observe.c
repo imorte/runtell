@@ -23,8 +23,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define LOST_ALL ((unsigned)(RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN))
-
 /* How long programs may outlive the command and still be recorded to their end. */
 #define GRACE_US 200000
 #define GRACE_STEP_US 5000
@@ -188,7 +186,7 @@ static void wait_for_command(run *r, rt_run_result *result) {
         rt_requests_step(&r->requests, r->child, WAIT_STEP_US, &seen);
         pid_t ended = waitpid(r->child, &status, WNOHANG | WUNTRACED);
         if (ended == r->child && WIFSTOPPED(status)) {
-            raise(SIGSTOP); /* the shell that has started us must notice */
+            rt_signals_stop(&r->signals);
         } else if (ended == r->child) {
             break;
         } else if (ended < 0 && errno != EINTR) {
@@ -266,14 +264,7 @@ static void add_lost(const run *r, rt_timeline *t, uint64_t now_us) {
         uint64_t pid = strtoull(entry->d_name, &end, 10);
         if (pid == 0 || strcmp(end, RT_LOST_SUFFIX) != 0) continue;
         unlinkat(dirfd(d), entry->d_name, AT_REMOVEDIR);
-        rt_event e;
-        memset(&e, 0, sizeof e);
-        e.type = RT_EVENT_GAP;
-        e.proc = pid;
-        e.time_us = now_us;
-        e.u.gap.reason = RT_GAP_DROPPED;
-        e.u.gap.lost = LOST_ALL;
-        rt_timeline_add(t, &e);
+        rt_timeline_add_lost(t, pid, now_us);
     }
     if (d) closedir(d);
 }

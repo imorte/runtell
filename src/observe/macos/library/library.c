@@ -50,21 +50,27 @@ static void session_path(char out[RT_PATH_SIZE], const char *folder, uint64_t pi
 
 /* Takes no descriptor, so it works when the program has used them all up. */
 static void mark_lost(void) {
-    char path[RT_PATH_SIZE];
+    char *path = rt_buffer_take();
+    if (!path) return;
     session_path(path, "", (uint64_t)getpid(), RT_LOST_SUFFIX);
     mkdir(path, 0700);
+    rt_buffer_give(path);
 }
 
 static void *map_segment(void) {
-    char path[RT_PATH_SIZE], number[24];
+    char number[24];
     void *p = MAP_FAILED;
+    if (!rt_may_write(RT_SEGMENT_SIZE)) return NULL;
+    char *path = rt_buffer_take();
+    if (!path) return NULL;
     /* The time tells programs apart that ran one after the other in this process. */
     session_path(path, "", (uint64_t)getpid(), "-");
-    strlcat(path, rt_number_text(rt_clock_us(), number), sizeof path);
-    strlcat(path, "-", sizeof path);
-    strlcat(path, rt_number_text(atomic_fetch_add(&state.segments, 1), number), sizeof path);
-    strlcat(path, RT_SEGMENT_SUFFIX, sizeof path);
+    strlcat(path, rt_number_text(rt_clock_us(), number), RT_PATH_SIZE);
+    strlcat(path, "-", RT_PATH_SIZE);
+    strlcat(path, rt_number_text(atomic_fetch_add(&state.segments, 1), number), RT_PATH_SIZE);
+    strlcat(path, RT_SEGMENT_SUFFIX, RT_PATH_SIZE);
     int fd = rt_open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    rt_buffer_give(path);
     if (fd >= 0) {
         if (ftruncate(fd, RT_SEGMENT_SIZE) == 0) {
             p = mmap(NULL, RT_SEGMENT_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -176,16 +182,18 @@ bool rt_current_session(rt_session *out) {
     return true;
 }
 
-const char *rt_locate(int fd, const char *path, char buffer[RT_PATH_SIZE]) {
-    char directory[PATH_MAX];
+const char *rt_locate(int fd, const char *path, char **buffer) {
+    *buffer = NULL;
     if (path[0] == '/') return path;
     errno = 0;
-    if (fd == AT_FDCWD) {
-        if (rt_absolute(NULL, path, buffer)) return buffer;
-    } else if (rt_fcntl(fd, F_GETPATH, directory) == 0) {
-        if (rt_absolute(directory, path, buffer)) return buffer;
-    } else if (errno == EBADF) {
-        return NULL; /* not a directory at all, so the program has got nowhere either */
+    if ((*buffer = rt_buffer_take())) {
+        if (fd == AT_FDCWD) {
+            if (rt_absolute(NULL, path, *buffer)) return *buffer;
+        } else if (rt_fcntl(fd, F_GETPATH, *buffer) == 0) {
+            if (rt_path_append(*buffer, path)) return *buffer;
+        } else if (errno == EBADF) {
+            return NULL; /* not a directory, so the program has got nowhere either */
+        }
     }
     rt_report_lost(RT_LOST_FILES);
     return NULL;
@@ -200,7 +208,7 @@ bool rt_is_own_path(const char *path) {
 
 static void image_added(const struct mach_header *header, intptr_t slide) {
     Dl_info info;
-    char buffer[RT_PATH_SIZE];
+    char *buffer;
     rt_event e;
     (void)slide;
     /* Libraries of macOS come out of one shared cache, not out of files. */
@@ -211,8 +219,9 @@ static void image_added(const struct mach_header *header, intptr_t slide) {
     e.type = RT_EVENT_FILE;
     e.u.file.op = RT_FILE_LOAD;
     e.u.file.result = RT_RESULT_OK;
-    e.u.file.path = rt_locate(AT_FDCWD, info.dli_fname, buffer);
+    e.u.file.path = rt_locate(AT_FDCWD, info.dli_fname, &buffer);
     if (e.u.file.path) rt_emit(&e);
+    rt_buffer_give(buffer);
 }
 
 /* ---- Setting up ---- */
@@ -263,23 +272,32 @@ static bool read_session(char *const *env) {
 
 static void read_program(char **argv, char *const *env) {
     const char *original = rt_env_get(env, RT_ENV_PROGRAM);
-    char path[PATH_MAX];
-    uint32_t size = sizeof path;
+    char *path = rt_buffer_take();
+    uint32_t size = RT_PATH_SIZE;
     state.argv = argv;
     if (original) {
         strlcpy(state.program, original, sizeof state.program);
-    } else if (_NSGetExecutablePath(path, &size) != 0 ||
+    } else if (!path || _NSGetExecutablePath(path, &size) != 0 ||
                !rt_absolute(NULL, path, state.program)) {
         strlcpy(state.program, "/", sizeof state.program);
     }
+    rt_buffer_give(path);
 }
 
 void rt_ask_for_watch(uint64_t pid) {
-    char path[RT_PATH_SIZE];
     int saved = errno;
-    session_path(path, RT_REQUEST_DIRECTORY "/", pid, "");
-    mkdir(path, 0700);
+    char *path = rt_buffer_take();
+    if (path) {
+        session_path(path, RT_REQUEST_DIRECTORY "/", pid, "");
+        mkdir(path, 0700);
+        rt_buffer_give(path);
+    }
     errno = saved;
+}
+
+static void after_fork(void) {
+    rt_buffers_reset();
+    notice_fork();
 }
 
 __attribute__((constructor)) static void set_up(int argc, char **argv, char **env,
@@ -298,7 +316,7 @@ __attribute__((constructor)) static void set_up(int argc, char **argv, char **en
         if (state.nearest != self && state.nearest != parent) rt_ask_for_watch(self);
         report_start(RT_START_LOADED, self, parent, rt_clock_us());
         atomic_store(&state.ready, true);
-        pthread_atfork(NULL, NULL, notice_fork);
+        pthread_atfork(NULL, NULL, after_fork);
         _dyld_register_func_for_add_image(image_added);
     }
     errno = saved;

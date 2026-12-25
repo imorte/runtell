@@ -23,6 +23,9 @@ void rt_timeline_clear(rt_timeline *t, uint64_t root);
 /* For rt_segments_replay: `context` is the timeline. Also for Runtell's own events. */
 void rt_timeline_add(void *context, const rt_event *event);
 
+/* This process could not write some or all of its events. */
+void rt_timeline_add_lost(rt_timeline *t, uint64_t pid, uint64_t time_us);
+
 /* Whether any of the programs is still running. */
 bool rt_timeline_running(const rt_timeline *t);
 

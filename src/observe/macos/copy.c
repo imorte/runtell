@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #define REQUEST_TIMEOUT_US 5000000
+#define STOPPED_TIMEOUT_US 100000
 #define REQUEST_STEP_US 200
 
 /* Shells, because they start programs, and env, because so many scripts begin with it. */
@@ -23,7 +24,7 @@ static const char *known(const char *path, size_t count) {
 }
 
 const char *rt_copy_source(const char *path) {
-    char target[PATH_MAX];
+    char target[64]; /* longer ones are none of ours */
     if (strcmp(path, "/bin/sh") != 0) return known(path, SOURCES);
     ssize_t n = readlink("/private/var/select/sh", target, sizeof target - 1);
     if (n < 0) return NULL;
@@ -44,26 +45,30 @@ const char *rt_copy_source_named(const char *name) {
 
 bool rt_copy_request(const char *session_dir, uint64_t runtell, const char *source,
                      char out[RT_PATH_SIZE]) {
-    char failed[RT_PATH_SIZE], request[RT_PATH_SIZE];
     const char *name = rt_copy_name(source);
     rt_path_join(out, session_dir, "/" RT_COPY_DIRECTORY "/", name);
     if (access(out, X_OK) == 0) return true;
-    rt_path_join(failed, out, RT_COPY_FAILED, "");
-    if (access(failed, F_OK) == 0) return false;
+    strlcat(out, RT_COPY_FAILED, RT_PATH_SIZE);
+    if (access(out, F_OK) == 0) return false;
 
     if (!rt_is_running(runtell)) return false;
 
     /* Runtell removes the request when it is done. */
-    rt_path_join(request, session_dir, "/" RT_REQUEST_DIRECTORY "/", name);
-    if (mkdir(request, 0700) != 0 && errno != EEXIST) return false;
-    uint64_t limit = rt_clock_us() + REQUEST_TIMEOUT_US;
-    while (access(request, F_OK) == 0) {
+    rt_path_join(out, session_dir, "/" RT_REQUEST_DIRECTORY "/", name);
+    if (mkdir(out, 0700) != 0 && errno != EEXIST) return false;
+    uint64_t start = rt_clock_us();
+    while (access(out, F_OK) == 0) {
         if (!rt_is_running(runtell)) return false;
-        if (rt_clock_us() > limit) { /* no answer; do not wait again */
-            mkdir(failed, 0700);
+        /* After Ctrl+Z and fg it can take a moment until everybody is awake again. */
+        uint64_t limit = rt_is_stopped(runtell) ? STOPPED_TIMEOUT_US : REQUEST_TIMEOUT_US;
+        if (rt_clock_us() - start > limit) { /* no answer; nobody has to wait again */
+            rt_path_join(out, session_dir, "/" RT_COPY_DIRECTORY "/", name);
+            strlcat(out, RT_COPY_FAILED, RT_PATH_SIZE);
+            mkdir(out, 0700);
             return false;
         }
         usleep(REQUEST_STEP_US);
     }
+    rt_path_join(out, session_dir, "/" RT_COPY_DIRECTORY "/", name);
     return access(out, X_OK) == 0;
 }

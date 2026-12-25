@@ -513,6 +513,58 @@ static int do_threads(void) {
     return 0;
 }
 
+/*
+ * As small as they can be, 8 KB on x86_64, and partly used. Printing needs more than is
+ * left, so that comes later.
+ */
+static int small_results[16];
+
+static void *use_small_stack(void *context) {
+    char *shell[] = {"sh", "-c", "exit 3", NULL}, *script[] = {"./inner.sh", "x", NULL};
+    char used[3000];
+    struct stat st;
+    int *r = small_results, status = 0;
+    pid_t pid;
+    memset(used, 1, sizeof used);
+    *r++ = mkdir("a", 0755);
+    int dir = open("a", O_RDONLY);
+    int fd = openat(dir, "b", O_WRONLY | O_CREAT, 0644);
+    *r++ = fd >= 0;
+    close_ok(fd);
+    *r++ = renameat(dir, "b", dir, "c");
+    *r++ = fstatat(dir, "c", &st, 0);
+    *r++ = stat("missing", &st);
+    *r++ = syscall(SYS_unlink, "a/c");
+    *r++ = posix_spawn(&pid, "nosuch", NULL, NULL, shell, environ);
+    *r++ = posix_spawn(&pid, "/bin/sh", NULL, NULL, shell, environ);
+    waitpid(pid, &status, 0);
+    *r++ = WEXITSTATUS(status);
+    if ((pid = fork()) == 0) {
+        chdir("dir");
+        execve("nosuch", script, environ);
+        execve("./inner.sh", script, environ);
+        _exit(1);
+    }
+    waitpid(pid, &status, 0);
+    *r++ = WEXITSTATUS(status);
+    *(int *)context = used[(size_t)pid % sizeof used];
+    return NULL;
+}
+
+static int do_small_stack(void) {
+    pthread_attr_t attributes;
+    pthread_t thread;
+    int result = 0;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, PTHREAD_STACK_MIN);
+    if (pthread_create(&thread, &attributes, use_small_stack, &result) != 0) return 1;
+    pthread_join(thread, NULL);
+    printf("%d:", result);
+    for (int i = 0; i < 16; i++) printf(" %d", small_results[i]);
+    printf("\n");
+    return 0;
+}
+
 /* Uses up all descriptors, then does more than fits into one segment. */
 static int do_no_descriptors(void) {
     struct rlimit limit = {64, 64};
@@ -635,6 +687,11 @@ int main(int argc, char **argv) {
     if (strcmp(what, "outlive") == 0) return do_outlive();
     if (strcmp(what, "background") == 0) return do_background();
     if (strcmp(what, "leftover") == 0) return do_leftover();
+    if (strcmp(what, "small-stack") == 0) return do_small_stack();
+    if (strcmp(what, "run") == 0) {
+        spawn(argv[2], argv + 2, environ, NULL);
+        return 0;
+    }
     if (strcmp(what, "wait-for-signal") == 0) return do_wait_for_signal();
     if (strcmp(what, "count-signal") == 0) return do_count_signal(atoi(argv[2]));
     if (strcmp(what, "syscall") == 0) return do_syscall();

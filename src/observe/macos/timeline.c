@@ -52,6 +52,7 @@ struct rt_timeline {
     size_t buckets[BUCKETS];
     bool lost;     /* something is missing, and we do not know what */
     bool admitted; /* the same, but there is a gap for it already */
+    bool stranger; /* a process that we do not know has lost events */
     uint64_t now_us;
 
     /* While replaying. */
@@ -74,7 +75,7 @@ void rt_timeline_clear(rt_timeline *t, uint64_t root) {
     }
     t->root = root;
     t->step_count = t->process_count = 0;
-    t->lost = t->admitted = false;
+    t->lost = t->admitted = t->stranger = false;
     for (size_t i = 0; i < BUCKETS; i++) t->buckets[i] = NONE;
 }
 
@@ -279,6 +280,24 @@ void rt_timeline_add(void *context, const rt_event *event) {
     }
 }
 
+void rt_timeline_add_lost(rt_timeline *t, uint64_t pid, uint64_t time_us) {
+    process *p = find(t, pid);
+    rt_event gap;
+    if (!p) {
+        t->stranger = true;
+        return;
+    }
+    p->expected = false; /* that report is among them */
+    memset(&gap, 0, sizeof gap);
+    gap.type = RT_EVENT_GAP;
+    gap.proc = pid;
+    gap.time_us = time_us;
+    gap.u.gap.reason = RT_GAP_DROPPED;
+    gap.u.gap.lost = LOST_ALL;
+    gap.u.gap.what = p->start == NONE ? NULL : t->steps[p->start].event.u.process.path;
+    add_step(t, &gap);
+}
+
 static bool is_running(const process *p) {
     return !p->ended && rt_is_running(p->pid);
 }
@@ -360,7 +379,7 @@ void rt_timeline_replay(rt_timeline *t, const char *session_dir, uint64_t start_
     t->next = 0;
     if (rt_segments_replay(session_dir, start_us, t->root, own, NULL) != RT_OK) t->lost = true;
     flush(t, NULL);
-    if (!t->lost || t->admitted) return;
+    if ((!t->lost && !t->stranger) || t->admitted) return;
     rt_event gap;
     memset(&gap, 0, sizeof gap);
     gap.type = RT_EVENT_GAP;

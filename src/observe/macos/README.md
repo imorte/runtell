@@ -20,7 +20,8 @@ because they start other programs, and `env`. When one of them is needed for the
 time in a run, Runtell copies it into the session directory, gives the copy an ad hoc
 signature and tries it out. The copy is the same program without the protection; it gets
 exactly the arguments and the `argv[0]` that the original would have got, and events name
-the original. If anything about this fails, the original runs and a gap says so.
+the original. If anything about this fails, the original runs and a gap says so. The same
+happens if Runtell does not answer because it was stopped or killed.
 
 | File | What it does |
 | --- | --- |
@@ -60,7 +61,7 @@ and returns. They keep running, without being recorded.
 | `arch` | A program for an architecture that the library was not built for |
 | `static` | A program that does not use dyld |
 | `inject` | The library should have loaded but did not report, for example because a sandbox keeps the program away from the session directory |
-| `dropped` | An event could not be written or read; the program is in a directory whose path is longer than 1024 bytes; it used a rare call through `syscall()` |
+| `dropped` | An event could not be written or read, for one because `ulimit -f` does not allow files of 1 MB; the program is in a directory whose path is longer than 1024 bytes; it used a rare call through `syscall()` |
 | `running` | The process outlived the command |
 
 ## Limits
@@ -97,3 +98,7 @@ Ctrl+C, or a signal to the whole process group, reaches the command without our 
 signal sent to Runtell alone is passed on. To tell the two apart, a small process in the
 same group counts the signals that it gets: if it got the same one, so did the command.
 When the command is stopped with Ctrl+Z, Runtell stops as well, so that the shell notices.
+
+The small process ends with Runtell, even if that is killed. There is one exception: if the
+whole group gets `SIGSTOP` and then Runtell alone `SIGKILL`, it stays, stopped like the
+command, until the group is continued or killed. No program can do anything about `SIGSTOP`.

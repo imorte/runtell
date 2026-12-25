@@ -27,6 +27,9 @@ rt_status rt_requests_open(rt_requests *r, const char *session_dir, const char *
     if (r->queue < 0) return rt_fail(err, RT_ERR_IO, 0, "kqueue: %s", strerror(errno));
     fcntl(r->queue, F_SETFD, FD_CLOEXEC);
     rt_signals_open(signals, r->queue);
+    /* Also for the notes that a copy did not work. Without it there are no copies at all. */
+    rt_path_join(r->path, session_dir, "/", RT_COPY_DIRECTORY);
+    mkdir(r->path, 0700);
     rt_path_join(r->path, session_dir, "/", RT_REQUEST_DIRECTORY);
     if (mkdir(r->path, 0700) == 0) r->directory = open(r->path, O_EVTONLY | O_CLOEXEC);
     EV_SET(&change, r->directory, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE, 0, 0);

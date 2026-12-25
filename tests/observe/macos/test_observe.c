@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -94,6 +95,7 @@ static void clear_directory(const char *path) {
 
 static char extra_name[100], extra_text[2000]; /* one more file, executable */
 static bool no_copies; /* as if copies of system tools did not work here */
+static rlim_t file_limit; /* 0 for none */
 
 static void prepare_directory(void) {
     clear_directory(run_dir);
@@ -129,6 +131,8 @@ static pid_t start(const char *const *argv, const char *out, const char *err) {
     dup2(o, 1);
     dup2(e, 2);
     for (int fd = 3; fd < 20; fd++) close(fd);
+    struct rlimit limit = {file_limit, file_limit};
+    if (file_limit && setrlimit(RLIMIT_FSIZE, &limit) != 0) die("setrlimit");
     execvp(argv[0], (char *const *)(uintptr_t)argv);
     _exit(NOT_STARTED);
 }
@@ -169,10 +173,12 @@ static void read_record(void) {
 
 static bool ignore_process_ids; /* in messages of shells */
 
+/* And the spaces that fill them up to the same width. */
 static void remove_numbers(char *text) {
-    char *to = text;
+    char *start = text, *to = text;
     for (; *text; text++) {
-        if (*text < '0' || *text > '9') *to++ = *text;
+        if (*text >= '0' && *text <= '9') continue;
+        if (*text != ' ' || to == start || to[-1] != ' ') *to++ = *text;
     }
     *to = '\0';
 }
@@ -614,6 +620,11 @@ static void test_sh(void) {
                           "1 exit 5\n");
     expect_count(1, "1 read ok tool");
 
+    script("tool", "#!./dir/inner.sh\necho deep\n");
+    RUN("./tool");
+    RUN("/usr/bin/env", "./tool");
+    RUN(actor, "run", "./tool");
+
     script("tool", "#!/no/such/interpreter\n");
     const char *command[] = {"./tool", NULL};
     prepare_directory();
@@ -676,6 +687,8 @@ static void test_same(const char *shell) {
         "dir/inner.sh x; echo $?",
         "/bin/sh dir/inner.sh y",
         "./noshebang; echo $?",
+        /* The kernel does not accept a script as the interpreter of a script. */
+        "printf '#!./dir/inner.sh\\necho deep\\n' > two; chmod +x two; ./two; echo $?",
         "kill -9 $$",
         "true &\nwait $!; echo $?");
     ignore_process_ids = false;
@@ -905,7 +918,46 @@ static void test_threads(void) {
 
 static void test_no_descriptors(void) {
     RUN(actor, "no-descriptors");
-    expect(GAPS, "1 gap dropped files,net,env,children -\n");
+    expect(GAPS, "1 gap dropped files,net,env,children BIN/actor\n");
+}
+
+/* The system ends a program that makes a file bigger than its limit. */
+static void test_file_limit(void) {
+    file_limit = 50 * 1024;
+    RUN(actor, "exit", "4");
+    expect(STARTS | GAPS, "1 start 0 BIN/actor | BIN/actor exit 4\n"
+                          "1 exit 4\n"
+                          "1 gap dropped files,net,env,children BIN/actor\n");
+    RUN("/bin/sh", "-c", "exit 4");
+    expect(STARTS | GAPS, "1 start 0 /bin/sh | /bin/sh -c exit 4\n"
+                          "1 gap protected files,net,env,children /bin/sh\n"
+                          "1 exit 4\n");
+    file_limit = 0;
+
+    /* The command sets a limit for what it starts. */
+    RUN("/bin/sh", "-c",
+        "ulimit -f 1; \"$ACTOR\" touch x; /bin/bash -c 'echo $?; exit 3'; echo $?");
+    expect_count(1, "2 start 1 BIN/actor | BIN/actor touch x");
+    expect_count(1, "2 gap dropped files,net,env,children BIN/actor");
+    expect_count(1, "3 gap dropped files,net,env,children /bin/bash");
+    expect_count(1, "3 exit 3");
+}
+
+/* Threads can have very small stacks, and the program needs some of that itself. */
+static void test_small_stack(void) {
+    static const char *const names[] = {"actor", "actor-x86_64", "actor-arm64e"};
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof path, "%s/%s", programs, names[i]);
+        const char *command[] = {path, "exit", "0", NULL};
+        prepare_directory();
+        if (access(path, X_OK) != 0) continue;
+        if (finish(start(command, "plain.out", "plain.err")) != 0) continue;
+        RUN(path, "small-stack");
+        expect_count(1, "1 rename ok a/b -> a/c");
+        expect_count(1, "2 start 1 /bin/sh | sh -c exit 3");
+        expect_count(1, "3 start 1 dir/inner.sh | ./inner.sh x");
+    }
 }
 
 static void wait_for_file(const char *name) {
@@ -1015,6 +1067,34 @@ static void test_killed(void) {
         if (strcmp(text, "code 5, soon 1\n") != 0) fail("%s: %s", name, text);
         free(text);
     }
+}
+
+/* The same if Runtell is only stopped: nobody waits long, and only once for each shell. */
+static void test_stopped(void) {
+    const char *command[] = {actor, "leftover", NULL};
+    prepare_directory();
+    pid_t pid = start_observed(command);
+    wait_for_file("ready");
+    kill(pid, SIGSTOP);
+    write_file(run_dir, "go-1", "", 0644);
+    wait_for_file("done-1");
+    char noted[PATH_MAX];
+    snprintf(noted, sizeof noted, "%s/copies/bash.failed", session_dir);
+    if (access(noted, F_OK) != 0) fail("the next shell will wait again");
+    write_file(run_dir, "go-2", "", 0644);
+    wait_for_file("done-2");
+    kill(pid, SIGCONT);
+    if (finish(pid) != 0) fail("observe failed");
+    for (int i = 1; i <= 2; i++) {
+        char name[20];
+        snprintf(name, sizeof name, "done-%d", i);
+        char *text = read_file(run_dir, name);
+        if (strcmp(text, "code 5, soon 1\n") != 0) fail("%s: %s", name, text);
+        free(text);
+    }
+    read_record();
+    expect(GAPS, "2 gap protected files,net,env,children /bin/sh\n"
+                 "3 gap protected files,net,env,children /bin/sh\n");
 }
 
 /* Once the command has started, nothing may keep Runtell from telling how it ended. */
@@ -1200,11 +1280,14 @@ static const struct {
     {"close-all", test_close_all},
     {"threads", test_threads},
     {"no-descriptors", test_no_descriptors},
+    {"file-limit", test_file_limit},
+    {"small-stack", test_small_stack},
     {"outlive", test_outlive},
     {"background", test_background},
     {"background-shell", test_background_shell},
     {"wrecked-session", test_wrecked_session},
     {"killed", test_killed},
+    {"stopped", test_stopped},
     {"signals", test_signals},
     {"alone", test_alone},
     {"stop", test_stop},

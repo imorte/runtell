@@ -68,15 +68,16 @@ static bool worth_reporting(const char *path, int error) {
 static void report_at(rt_file_op op, int fd, const char *path, int error, uint64_t time_us) {
     if (!worth_reporting(path, error)) return;
     int saved = errno;
-    char buffer[RT_PATH_SIZE];
+    char *buffer;
     rt_event e;
     memset(&e, 0, sizeof e);
     e.type = RT_EVENT_FILE;
     e.time_us = time_us;
     e.u.file.op = op;
     e.u.file.result = result_of(error);
-    e.u.file.path = rt_locate(fd, path, buffer);
+    e.u.file.path = rt_locate(fd, path, &buffer);
     if (e.u.file.path && !rt_is_own_path(e.u.file.path)) rt_emit(&e);
+    rt_buffer_give(buffer);
     errno = saved;
 }
 
@@ -93,15 +94,17 @@ static int reported(rt_file_op op, int fd, const char *path, int rc) {
 static int reported_rename(int from_fd, const char *from, int to_fd, const char *to, int rc) {
     int saved = errno, error = rc == -1 ? errno : 0;
     if (worth_reporting(from, error) && to && *to) {
-        char a[RT_PATH_SIZE], b[RT_PATH_SIZE];
+        char *a, *b;
         rt_event e;
         memset(&e, 0, sizeof e);
         e.type = RT_EVENT_FILE;
         e.u.file.op = RT_FILE_RENAME;
         e.u.file.result = result_of(error);
-        e.u.file.path = rt_locate(from_fd, from, a);
-        e.u.file.to = rt_locate(to_fd, to, b);
+        e.u.file.path = rt_locate(from_fd, from, &a);
+        e.u.file.to = rt_locate(to_fd, to, &b);
         if (e.u.file.path && e.u.file.to) rt_emit(&e);
+        rt_buffer_give(a);
+        rt_buffer_give(b);
     }
     errno = saved;
     return rc;
@@ -126,11 +129,12 @@ static bool set_listed(int fd, bool on) {
 }
 
 void rt_report_listing(int fd) {
-    char path[PATH_MAX];
     int saved = errno;
     if (rt_observing() && !set_listed(fd, true)) {
-        if (rt_fcntl(fd, F_GETPATH, path) == 0) report(RT_FILE_LIST, AT_FDCWD, path, 0);
+        char *path = rt_buffer_take();
+        if (path && rt_fcntl(fd, F_GETPATH, path) == 0) report(RT_FILE_LIST, AT_FDCWD, path, 0);
         else rt_report_lost(RT_LOST_FILES);
+        rt_buffer_give(path);
     }
     errno = saved;
 }
@@ -272,12 +276,17 @@ RT_INTERPOSE(hook_openat_authenticated, openat_authenticated_np);
 
 /* The program only knows a number; the path is known once the file is open. */
 static int hook_openbyid(fsid_t *volume, fsobj_id_t *file, int flags) {
-    char path[PATH_MAX];
     int fd = openbyid_np(volume, file, flags), saved = errno;
-    bool known = fd >= 0 && rt_observing() && rt_fcntl(fd, F_GETPATH, path) == 0;
-    if (!known) rt_report_lost(RT_LOST_FILES); /* it does not say which file is missing */
+    if (!rt_observing()) return fd;
+    char *path = rt_buffer_take();
+    if (fd >= 0 && path && rt_fcntl(fd, F_GETPATH, path) == 0) {
+        opened(fd, AT_FDCWD, path, flags, false);
+    } else {
+        rt_report_lost(RT_LOST_FILES); /* it does not say which file is missing */
+    }
+    rt_buffer_give(path);
     errno = saved;
-    return known ? opened(fd, AT_FDCWD, path, flags, false) : fd;
+    return fd;
 }
 RT_INTERPOSE(hook_openbyid, openbyid_np);
 

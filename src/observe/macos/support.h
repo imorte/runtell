@@ -40,9 +40,26 @@ uint64_t rt_clock_us(void); /* the same clock in every process */
 
 /* False if the process has ended, also if nobody has waited for it yet. */
 bool rt_is_running(uint64_t pid);
+bool rt_is_stopped(uint64_t pid);
+
+/* Whether a file may get that big. The system ends programs that go beyond their limit. */
+bool rt_may_write(uint64_t size);
+
+/*
+ * RT_PATH_SIZE bytes for a short time. They are not on the stack, because a thread can
+ * have as little as 8 KB of that. NULL if there is no memory; giving back NULL is fine.
+ */
+char *rt_buffer_take(void);
+void rt_buffer_give(char *buffer);
+
+/* In a forked child: the threads that had taken some do not exist any more. */
+void rt_buffers_reset(void);
 
 /* The three parts one after the other, cut if they are too long. */
 void rt_path_join(char out[RT_PATH_SIZE], const char *a, const char *b, const char *c);
+
+/* Adds a relative path to the directory that is in `out`. */
+bool rt_path_append(char out[RT_PATH_SIZE], const char *path);
 
 /* `directory` is where a relative path starts, NULL for the working directory. */
 bool rt_absolute(const char *directory, const char *path, char out[RT_PATH_SIZE]);

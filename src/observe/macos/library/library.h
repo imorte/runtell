@@ -74,7 +74,8 @@ void rt_ask_for_watch(uint64_t pid);
 /*
  * Path behind `path` as seen from `fd`; `path` itself if it is absolute. NULL if the
  * system cannot tell, for one because it is longer than PATH_MAX; reports that as lost.
+ * Afterwards give back the buffer, which can be NULL.
  */
-const char *rt_locate(int fd, const char *path, char buffer[RT_PATH_SIZE]);
+const char *rt_locate(int fd, const char *path, char **buffer);
 
 #endif

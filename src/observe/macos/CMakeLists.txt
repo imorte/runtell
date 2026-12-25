@@ -49,6 +49,9 @@ target_include_directories(runtell_library PRIVATE . ../common ${PROJECT_SOURCE_
 # version it is built on.
 target_compile_options(runtell_library PRIVATE
   -Wall -Wextra -Wshadow -Wstrict-prototypes -mmacosx-version-min=11.0 -fvisibility=hidden)
+# It uses the stacks of other people's threads. Without optimization frames are bigger.
+target_compile_options(runtell_library PRIVATE
+  $<$<NOT:$<CONFIG:Debug>>:-Wframe-larger-than=600>)
 target_link_options(runtell_library PRIVATE -mmacosx-version-min=11.0)
 if(RUNTELL_WERROR)
   target_compile_options(runtell_library PRIVATE -Werror)

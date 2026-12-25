@@ -167,7 +167,7 @@ static bool copy_tool(const char *from, const char *to) {
     if (ok) im.data = mmap(NULL, im.size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
     close(fd);
     if (!ok || im.data == MAP_FAILED) return false;
-    ok = !asks_for_policy(&im) && change_tool(&im) && write_all(to, &im);
+    ok = rt_may_write(im.size) && !asks_for_policy(&im) && change_tool(&im) && write_all(to, &im);
     munmap(im.data, im.size);
     return ok;
 }

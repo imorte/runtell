@@ -76,10 +76,10 @@ static void forget_directory(const void *owner) {
 }
 
 static void remember_directory(const void *owner, const char *path) {
-    char full[RT_PATH_SIZE];
-    char *known = tracked_directory(owner);
-    if (!rt_absolute(known, path, full)) {
+    char *known = tracked_directory(owner), *full = rt_buffer_take();
+    if (!full || !rt_absolute(known, path, full)) {
         atomic_store(&tracking_failed, true);
+        rt_buffer_give(full);
         return;
     }
     for (size_t i = 0; !known && i < TRACKED_ACTIONS; i++) {
@@ -90,6 +90,7 @@ static void remember_directory(const void *owner, const char *path) {
     }
     if (known) strlcpy(known, full, RT_PATH_SIZE);
     else atomic_store(&tracking_failed, true);
+    rt_buffer_give(full);
 }
 
 static int hook_actions_init(posix_spawn_file_actions_t *actions) {
@@ -112,9 +113,13 @@ static int changes_directory(posix_spawn_file_actions_t *actions, const char *pa
 }
 
 static int changes_to_descriptor(posix_spawn_file_actions_t *actions, int fd, int rc) {
-    char path[PATH_MAX];
     int saved = errno;
-    if (rc == 0 && rt_fcntl(fd, F_GETPATH, path) == 0) remember_directory(actions, path);
+    if (rc == 0) {
+        char *path = rt_buffer_take();
+        if (path && rt_fcntl(fd, F_GETPATH, path) == 0) remember_directory(actions, path);
+        else atomic_store(&tracking_failed, true);
+        rt_buffer_give(path);
+    }
     errno = saved;
     return rc;
 }
@@ -176,11 +181,12 @@ static void report_failed_exec(const rt_plan *plan) {
 
 /* A program that could not be started. Searching PATH leaves many of these. */
 static void report_not_started(const char *directory, const char *path, int error) {
-    char full[RT_PATH_SIZE];
     int saved = errno;
     if (path && error != EFAULT && *path) {
-        if (rt_absolute(directory, path, full)) rt_report_probe(full, error);
+        char *full = rt_buffer_take();
+        if (full && rt_absolute(directory, path, full)) rt_report_probe(full, error);
         else rt_report_lost(RT_LOST_FILES);
+        rt_buffer_give(full);
     }
     errno = saved;
 }

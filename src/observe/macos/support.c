@@ -3,11 +3,13 @@
 #include <errno.h>
 #include <libproc.h>
 #include <paths.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <sys/attr.h>
 #include <sys/mman.h>
 #include <sys/proc.h>
 #include <sys/proc_info.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -70,46 +72,93 @@ uint64_t rt_clock_us(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
 }
 
-bool rt_is_running(uint64_t pid) {
+/* 0 if there is no such process. */
+static uint32_t status_of(uint64_t pid) {
     struct proc_bsdshortinfo info;
     int size = (int)sizeof info, saved = errno;
     int n = proc_pidinfo((pid_t)pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size);
-    bool running = n == size ? info.pbsi_status != SZOMB : errno != ESRCH;
+    uint32_t status = n == size ? info.pbsi_status : errno == ESRCH ? 0 : SRUN;
     errno = saved;
-    return running;
+    return status;
 }
 
+bool rt_is_running(uint64_t pid) {
+    uint32_t status = status_of(pid);
+    return status != 0 && status != SZOMB;
+}
+
+bool rt_is_stopped(uint64_t pid) {
+    return status_of(pid) == SSTOP;
+}
+
+bool rt_may_write(uint64_t size) {
+    struct rlimit limit;
+    return getrlimit(RLIMIT_FSIZE, &limit) != 0 || size <= limit.rlim_cur;
+}
+
+/* ---- Buffers ---- */
+
+#define BUFFERS 32
+
+static char buffers[BUFFERS][RT_PATH_SIZE];
+static _Atomic(bool) taken[BUFFERS];
+
+char *rt_buffer_take(void) {
+    for (size_t i = 0; i < BUFFERS; i++) {
+        if (!atomic_exchange(&taken[i], true)) return buffers[i];
+    }
+    void *p = mmap(NULL, RT_PATH_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+}
+
+void rt_buffer_give(char *buffer) {
+    if (!buffer) return;
+    for (size_t i = 0; i < BUFFERS; i++) {
+        if (buffer == buffers[i]) {
+            atomic_store(&taken[i], false);
+            return;
+        }
+    }
+    munmap(buffer, RT_PATH_SIZE);
+}
+
+void rt_buffers_reset(void) {
+    for (size_t i = 0; i < BUFFERS; i++) atomic_store(&taken[i], false);
+}
+
+/* ---- Paths ---- */
+
 /* One system call and no descriptor, unlike getcwd. */
-static bool working_directory(char out[PATH_MAX]) {
+static bool working_directory(char out[RT_PATH_SIZE]) {
     struct {
         uint32_t size;
         attrreference_t name;
-        char text[PATH_MAX];
-    } __attribute__((packed, aligned(4))) answer;
+    } head;
     struct attrlist want = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_FULLPATH, 0, 0, 0, 0};
-    if (getattrlist(".", &want, &answer, sizeof answer, 0) != 0) return false;
-    const char *text = (const char *)&answer.name + answer.name.attr_dataoffset;
-    return strlcpy(out, text, PATH_MAX) < PATH_MAX;
+    if (getattrlist(".", &want, out, RT_PATH_SIZE, 0) != 0) return false;
+    memcpy(&head, out, sizeof head);
+    /* The text is in the same buffer; its place counts from the reference to it. */
+    const char *text = out + sizeof head.size + head.name.attr_dataoffset;
+    memmove(out, text, strlen(text) + 1);
+    return true;
+}
+
+bool rt_path_append(char out[RT_PATH_SIZE], const char *path) {
+    size_t n = strlen(out);
+    if (n >= RT_PATH_SIZE - 1) return false;
+    while (path[0] == '.' && path[1] == '/') {
+        path++;
+        while (*path == '/') path++;
+    }
+    if (strcmp(path, ".") == 0) path = "";
+    if (*path && (n == 0 || out[n - 1] != '/')) out[n++] = '/';
+    return strlcpy(out + n, path, RT_PATH_SIZE - n) < RT_PATH_SIZE - n;
 }
 
 bool rt_absolute(const char *directory, const char *path, char out[RT_PATH_SIZE]) {
-    char base[PATH_MAX];
-    size_t n = 0;
-    if (path[0] != '/') {
-        if (!directory) {
-            if (!working_directory(base)) return false;
-            directory = base;
-        }
-        n = strlcpy(out, directory, RT_PATH_SIZE);
-        if (n >= RT_PATH_SIZE - 1) return false;
-        while (path[0] == '.' && path[1] == '/') {
-            path++;
-            while (*path == '/') path++;
-        }
-        if (strcmp(path, ".") == 0) path = "";
-        if (*path && (n == 0 || out[n - 1] != '/')) out[n++] = '/';
-    }
-    return strlcpy(out + n, path, RT_PATH_SIZE - n) < RT_PATH_SIZE - n;
+    if (path[0] == '/') return strlcpy(out, path, RT_PATH_SIZE) < RT_PATH_SIZE;
+    if (!directory) return working_directory(out) && rt_path_append(out, path);
+    return strlcpy(out, directory, RT_PATH_SIZE) < RT_PATH_SIZE && rt_path_append(out, path);
 }
 
 const char *rt_env_get(char *const *env, const char *name) {
@@ -121,10 +170,15 @@ const char *rt_env_get(char *const *env, const char *name) {
 }
 
 static bool is_program(const char *directory, const char *path) {
-    char full[RT_PATH_SIZE];
     struct stat st;
-    return rt_absolute(directory, path, full) && stat(full, &st) == 0 && S_ISREG(st.st_mode) &&
-           access(full, X_OK) == 0;
+    char *full = NULL;
+    if (directory && path[0] != '/') {
+        full = rt_buffer_take();
+        path = full && rt_absolute(directory, path, full) ? full : "";
+    }
+    bool found = stat(path, &st) == 0 && S_ISREG(st.st_mode) && access(path, X_OK) == 0;
+    rt_buffer_give(full);
+    return found;
 }
 
 bool rt_find_program(const char *directory, const char *path, const char *name,

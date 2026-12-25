@@ -19,6 +19,7 @@
 typedef struct rt_signals {
     struct sigaction before[RT_SIGNALS];
     bool taken[RT_SIGNALS];
+    int queue;
     pid_t witness; /* 0 if there is none */
     int end;       /* closing it ends the witness */
     struct rt_signal_counts *counts;
@@ -31,6 +32,13 @@ void rt_signals_open(rt_signals *s, int queue);
 void rt_signals_close(rt_signals *s);
 
 void rt_signals_pass_on(rt_signals *s, int number, pid_t child);
+
+/*
+ * Stops Runtell because the command has stopped, so that the shell that has started us
+ * notices. Returns when it goes on. A Ctrl+Z that we have not looked at until then is over:
+ * passed on now, it would stop the command again.
+ */
+void rt_signals_stop(rt_signals *s);
 
 /* Making a copy takes a moment. A Ctrl+C in that time is kept for the command. */
 void rt_signals_keep(rt_signals *s, int number);

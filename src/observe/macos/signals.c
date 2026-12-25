@@ -11,14 +11,16 @@
 #include <unistd.h>
 
 /* The kernel signals a group one process after the other; the witness may come last. */
-#define SAME_SIGNAL_US 20000
-#define SAME_SIGNAL_STEP_US 500
+#define SAME_SIGNAL_US 10000
+#define ANSWER_TIMEOUT_US 1000000
+#define STEP_US 200
 
 static const int numbers[RT_SIGNALS] = {SIGHUP,  SIGINT,  SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2,
                                         SIGALRM, SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT};
 
 struct rt_signal_counts {
     _Atomic(unsigned) of[NSIG];
+    _Atomic(unsigned) answers;
 };
 
 static void do_nothing(int number) {
@@ -51,7 +53,10 @@ static void forget_arguments(void) {
     for (int i = 1; i < *_NSGetArgc(); i++) memset(argv[i], 0, strlen(argv[i]));
 }
 
-/* Counts until Runtell has closed its end of the pipe, or is gone. */
+/*
+ * Counts until Runtell has closed its end of the pipe, or is gone. Answers every byte: by
+ * then it has also counted all signals that were waiting for it to run.
+ */
 static void testify(struct rt_signal_counts *counts, int end) {
     sigset_t others;
     char byte;
@@ -61,8 +66,11 @@ static void testify(struct rt_signal_counts *counts, int end) {
     sigfillset(&others);
     for (size_t i = 0; i < RT_SIGNALS; i++) sigdelset(&others, numbers[i]);
     sigprocmask(SIG_SETMASK, &others, NULL);
-    while (read(end, &byte, 1) < 0 && errno == EINTR) continue;
-    _exit(0);
+    for (;;) {
+        ssize_t n = read(end, &byte, 1);
+        if (n == 1) atomic_fetch_add(&counts->answers, 1);
+        else if (n == 0 || errno != EINTR) _exit(0);
+    }
 }
 
 static void start_witness(rt_signals *s) {
@@ -90,6 +98,7 @@ static void start_witness(rt_signals *s) {
         return;
     }
     fcntl(ends[1], F_SETFD, FD_CLOEXEC);
+    fcntl(ends[1], F_SETNOSIGPIPE, 1);
     s->witness = pid;
     s->end = ends[1];
     s->counts = shared;
@@ -103,12 +112,23 @@ static bool witness_has(rt_signals *s, int number) {
     return true;
 }
 
+/* On a busy machine it can take long until the witness runs at all. */
+static void wait_for_witness(rt_signals *s) {
+    unsigned before = atomic_load(&s->counts->answers);
+    if (write(s->end, "", 1) != 1) return;
+    for (int waited = 0; waited < ANSWER_TIMEOUT_US; waited += STEP_US) {
+        if (atomic_load(&s->counts->answers) != before) return;
+        usleep(STEP_US);
+    }
+}
+
 /* ---- For Runtell ---- */
 
 void rt_signals_open(rt_signals *s, int queue) {
     struct sigaction action;
     struct kevent change;
     memset(s, 0, sizeof *s);
+    s->queue = queue;
     sigemptyset(&s->early);
     memset(&action, 0, sizeof action);
     action.sa_handler = do_nothing;
@@ -141,12 +161,28 @@ void rt_signals_close(rt_signals *s) {
 }
 
 void rt_signals_pass_on(rt_signals *s, int number, pid_t child) {
-    for (int waited = 0; waited < SAME_SIGNAL_US; waited += SAME_SIGNAL_STEP_US) {
+    if (s->witness) {
+        for (int waited = 0; waited < SAME_SIGNAL_US; waited += STEP_US) {
+            if (witness_has(s, number)) return;
+            usleep(STEP_US);
+        }
+        wait_for_witness(s);
         if (witness_has(s, number)) return;
-        if (!s->witness) break;
-        usleep(SAME_SIGNAL_STEP_US);
     }
     kill(child, number);
+}
+
+void rt_signals_stop(rt_signals *s) {
+    static const int stops[] = {SIGTSTP, SIGTTIN, SIGTTOU};
+    raise(SIGSTOP);
+    for (size_t i = 0; i < sizeof stops / sizeof *stops; i++) {
+        struct kevent change[2];
+        EV_SET(&change[0], stops[i], EVFILT_SIGNAL, EV_DELETE, 0, 0, 0);
+        EV_SET(&change[1], stops[i], EVFILT_SIGNAL, EV_ADD, 0, 0, 0);
+        if (kevent(s->queue, &change[0], 1, NULL, 0, NULL) == 0) {
+            kevent(s->queue, &change[1], 1, NULL, 0, NULL);
+        }
+    }
 }
 
 void rt_signals_keep(rt_signals *s, int number) {

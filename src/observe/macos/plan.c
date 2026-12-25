@@ -7,7 +7,6 @@
 
 #define LOST_HERE ((unsigned)(RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV))
 #define LOST_ALL (LOST_HERE | RT_LOST_CHILDREN)
-#define MAX_INTERPRETERS 4
 
 typedef struct planner {
     const rt_session *session;
@@ -50,6 +49,11 @@ static void add_all(list *l, char *const *items) {
 static char *join(planner *p, const char *a, const char *b, const char *c, const char *d) {
     const char *parts[] = {a, b, c, d};
     return rt_scratch_join(p->memory, parts, 4);
+}
+
+/* Room for a path, or NULL. Not on the stack, see rt_buffer_take. */
+static char *path_room(planner *p) {
+    return rt_scratch_alloc(p->memory, RT_PATH_SIZE);
 }
 
 /* ---- Our variables ---- */
@@ -108,22 +112,19 @@ static char *const *with_variables_for_copy(planner *p, const char *original) {
 
 /* Looks at a file as the new program would find it. */
 static void inspect(planner *p, const char *path, rt_program *out) {
-    char full[RT_PATH_SIZE];
     if (p->directory && path[0] != '/') {
-        if (rt_absolute(p->directory, path, full)) path = full;
+        char *full = path_room(p);
+        if (full && rt_absolute(p->directory, path, full)) path = full;
     }
     rt_program_inspect(path, p->memory, out);
 }
 
 /* Whether our library loads as soon as this program, or its interpreter, starts. */
 static bool will_load(planner *p, const char *path) {
-    for (int i = 0; i < MAX_INTERPRETERS; i++) {
-        rt_program program;
-        inspect(p, path, &program);
-        if (program.kind != RT_PROGRAM_SCRIPT) return program.kind == RT_PROGRAM_LOADS;
-        path = program.interpreter[0];
-    }
-    return false;
+    rt_program program;
+    inspect(p, path, &program);
+    if (program.kind == RT_PROGRAM_SCRIPT) inspect(p, program.interpreter[0], &program);
+    return program.kind == RT_PROGRAM_LOADS;
 }
 
 /*
@@ -133,10 +134,10 @@ static bool will_load(planner *p, const char *path) {
  */
 static char *const *rewrite_env(planner *p, char *const *argv) {
     const char *path = rt_env_get(p->envp, "PATH");
-    char found[RT_PATH_SIZE];
+    char *found = path_room(p);
     size_t i = 1;
     list out;
-    if (!argv[0]) return NULL;
+    if (!argv[0] || !found) return NULL;
     for (; argv[i] && argv[i][0] == '-'; i++) {
         if (strcmp(argv[i], "-i") == 0 || strcmp(argv[i], "-") == 0) path = NULL;
         else return NULL;
@@ -162,12 +163,11 @@ static char *const *rewrite_env(planner *p, char *const *argv) {
 /* Starts the copy of a system tool in its place. */
 static bool plan_copy(planner *p, const char *original, char *const *argv) {
     const char *source = rt_copy_source(original);
-    char copy[RT_PATH_SIZE];
-    if (!source || !p->session->copy(p->session, source, copy)) return false;
+    char *copy = path_room(p);
+    if (!source || !copy || !p->session->copy(p->session, source, copy)) return false;
     char *const *env = with_variables_for_copy(p, original);
-    const char *path = join(p, copy, "", "", "");
-    if (!env || !path) return false;
-    p->out->path = path;
+    if (!env) return false;
+    p->out->path = copy;
     p->out->argv = argv;
     p->out->envp = env;
     p->out->loads = p->out->changed = true;
@@ -198,12 +198,9 @@ static void plan_blind(planner *p, const char *path, char *const *argv, const rt
 }
 
 static void plan_program(planner *p, const char *path, char *const *argv) {
-    char full[RT_PATH_SIZE];
     rt_program program;
-    for (int i = 0; i < MAX_INTERPRETERS; i++) {
-        inspect(p, path, &program);
-        if (program.kind != RT_PROGRAM_SCRIPT) break;
-
+    inspect(p, path, &program);
+    if (program.kind == RT_PROGRAM_SCRIPT) {
         /* What the kernel does: the words after #!, the script, its arguments. */
         list l;
         if (!list_open(p, &l, program.interpreter_words + length_of(argv) + 1)) return;
@@ -212,10 +209,14 @@ static void plan_program(planner *p, const char *path, char *const *argv) {
         if (argv && argv[0]) add_all(&l, argv + 1);
         path = program.interpreter[0];
         argv = l.items;
+        inspect(p, path, &program);
+        /* The kernel does not accept a script as the interpreter of another one. */
+        if (program.kind == RT_PROGRAM_SCRIPT) return;
     }
     if (program.kind == RT_PROGRAM_BLIND) {
-        const char *kept = rt_absolute(p->directory, path, full) ? full : path;
-        if ((kept = join(p, kept, "", "", ""))) plan_blind(p, kept, argv, &program);
+        char *full = path_room(p);
+        if (full && rt_absolute(p->directory, path, full)) path = full;
+        plan_blind(p, path, argv, &program);
     } else if (program.kind == RT_PROGRAM_LOADS) {
         char *const *env = with_variables(p);
         p->out->starts = true;
@@ -224,8 +225,6 @@ static void plan_program(planner *p, const char *path, char *const *argv) {
             p->out->changed = true;
             p->out->loads = true;
         }
-    } else if (program.kind == RT_PROGRAM_SCRIPT) {
-        p->out->starts = true; /* interpreters of interpreters; let the kernel try */
     }
 }
 
@@ -233,13 +232,12 @@ void rt_plan_start(const rt_session *session, rt_scratch *memory, const char *di
                    const char *path, char *const *argv, char *const *envp, rt_plan *out) {
     static char *const nothing[] = {NULL};
     planner p = {session, memory, directory, envp, out};
-    char full[RT_PATH_SIZE];
+    char *full = path_room(&p);
     memset(out, 0, sizeof *out);
     out->path = path;
     out->argv = argv;
     out->envp = envp;
-    out->program = rt_absolute(directory, path, full) ? join(&p, full, "", "", "") : NULL;
-    if (!out->program) out->program = path;
+    out->program = full && rt_absolute(directory, path, full) ? full : path;
 
     /* Set if the caller is another Runtell: programs can only answer to one of them. */
     bool nested = rt_env_get(envp, RT_ENV_SESSION) != NULL;
