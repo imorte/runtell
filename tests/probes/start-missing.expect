@@ -1,2 +1,4 @@
-# A program that was never started is not a process.
+# A program that was never started is not a process. On Linux posix_spawn forks before it
+# finds that out, and the fork may be reported.
 main runs start-missing
+@linux may any runs start-missing

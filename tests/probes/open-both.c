@@ -1,4 +1,4 @@
-/* Opens files for reading and writing at once, which is two events each. */
+/* Opens files for reading and writing at once, which is a write and then a read each. */
 #include "probe.h"
 
 int main(void) {

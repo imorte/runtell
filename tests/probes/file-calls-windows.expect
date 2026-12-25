@@ -3,6 +3,7 @@ given file attributes.txt
 given file get-attributes.txt
 given file move.txt
 given file copy-from.txt
+given file link-from.txt
 given file delete-ansi.txt
 given directory sub
 given file sub/backslashes.txt
@@ -11,8 +12,8 @@ given file sub/long-form.txt
 main runs file-calls-windows
 main read ok read.txt
 main write ok write.txt
-main read ok both.txt
 main write ok both.txt
+then main read ok both.txt
 main write ok append.txt
 main probe ok attributes.txt
 main write ok gone-after-close.txt
@@ -22,6 +23,7 @@ main probe missing missing.txt
 main rename ok move.txt -> moved.txt
 main read ok copy-from.txt
 main write ok copy-to.txt
+main write ok link-to.txt
 main delete ok delete-ansi.txt
 main read ok sub/backslashes.txt
 main read ok sub/slashes.txt
@@ -29,3 +31,5 @@ main read ok sub/long-form.txt
 # CopyFile looks at both files before copying.
 may main probe ? copy-from.txt
 may main probe ? copy-to.txt
+# CreateHardLink opens the old name to link it.
+may main probe ok link-from.txt

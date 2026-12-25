@@ -36,6 +36,7 @@
  *   @linux, @macos, @windows, @unix: only on this system
  *
  * Paths are relative to the working directory or start with ~/, $TMP/ or $BIN/.
+ * In arguments, $PROJECT, ~/ and $TMP stand for these directories as well.
  * Programs are names of probes, or ? for any program. ? also stands for any
  * operation or result, a * at the end of a path for any rest, and {0-9} repeats the
  * statement for every number, the same one if the same range is there twice. Names in
@@ -363,6 +364,16 @@ static size_t labelled(const char *label) {
     return NONE;
 }
 
+static void check_arguments_are_clean(const char *const *argv) {
+    for (size_t i = 0; argv && argv[i]; i++) {
+        for (int r = 0; r < ROOT_BIN; r++) {
+            if (!root_directory[r] || !strstr(argv[i], root_directory[r])) continue;
+            problem("path not shortened:");
+            printf("%s in the arguments\n", argv[i]);
+        }
+    }
+}
+
 static void check_header(void) {
     const rt_header *h = &record.header;
     if (strcmp(h->os, clean_os) != 0) {
@@ -373,6 +384,7 @@ static void check_header(void) {
         problem("wrong header:");
         printf("arch is %s\n", h->arch);
     }
+    check_arguments_are_clean(h->argv);
     if (strcmp(h->cwd, "$PROJECT") != 0) {
         problem("wrong header:");
         printf("cwd is %s, not $PROJECT\n", h->cwd);
@@ -507,6 +519,7 @@ static void read_events(void) {
                 }
             }
             s->path = read_path(e->u.process.path, &s->forbidden);
+            if (clean_os) check_arguments_are_clean(e->u.process.argv);
             s->process = p;
             if (processes[p].start == i && e->u.process.parent == 0) {
                 if (labelled("main") == NONE) processes[p].label = "main";
@@ -645,6 +658,41 @@ static int64_t read_number(word w, int line) {
     return n;
 }
 
+/*
+ * An argument as the record must have it. Raw events hold the real directories; in a
+ * record of runtell they are replaced, inside arguments too.
+ */
+static const char *read_argument(word w) {
+    static const struct {
+        const char *name;
+        root root;
+    } names[] = {{"$PROJECT", ROOT_WORK}, {"$TMP", ROOT_TMP}, {"~", ROOT_HOME}};
+    if (w.quoted || clean_os) return w.text;
+    size_t size = strlen(w.text) + 1;
+    for (int r = 0; r < ROOT_OTHER; r++) {
+        if (root_directory[r]) size += 2 * strlen(root_directory[r]);
+    }
+    char *out = allocate(size, 1);
+    size_t n = 0;
+    for (const char *p = w.text; *p;) {
+        const char *directory = NULL;
+        for (size_t i = 0; i < sizeof names / sizeof *names && !directory; i++) {
+            size_t length = strlen(names[i].name);
+            if (strncmp(p, names[i].name, length) != 0 || p[length] != '/') continue;
+            directory = root_directory[names[i].root];
+            if (directory) p += length;
+        }
+        if (!directory) {
+            out[n++] = *p++;
+            continue;
+        }
+        if (n + strlen(directory) + strlen(p) >= size) die("too many directories in %s", w.text);
+        memcpy(out + n, directory, strlen(directory));
+        n += strlen(directory);
+    }
+    return out;
+}
+
 /* Reads "<program> [argv|needs-argv <arguments>]". */
 static word *read_program(word *w, statement *s) {
     if (!w->text) bad(s->line, "a program is missing");
@@ -656,7 +704,7 @@ static word *read_program(word *w, statement *s) {
         w++;
         while (w[count].text) count++;
         const char **argv = allocate(count + 1, sizeof *argv);
-        for (size_t i = 0; i < count; i++) argv[i] = w[i].text;
+        for (size_t i = 0; i < count; i++) argv[i] = read_argument(w[i]);
         s->argv = argv;
         w += count;
     }
@@ -847,7 +895,10 @@ static bool same_arguments(const char *const *wanted, const char *const *got) {
     size_t i = 0;
     if (!got || !got[0]) return false;
     for (got++; wanted[i] && got[i]; i++) {
-        if (strcmp(wanted[i], got[i]) != 0) return false;
+        if (strcmp(wanted[i], got[i]) == 0) continue;
+        /* Only a path may differ, in the kind of slashes and the case of letters. */
+        if (clean_os || !ON_WINDOWS || !strchr(wanted[i], '/')) return false;
+        if (!same_text(wanted[i], with_slashes(got[i]))) return false;
     }
     return !wanted[i] && !got[i];
 }

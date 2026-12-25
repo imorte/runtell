@@ -11,13 +11,14 @@ given file sub/roundabout.txt
 given file lstat.txt
 given file access.txt
 given file remove.txt
+given file link-from.txt
 given file copy-from.txt
 given directory scandir
 main runs file-calls-unix
 main read ok open-read.txt
 main write ok open-write.txt
-main read ok open-both.txt
 main write ok open-both.txt
+then main read ok open-both.txt
 main write ok creat.txt
 main read ok freopen.txt
 main read ok sub/openat-read.txt
@@ -33,11 +34,13 @@ main probe ok lstat.txt
 main probe ok access.txt
 main probe missing access-missing.txt
 main delete ok remove.txt
+# A hard link creates the new name and leaves the old one alone.
+main write ok link-to.txt
 main list ok scandir
 main read ok sub/roundabout.txt
-main read ok $TMP/probe-*
 main write ok $TMP/probe-*
-main delete ok $TMP/probe-*
+then main read ok $TMP/probe-*
+then main delete ok $TMP/probe-*
 @macos main read ok copy-from.txt
 @macos main write ok copy-to.txt
 # Opened without reading its entries: the format does not say what that is.

@@ -45,10 +45,12 @@ function(add_e2e_test name level)
     FIXTURES_REQUIRED "${arg_FIXTURES}")
 endfunction()
 
+set(arguments_of_fork one "two words")
+
 foreach(probe IN LISTS PROBES)
   foreach(level alone observe runtell)
     add_e2e_test(${probe} ${level} TIMEOUT 60 LABELS probe
-      COMMAND ${probe_dir}/${probe}${CMAKE_EXECUTABLE_SUFFIX}
+      COMMAND ${probe_dir}/${probe}${CMAKE_EXECUTABLE_SUFFIX} ${arguments_of_${probe}}
       EXPECT ${PROJECT_SOURCE_DIR}/tests/probes/${probe}.expect)
   endforeach()
 endforeach()

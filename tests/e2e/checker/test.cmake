@@ -150,6 +150,25 @@ spoil(clean header-arch "wrong header:        arch is amd64" "x86_64" "amd64")
 spoil(clean header-started "wrong header:        started is" "09:00:00Z" "09:00:00")
 spoil(clean header-cwd "wrong header:        cwd is /" "\"cwd\":\"$PROJECT\"" "\"cwd\":\"/\"")
 
+spoil(clean argument "path not shortened:  /w/dir/x in the arguments" "\"two words\"" "\"/w/dir/x\"")
+spoil(clean header-argument "path not shortened:  --file=/h/dir/x in the arguments"
+  "\"argv\":[\"/bin/dir/parent\"]}NEWLINE{\"type\":\"process\",\"proc\":1"
+  "\"argv\":[\"x\",\"--file=/h/dir/x\"]}NEWLINE{\"type\":\"process\",\"proc\":1")
+
+# Directories in arguments: real ones in raw events, short names in a record of runtell.
+file(WRITE ${ROOT}/arguments.expect "others allowed
+main runs parent
+main starts child child needs-argv $PROJECT/a ~/b --c=$TMP/c
+child exits 3
+")
+string(REPLACE "\"two words\",\"3\"" "\"/w/dir/a\",\"/h/dir/b\",\"--c=/t/dir/c\"" text "${raw}")
+finish("${text}" 0 text)
+check(arguments-raw 0 "" ${ROOT}/arguments.expect "${text}" ${options})
+string(REPLACE "\"two words\",\"3\"" "\"$PROJECT/a\",\"~/b\",\"--c=$TMP/c\"" text "${clean}")
+finish("${text}" 0 text)
+check(arguments-clean 0 "" ${ROOT}/arguments.expect "${text}" --clean linux ${options})
+check(arguments-mixed 1 "wrong arguments:" ${ROOT}/arguments.expect "${good_raw}" ${options})
+
 finish("${raw}" 3 text)
 check(wrong-end 1 "wrong last line:     code 3" ${here}/example.expect "${text}" ${options})
 string(REPLACE "@END@" "" text "${raw}")

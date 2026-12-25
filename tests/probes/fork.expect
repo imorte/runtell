@@ -1,8 +1,7 @@
-# The format says every event belongs to a process and a process has a parent, so the
-# child must be introduced even though no other program was started.
-main runs fork
+# The child is a process of its own that runs the same program with the same arguments.
+main runs fork needs-argv one "two words"
 main write ok before.txt
-then main starts child fork
+then main starts child fork needs-argv one "two words"
 then child write ok child.txt
 then child exits 6
 then main write ok after.txt

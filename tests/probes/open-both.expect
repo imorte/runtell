@@ -1,6 +1,6 @@
 given file old.txt
 main runs open-both
-main read ok old.txt
 main write ok old.txt
+then main read ok old.txt
+then main write ok new.txt
 then main read ok new.txt
-main write ok new.txt

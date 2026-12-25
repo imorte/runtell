@@ -1,4 +1,4 @@
-/* Forks. The child stays the same program and writes its own file. */
+/* Gets two arguments and forks. The child stays the same program and writes its own file. */
 #include "probe.h"
 
 #include <sys/wait.h>

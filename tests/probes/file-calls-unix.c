@@ -56,6 +56,7 @@ int main(void) {
     CHECK(access("access.txt", F_OK) == 0);
     CHECK(access("access-missing.txt", F_OK) != 0);
     CHECK(remove("remove.txt") == 0);
+    CHECK(link("link-from.txt", "link-to.txt") == 0);
     CHECK(scandir("scandir", &entries, count, alphasort) == 2);
     free(entries[0]);
     free(entries[1]);

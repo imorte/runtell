@@ -31,6 +31,7 @@ int main(void) {
     CHECK(GetFileAttributesW(L"missing.txt") == INVALID_FILE_ATTRIBUTES);
     CHECK(MoveFileW(L"move.txt", L"moved.txt"));
     CHECK(CopyFileW(L"copy-from.txt", L"copy-to.txt", TRUE));
+    CHECK(CreateHardLinkW(L"link-to.txt", L"link-from.txt", NULL));
     CHECK(DeleteFileA("delete-ansi.txt"));
 
     /* Absolute paths written in different ways. The drive letter is made lower case. */

@@ -4,7 +4,7 @@
 set(probes
   append-file arguments change-directory check-path clean-environment delete denied
   home-and-tmp list-directory load-library make-directory many-files odd-names open-both
-  output read-file read-input read-missing rename start-child start-failing
+  output path-arguments read-file read-input read-missing rename start-child start-failing
   start-grandchild start-missing start-shell take-turns threads write-file)
 if(WIN32)
   list(APPEND probes file-calls-windows start-calls-windows)
