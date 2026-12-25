@@ -1,0 +1,4 @@
+EXPORTS
+    ; Detours demands this one as number 1. rundll32 calls it, see inject.c.
+    DetourFinishHelperProcess @1 NONAME
+    rt_inject @2 NONAME

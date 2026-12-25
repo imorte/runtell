@@ -1,0 +1,65 @@
+/* Shared by the parts of the library that is loaded into observed programs. */
+#ifndef RUNTELL_LIBRARY_H
+#define RUNTELL_LIBRARY_H
+
+#include "child.h"
+#include "log.h"
+#include "nt.h"
+
+/* Under this name Detours stores an rt_payload in a process. */
+extern const GUID RT_PAYLOAD_GUID;
+
+/* Given to every process that this one starts. */
+extern rt_payload rt_settings;
+
+/*
+ * What the current thread is doing, in a slot of its own. A plain thread local
+ * variable would not do: it is not there yet when a new thread makes its first calls.
+ */
+extern DWORD rt_thread_slot;
+
+/* Another slot: the new path while MoveFile runs in this thread. */
+extern DWORD rt_move_slot;
+
+#define RT_QUIET 1u    /* our own code is running: report nothing at all */
+#define RT_CREATING 2u /* a process is being created: do not report it twice */
+
+static inline bool rt_thread_is(uintptr_t flags) {
+    return ((uintptr_t)NtCurrentTeb()->TlsSlots[rt_thread_slot] & flags) != 0;
+}
+/* Returns the old flags, to be put back with rt_thread_leave. */
+static inline void *rt_thread_enter(uintptr_t flags) {
+    void **slot = &NtCurrentTeb()->TlsSlots[rt_thread_slot], *old = *slot;
+    *slot = (void *)((uintptr_t)old | flags);
+    return old;
+}
+static inline void rt_thread_leave(void *old) {
+    NtCurrentTeb()->TlsSlots[rt_thread_slot] = old;
+}
+static inline bool rt_quiet(void) {
+    return rt_thread_is(RT_QUIET);
+}
+
+/* These add their hooks to the current Detours transaction. */
+LONG rt_files_attach(void);
+LONG rt_processes_attach(void);
+
+/* Reports the libraries that are loaded already and, from now on, every other one. */
+void rt_modules_start(HINSTANCE self);
+
+/* Called for every library that appears: advapi32.dll has functions to hook. */
+void rt_processes_found_module(HMODULE module, const UNICODE_STRING *name);
+
+/* `time` is from rt_log_now. `to` is NULL except for RT_FILE_RENAME. */
+void rt_file_event(uint64_t time, rt_file_op op, rt_result result, const char *path,
+                   const char *to);
+rt_result rt_result_from(NTSTATUS status);
+
+/* Called once when the library is loaded, before the first injection. */
+void rt_inject_load(void);
+int rt_inject(HANDLE process, DWORD pid, const rt_payload *payload);
+#ifdef _WIN64
+bool rt_import_into_32(HANDLE process, const char *library);
+#endif
+
+#endif
