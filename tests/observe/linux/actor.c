@@ -178,9 +178,11 @@ static int deep(void) {
     return 0;
 }
 
-static void write_line(const char *path, const char *line) {
+static int write_line(const char *path, const char *line) {
     FILE *f = fopen(path, "w");
-    check(f && fputs(line, f) >= 0 && fclose(f) == 0, path);
+    int ok = f && fputs(line, f) >= 0;
+    if (f && fclose(f) != 0) ok = 0;
+    return ok;
 }
 
 /* Gets a root directory of its own, in which only the scene is the same as outside. */
@@ -192,10 +194,10 @@ static int own_root(void) {
     if (user) {
         char line[32];
         snprintf(line, sizeof line, "0 %d 1", (int)user);
-        write_line("/proc/self/uid_map", line);
-        write_line("/proc/self/setgroups", "deny");
+        if (!write_line("/proc/self/uid_map", line)) return 77; /* some systems forbid it */
+        check(write_line("/proc/self/setgroups", "deny"), "setgroups");
         snprintf(line, sizeof line, "0 %d 1", (int)group);
-        write_line("/proc/self/gid_map", line);
+        check(write_line("/proc/self/gid_map", line), "gid_map");
     }
     if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) return 77;
     check(mkdir("root", 0755) == 0 && mkdir("same", 0755) == 0, "mkdir");
