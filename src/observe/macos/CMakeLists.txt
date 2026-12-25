@@ -46,6 +46,11 @@ add_library(runtell_library SHARED
   support.c
   ../common/segment_write.c)
 target_link_libraries(runtell_library PRIVATE runtell_injected)
+# Private functions that this SDK may not know, and that an older macOS may not have.
+foreach(name creat$NOCANCEL openat_dprotected_np guarded_open_np guarded_open_dprotected_np
+    openat_authenticated_np openbyid_np rename_ext)
+  target_link_options(runtell_library PRIVATE "LINKER:-U,_${name}")
+endforeach()
 set_target_properties(runtell_library PROPERTIES
   OUTPUT_NAME runtell-observe
   PREFIX ""
