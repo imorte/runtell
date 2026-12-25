@@ -214,7 +214,7 @@ static bool try_out(const char *copy, const char *session_dir, const char *libra
     snprintf(trial, sizeof trial, "%s/" RT_COPY_DIRECTORY "/%s.trial", session_dir, name);
     if (mkdir(trial, 0700) != 0) return false;
     snprintf(insert, sizeof insert, RT_ENV_INSERT "=%s", library);
-    snprintf(session, sizeof session, RT_ENV_SESSION "=0:%s", trial);
+    snprintf(session, sizeof session, RT_ENV_SESSION "=0:0:%s", trial);
     char *argv[] = {(char *)(uintptr_t)name, (char *)(uintptr_t) "--version", NULL};
     char *env[] = {insert, session, NULL};
     if (posix_spawn_file_actions_init(&actions) != 0) return false;

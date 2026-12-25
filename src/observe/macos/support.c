@@ -1,9 +1,13 @@
 #include "support.h"
 
+#include <errno.h>
+#include <libproc.h>
 #include <paths.h>
 #include <string.h>
 #include <sys/attr.h>
 #include <sys/mman.h>
+#include <sys/proc.h>
+#include <sys/proc_info.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -64,6 +68,15 @@ void rt_path_join(char out[RT_PATH_SIZE], const char *a, const char *b, const ch
 
 uint64_t rt_clock_us(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
+}
+
+bool rt_is_running(uint64_t pid) {
+    struct proc_bsdshortinfo info;
+    int size = (int)sizeof info, saved = errno;
+    int n = proc_pidinfo((pid_t)pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size);
+    bool running = n == size ? info.pbsi_status != SZOMB : errno != ESRCH;
+    errno = saved;
+    return running;
 }
 
 /* One system call and no descriptor, unlike getcwd. */

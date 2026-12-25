@@ -19,6 +19,7 @@ typedef struct rt_session {
     const char *library;
     const char *directory; /* for segments */
     uint64_t self;         /* process id of whoever is asking */
+    uint64_t runtell;      /* and of Runtell */
     bool reachable;        /* false if new programs could not use these paths */
 
     /* Provides the copy of a system tool, see copy.h. False if there is none. */

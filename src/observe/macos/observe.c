@@ -51,7 +51,7 @@ typedef struct run {
 /* Programs under observation have to ask for this, see requests.h. */
 static bool make_copy(const rt_session *session, const char *source, char out[RT_PATH_SIZE]) {
     return rt_copy_make(session->directory, session->library, source) &&
-           rt_copy_request(session->directory, source, out);
+           rt_copy_request(session->directory, session->runtell, source, out);
 }
 
 /* Programs run in other directories, so the paths they get must be absolute. */
@@ -74,7 +74,7 @@ static rt_status find_library(run *r, const rt_run_options *options, rt_error *e
     }
     r->session.library = r->library;
     r->session.directory = r->directory;
-    r->session.self = (uint64_t)getpid();
+    r->session.self = r->session.runtell = (uint64_t)getpid();
     r->session.reachable = true;
     r->session.copy = make_copy;
     return RT_OK;

@@ -38,6 +38,9 @@ char *rt_number_text(uint64_t number, char out[24]); /* returns `out` */
 
 uint64_t rt_clock_us(void); /* the same clock in every process */
 
+/* False if the process has ended, also if nobody has waited for it yet. */
+bool rt_is_running(uint64_t pid);
+
 /* The three parts one after the other, cut if they are too long. */
 void rt_path_join(char out[RT_PATH_SIZE], const char *a, const char *b, const char *c);
 

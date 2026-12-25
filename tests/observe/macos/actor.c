@@ -26,6 +26,7 @@
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
+#include <time.h>
 #include <unistd.h>
 #include <utime.h>
 
@@ -535,6 +536,27 @@ static int do_outlive(void) {
     return 0;
 }
 
+/* Starts a shell whenever it is told to. That must not take longer than usual. */
+static int do_leftover(void) {
+    touch("ready");
+    for (int i = 1; i <= 2; i++) {
+        char name[20];
+        struct stat st;
+        snprintf(name, sizeof name, "go-%d", i);
+        for (int k = 0; k < 10000 && stat(name, &st) != 0; k++) usleep(1000);
+        uint64_t before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        int status = system("exit 5");
+        uint64_t took = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - before;
+        FILE *f = fopen("done.new", "w");
+        if (!f) return 1;
+        fprintf(f, "code %d, soon %d\n", WEXITSTATUS(status), took < 2000000000);
+        fclose(f);
+        snprintf(name, sizeof name, "done-%d", i);
+        rename("done.new", name);
+    }
+    return 0;
+}
+
 static int do_background(void) {
     if (fork() == 0) {
         close(1);
@@ -612,6 +634,7 @@ int main(int argc, char **argv) {
     if (strcmp(what, "no-descriptors") == 0) return do_no_descriptors();
     if (strcmp(what, "outlive") == 0) return do_outlive();
     if (strcmp(what, "background") == 0) return do_background();
+    if (strcmp(what, "leftover") == 0) return do_leftover();
     if (strcmp(what, "wait-for-signal") == 0) return do_wait_for_signal();
     if (strcmp(what, "count-signal") == 0) return do_count_signal(atoi(argv[2]));
     if (strcmp(what, "syscall") == 0) return do_syscall();

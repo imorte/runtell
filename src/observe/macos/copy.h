@@ -22,9 +22,11 @@ const char *rt_copy_name(const char *source);
 
 /*
  * For programs: where the copy is, after asking Runtell to make it if necessary. False
- * if there is none. Only uses system calls.
+ * if there is none. `runtell` is its process id: programs can outlive it, and the
+ * directory as well, and must not wait then. Only uses system calls.
  */
-bool rt_copy_request(const char *session_dir, const char *source, char out[RT_PATH_SIZE]);
+bool rt_copy_request(const char *session_dir, uint64_t runtell, const char *source,
+                     char out[RT_PATH_SIZE]);
 
 /* For Runtell: makes the copy and tries it out. False if it does not work here. */
 bool rt_copy_make(const char *session_dir, const char *library, const char *source);

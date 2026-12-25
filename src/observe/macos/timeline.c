@@ -1,12 +1,10 @@
 #include "timeline.h"
 #include "channel.h"
 #include "segment.h"
+#include "support.h"
 
-#include <libproc.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/proc.h>
-#include <sys/proc_info.h>
 
 #define NONE SIZE_MAX
 #define BUCKETS 4096
@@ -282,11 +280,7 @@ void rt_timeline_add(void *context, const rt_event *event) {
 }
 
 static bool is_running(const process *p) {
-    struct proc_bsdshortinfo info;
-    int size = (int)sizeof info;
-    return !p->ended &&
-           proc_pidinfo((pid_t)p->pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size &&
-           info.pbsi_status != SZOMB;
+    return !p->ended && rt_is_running(p->pid);
 }
 
 bool rt_timeline_running(const rt_timeline *t) {

@@ -26,6 +26,7 @@ static struct {
     _Atomic(unsigned) lost;     /* what has been reported so far */
     pthread_key_t quiet;        /* unlike __thread it never allocates */
     uint64_t nearest;
+    uint64_t runtell;
     char library[PATH_MAX];
     char directory[PATH_MAX];
     char program[RT_PATH_SIZE];
@@ -159,7 +160,7 @@ void rt_report_lost(unsigned lost) {
 }
 
 static bool ask_for_copy(const rt_session *session, const char *source, char out[RT_PATH_SIZE]) {
-    return rt_copy_request(session->directory, source, out);
+    return rt_copy_request(session->directory, session->runtell, source, out);
 }
 
 bool rt_current_session(rt_session *out) {
@@ -168,6 +169,7 @@ bool rt_current_session(rt_session *out) {
     out->library = state.library;
     out->directory = state.directory;
     out->self = (uint64_t)atomic_load(&state.pid);
+    out->runtell = state.runtell;
     out->copy = ask_for_copy;
     /* A sandbox can keep them out of reach. */
     out->reachable = access(state.directory, W_OK) == 0 && access(state.library, R_OK) == 0;
@@ -251,6 +253,8 @@ static bool read_session(char *const *env) {
     Dl_info info;
     if (!value) return false;
     state.nearest = strtoull(value, &end, 10) & (((uint64_t)1 << RT_PID_BITS) - 1);
+    if (*end != ':') return false;
+    state.runtell = strtoull(end + 1, &end, 10);
     if (*end != ':' || end[1] != '/') return false;
     if (strlcpy(state.directory, end + 1, PATH_MAX) >= PATH_MAX) return false;
     if (!dladdr(&this_image, &info) || !info.dli_fname) return false;

@@ -48,7 +48,7 @@ foreach(name
     shell-options signal-to-shell env
     signed architectures
     sandbox close-all threads no-descriptors outlive background background-shell
-    wrecked-session signals alone stop terminal
+    wrecked-session killed signals alone stop terminal
     npm git python)
   add_test(NAME macos-${name} COMMAND test_macos_observe $<TARGET_FILE:observe>
     ${RUNTELL_LIBRARY_DIR} ${programs} ${CMAKE_CURRENT_BINARY_DIR}/work ${name})

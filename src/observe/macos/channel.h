@@ -15,7 +15,10 @@
  * program starts, and system programs drop everything that starts with DYLD_.
  */
 #define RT_ENV_INSERT "DYLD_INSERT_LIBRARIES"
-/* "<process id>:<session directory>": who has set it, and where segments go. */
+/*
+ * "<process id>:<process id of Runtell>:<session directory>": who has set it, who answers
+ * requests, and where segments go.
+ */
 #define RT_ENV_SESSION "DYLD_RUNTELL"
 /* For a copy, see copy.h: the path of the original. */
 #define RT_ENV_PROGRAM "DYLD_RUNTELL_PROGRAM"

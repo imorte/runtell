@@ -42,7 +42,8 @@ const char *rt_copy_source_named(const char *name) {
     return NULL;
 }
 
-bool rt_copy_request(const char *session_dir, const char *source, char out[RT_PATH_SIZE]) {
+bool rt_copy_request(const char *session_dir, uint64_t runtell, const char *source,
+                     char out[RT_PATH_SIZE]) {
     char failed[RT_PATH_SIZE], request[RT_PATH_SIZE];
     const char *name = rt_copy_name(source);
     rt_path_join(out, session_dir, "/" RT_COPY_DIRECTORY "/", name);
@@ -50,12 +51,15 @@ bool rt_copy_request(const char *session_dir, const char *source, char out[RT_PA
     rt_path_join(failed, out, RT_COPY_FAILED, "");
     if (access(failed, F_OK) == 0) return false;
 
+    if (!rt_is_running(runtell)) return false;
+
     /* Runtell removes the request when it is done. */
     rt_path_join(request, session_dir, "/" RT_REQUEST_DIRECTORY "/", name);
     if (mkdir(request, 0700) != 0 && errno != EEXIST) return false;
     uint64_t limit = rt_clock_us() + REQUEST_TIMEOUT_US;
     while (access(request, F_OK) == 0) {
-        if (rt_clock_us() > limit) { /* nobody is there; do not wait again */
+        if (!rt_is_running(runtell)) return false;
+        if (rt_clock_us() > limit) { /* no answer; do not wait again */
             mkdir(failed, 0700);
             return false;
         }

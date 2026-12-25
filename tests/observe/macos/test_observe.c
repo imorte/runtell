@@ -919,7 +919,7 @@ static void test_outlive(void) {
     char insert[PATH_MAX + 100], session[PATH_MAX + 100];
     prepare_directory();
     snprintf(insert, sizeof insert, "%s/runtell-observe.dylib", library_dir);
-    snprintf(session, sizeof session, "1:%s", session_dir);
+    snprintf(session, sizeof session, "1:1:%s", session_dir);
     setenv("DYLD_INSERT_LIBRARIES", insert, 1);
     setenv("DYLD_RUNTELL", session, 1);
     const char *command[] = {actor, "outlive", NULL};
@@ -990,6 +990,31 @@ static void show_session(void) {
                 entry->d_name);
     }
     if (d) closedir(d);
+}
+
+/*
+ * Runtell was killed. What it has started goes on, and nobody answers any more. The next
+ * run of Runtell deletes the session.
+ */
+static void test_killed(void) {
+    const char *command[] = {actor, "leftover", NULL};
+    prepare_directory();
+    pid_t pid = start_observed(command);
+    wait_for_file("ready");
+    kill(pid, SIGKILL);
+    finish(pid);
+    write_file(run_dir, "go-1", "", 0644);
+    wait_for_file("done-1");
+    clear_directory(session_dir);
+    write_file(run_dir, "go-2", "", 0644);
+    wait_for_file("done-2");
+    for (int i = 1; i <= 2; i++) {
+        char name[20];
+        snprintf(name, sizeof name, "done-%d", i);
+        char *text = read_file(run_dir, name);
+        if (strcmp(text, "code 5, soon 1\n") != 0) fail("%s: %s", name, text);
+        free(text);
+    }
 }
 
 /* Once the command has started, nothing may keep Runtell from telling how it ended. */
@@ -1179,6 +1204,7 @@ static const struct {
     {"background", test_background},
     {"background-shell", test_background_shell},
     {"wrecked-session", test_wrecked_session},
+    {"killed", test_killed},
     {"signals", test_signals},
     {"alone", test_alone},
     {"stop", test_stop},

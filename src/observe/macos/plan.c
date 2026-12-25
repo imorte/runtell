@@ -59,11 +59,13 @@ static bool is_variable(const char *entry, const char *name) {
     return strncmp(entry, name, n) == 0 && entry[n] == '=';
 }
 
-/* NAME=<process id>:<directory>, or NULL. */
+/* See channel.h. NULL if there is no memory. */
 static char *session_variable(planner *p) {
-    char pid[24];
-    char *start = join(p, RT_ENV_SESSION "=", rt_number_text(p->session->self, pid), ":", "");
-    return start ? join(p, start, p->session->directory, "", "") : NULL;
+    char self[24], runtell[24];
+    rt_number_text(p->session->self, self);
+    rt_number_text(p->session->runtell, runtell);
+    char *start = join(p, RT_ENV_SESSION "=", self, ":", runtell);
+    return start ? join(p, start, ":", p->session->directory, "") : NULL;
 }
 
 /* The caller's environment plus our variables, or NULL. */
