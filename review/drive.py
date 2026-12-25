@@ -553,7 +553,135 @@ def real():
     print("screenshot", (d / "s.png").exists())
 
 
-ALL = [quoting, fuzz, lookup, policies, variants, native, inside, loading, paths, disturbed, temporary, left_over,
+def left_processes(name):
+    time.sleep(4)
+    script = ("Get-Process " + name + " -ErrorAction SilentlyContinue | ForEach-Object { "
+              "$_.Threads | ForEach-Object { \"$($_.ThreadState) $($_.WaitReason)\" } } | Group-Object | "
+              "ForEach-Object { \"$($_.Count) threads: $($_.Name)\" }")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True)
+    n = subprocess.run(["tasklist", "/fi", f"imagename eq {name}.exe", "/nh"], capture_output=True,
+                       text=True).stdout.count(name + ".exe")
+    subprocess.run(["taskkill", "/f", "/im", name + ".exe"], capture_output=True)
+    return f"{n} left after 4 s; {r.stdout.strip().splitlines()}"
+
+
+def orphans():
+    "a program ends while one of its threads is starting another program"
+    d = fresh("orphans")
+    (d / "spawn.py").write_text(
+        "import os, subprocess, sys, threading, time\n"
+        "def f():\n    while True: subprocess.Popen([sys.argv[1], 'exit', '0'], stdout=sys.stdout)\n"
+        "for _ in range(4): threading.Thread(target=f, daemon=True).start()\n"
+        "time.sleep(float(sys.argv[2]))\nos._exit(7)\n")
+    for prefix in ("", f'"{RUNTELL}" -- ', "", f'"{RUNTELL}" -- '):
+        which = "with" if prefix else "without"
+        for i in range(60):
+            launch(f'{prefix}"{RV}" churn {i % 40}', d, 30)
+        print("threads in C,", which, "60 runs:", left_processes("rv"))
+        for i in range(40):
+            launch(f'{prefix}"{sys.executable}" spawn.py "{RV}" {0.05 + i / 400}', d, 30)
+        print("threads in Python,", which, "40 runs:", left_processes("rv"))
+    for prefix in ([], [RUNTELL, "-o", str(d / "o.rec"), "--"]):
+        hangs = 0
+        for i in range(20):
+            p = subprocess.Popen(prefix + [sys.executable, "spawn.py", RV, str(0.05 + i / 400)], cwd=d,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            try:
+                p.communicate(timeout=8)
+            except subprocess.TimeoutExpired:
+                hangs += 1
+                if hangs == 1 and prefix:
+                    print("gaps", gaps(read(d / "o.rec")))
+                subprocess.run(["taskkill", "/f", "/im", "rv.exe"], capture_output=True)
+                p.communicate()
+        print("reading its output through a pipe,", "with" if prefix else "without",
+              f"- {hangs} of 20 never end")
+
+
+def policy_gaps():
+    "which children are seen, and is there a gap for the others"
+    same, r = compare("policies", f'"{RV}" policies', timeout=300, quiet=True)
+    names, seen, gap = {}, set(), {}
+    for e in r:
+        if e["type"] == "process" and e.get("argv") and len(e["argv"]) > 2 and "policy-" in e["argv"][2]:
+            names[e["proc"]] = int(re.search(r"policy-(\d+)", e["argv"][2]).group(1))
+        if e["type"] == "file" and "policy-" in e["path"]:
+            seen.add(names.get(e["proc"]))
+        if e["type"] == "gap":
+            gap[names.get(e["proc"])] = e["reason"]
+    print("written files seen:", sorted(seen, key=str))
+    print("gaps:", gap)
+    print("neither:", [n for n in names.values() if n not in seen and n not in gap])
+
+
+def exploit_protection():
+    "settings of Windows for one program, by its name"
+    d = fresh("exploit")
+    for exe, source in {"rvm.exe": "v-plain.exe", "rvm32.exe": "rv32.exe"}.items():
+        shutil.copy(BIN / source, d / exe)
+        for m in ("EnableExportAddressFilter", "EnableExportAddressFilterPlus", "EnableImportAddressFilter",
+                  "EnableRopStackPivot", "EnableRopCallerCheck", "EnableRopSimExec", "SEHOP",
+                  "EnforceModuleDependencySigning", "DisallowChildProcessCreation", "StrictHandle",
+                  "RequireInfo", "BlockDynamicCode", "BlockRemoteImageLoads", "StrictCFG"):
+            r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                f"Set-ProcessMitigation -Name {exe} -Enable {m}"], capture_output=True, text=True)
+            if r.returncode or r.stderr:
+                print(m, "cannot be set:", clean(r.stderr)[:100].splitlines()[:1])
+                continue
+            compare(f"{exe} {m}", f'"{d}\\{exe}" touch x.txt 5')
+            subprocess.run(["powershell", "-NoProfile", "-Command",
+                            f"Set-ProcessMitigation -Name {exe} -Remove"], capture_output=True)
+        key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options" + "\\" + exe
+        subprocess.run(["reg", "add", key, "/v", "GlobalFlag", "/t", "REG_SZ", "/d", "0x02000000", "/f"],
+                       capture_output=True)
+        subprocess.run(["reg", "add", key, "/v", "PageHeapFlags", "/t", "REG_SZ", "/d", "0x3", "/f"],
+                       capture_output=True)
+        compare(f"{exe} page heap", f'"{d}\\{exe}" touch x.txt 5')
+        subprocess.run(["reg", "delete", key, "/f"], capture_output=True)
+
+
+def silent():
+    "what happens without a trace"
+    def files(d):
+        (d / "p.txt").write_text("x")
+        (d / "garbage.dll").write_text("not a library")
+    def count(r, *words):
+        return [f"{e['op']} {e['result']} {e['path']}" + (f" -> {e['to']}" if e.get("to") else "")
+                for e in r if e["type"] == "file" and e["path"].startswith("$PROJECT") and
+                any(w in e["path"] for w in words)]
+    for c in ('icacls p.txt /grant *S-1-1-0:R /q', 'icacls p.txt /setowner *S-1-5-32-544 /q', 'takeown /f p.txt',
+              'attrib +h p.txt', 'compact /c /q p.txt', 'fsutil file setshortname p.txt SHORT.TXT',
+              'fsutil hardlink create h.txt p.txt', 'cmd /c mklink l.txt p.txt', 'cmd /c mklink /j jj .',
+              'cmd /c "copy /b p.txt+,, "', f'"{RV}" load .\\garbage.dll 0', 'cipher /e p.txt',
+              "powershell -NoProfile -Command \"$a = Get-Acl p.txt; $a.SetAccessRuleProtection($true, $true); "
+              "Set-Acl p.txt $a\""):
+        same, r = compare(c, c, prepare=files, quiet=True)
+        print(c[:90], "->", "same" if same else "DIFFERENT", [e["code"] for e in r if e["type"] == "end"],
+              count(r, "p.txt", "h.txt", "l.txt", "/jj", "garbage"), gaps(r) or "no gap")
+    d = fresh("dev")
+    volume = None
+    for n in range(1, 12):
+        path = f"\\\\.\\HarddiskVolume{n}\\{str(d)[3:]}"
+        if os.path.isdir(path):
+            volume = path
+            break
+    print("volume by number", bool(volume))
+    if volume:
+        compare("by the number of the volume", f'"{RV}" touch {volume}\\n.txt 5', events=["n.txt"])
+    # A usual way to clean up.
+    for c in (r'cmd /c "del /q /f /s %TEMP%\* >nul 2>&1 & "{0}" touch after.txt 5 & "{0}" touch later.txt 6"',):
+        d = fresh("clean")
+        record = d / "x.rec"
+        code, out, err, _ = launch(f'"{RUNTELL}" -o {record} -- ' + c.format(RV), d)
+        r = read(record)
+        print("cleaning %TEMP%: code", code, "files", sorted(x.name for x in d.iterdir()), "gaps", gaps(r) or "none")
+        for e in r:
+            if e["type"] in ("process", "gap", "exit") or "after" in e.get("path", "") or "later" in e.get("path", ""):
+                print("     ", clean(json.dumps({k: v for k, v in e.items() if k != "t"}))[:260])
+        print(clean(err)[-1500:])
+
+
+ALL = [orphans, policy_gaps, exploit_protection, silent, quoting, fuzz, lookup, policies, variants, native, inside, loading, paths, disturbed, temporary, left_over,
        ending, forks, real]
 if __name__ == "__main__":
     shutil.rmtree(WORK, ignore_errors=True)

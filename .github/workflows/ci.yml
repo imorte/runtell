@@ -30,4 +30,4 @@ jobs:
         shell: cmd
         run: review\build.cmd
       - name: Compare
-        run: python review/drive.py quoting fuzz lookup policies variants native inside loading paths disturbed temporary left_over ending
+        run: python review/drive.py orphans policy_gaps exploit_protection silent
