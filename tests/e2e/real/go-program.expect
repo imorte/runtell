@@ -1,3 +1,5 @@
+# The start-up code of Go forks by itself on Linux, to find out what the kernel can do.
+others allowed
 gaps allowed
 given file input.txt
 main runs ?
@@ -5,8 +7,6 @@ main read ok input.txt
 then main write ok output.txt
 then main rename ok output.txt -> renamed.txt
 then main probe missing missing.txt
-# Go looks at the new name before renaming.
-may main probe missing renamed.txt
 then main starts child ? argv from-child.txt
 then child write ok from-child.txt
 then child exits 3
