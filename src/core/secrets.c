@@ -573,7 +573,7 @@ static const char *at_word(scan *s, const char *p) {
 /* The first word of a value, or as much of it as is needed to judge it. */
 static const char *end_of_sample(const scan *s, const char *p, const char *stops) {
     const char *begin = p;
-    while (p < s->end && p - begin < 512 && !is_space(*p) && !is_quote(*p) &&
+    while (p < s->end && p - begin < 128 && !is_space(*p) && !is_quote(*p) &&
            !strchr(stops, *p)) {
         p++;
     }

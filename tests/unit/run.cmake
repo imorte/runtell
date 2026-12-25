@@ -161,7 +161,11 @@ expect_out("\nINCOMPLETE: .* How the command ended is unknown")
 expect_out("\n  wrote    ~/written\r?\n")
 
 # Passwords are not even in error messages.
-run(127 https://user:S3CRET@localhost/x)
+if(WIN32)
+  run(126 https://user:S3CRET@localhost/x) # not even a file name
+else()
+  run(127 https://user:S3CRET@localhost/x)
+endif()
 run(125 -o https://user:S3CRET@localhost/x ${COMMAND} exit 0)
 expect_err("user:\\*\\*\\*@localhost")
 run(125 --password=S3CRET ${COMMAND} exit 0)

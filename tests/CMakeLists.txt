@@ -49,6 +49,9 @@ add_test(NAME interrupt COMMAND test_interrupt
 set_tests_properties(interrupt PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 add_executable(test_left unit/test_left.c)
 target_link_libraries(test_left PRIVATE runtell_options)
+if(WIN32)
+  target_link_libraries(test_left PRIVATE advapi32)
+endif()
 add_test(NAME left COMMAND ${CMAKE_COMMAND}
   -DTEST=$<TARGET_FILE:test_left> -DRUNTELL=$<TARGET_FILE:runtell_fake>
   -DCOMMAND=$<TARGET_FILE:command> -DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/left

@@ -30,9 +30,8 @@ static const char *in_temporary(const char *name) {
 
 #ifdef _WIN32
 
-#include <direct.h>
-#include <io.h>
 #include <windows.h>
+#include <sddl.h>
 
 #define END_OF_LINE "\r\n"
 #define LEFT "runtell-1a2b-3c4d" /* names a real run could have */
@@ -54,8 +53,34 @@ static void wait_a_moment(void) {
     Sleep(10);
 }
 
+/* Owned by the user, as Runtell makes them. What an administrator makes is not by default. */
 static void make_directory(const char *path) {
-    CHECK(_mkdir(path) == 0);
+    union {
+        TOKEN_USER user;
+        char space[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    } user;
+    char rules[512];
+    char *sid = NULL;
+    HANDLE token;
+    DWORD size;
+    SECURITY_ATTRIBUTES attributes = {sizeof attributes, NULL, FALSE};
+    CHECK(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token));
+    CHECK(GetTokenInformation(token, TokenUser, &user, sizeof user, &size));
+    CloseHandle(token);
+    CHECK(ConvertSidToStringSidA(user.user.User.Sid, &sid));
+    snprintf(rules, sizeof rules, "O:%sD:(A;OICI;FA;;;%s)", sid, sid);
+    CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorA(
+        rules, SDDL_REVISION_1, &attributes.lpSecurityDescriptor, NULL));
+    CHECK(CreateDirectoryA(path, &attributes));
+    LocalFree(attributes.lpSecurityDescriptor);
+    LocalFree(sid);
+}
+
+/* Works only for an administrator. */
+static bool give_away(const char *path) {
+    char line[4200];
+    snprintf(line, sizeof line, "icacls \"%s\" /setowner *S-1-5-32-544 >NUL 2>&1", path);
+    return system(line) == 0;
 }
 
 static run start(const char *what, const char *argument) {
@@ -246,6 +271,11 @@ static void test_foreign(void) {
     make_session(LEFT, LOCK_TEXT END_OF_LINE); /* to see that the others are nearly right */
     make_session(NO_LOCK, NULL);
     make_session(OTHER_LOCK, "This directory belongs to a program that is running!" END_OF_LINE);
+#ifdef _WIN32
+    /* Somebody else's, here the administrators'. */
+    make_session("runtell-1-4", LOCK_TEXT END_OF_LINE);
+    bool foreign = give_away(in_temporary("runtell-1-4"));
+#endif
     make_session("runtell-x", LOCK_TEXT END_OF_LINE);
     make_session("runtell-aB3dE67", LOCK_TEXT END_OF_LINE);
     make_session("other-aB3dE6", LOCK_TEXT END_OF_LINE);
@@ -264,6 +294,10 @@ static void test_foreign(void) {
     run_once();
     run_once();
     CHECK(!exists(in_temporary(LEFT)));
+#ifdef _WIN32
+    CHECK(is_whole("runtell-1-4") == foreign);
+    if (!foreign) before--;
+#endif
     CHECK(count_entries() == before - 1);
     CHECK(is_whole(NO_LOCK));
     CHECK(is_whole(OTHER_LOCK));
