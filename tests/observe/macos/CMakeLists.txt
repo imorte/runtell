@@ -1,6 +1,3 @@
-# By default the tool would become a file with the name of the directory we are in.
-set_target_properties(observe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/tests/tools)
-
 add_executable(test_macos_shell test_shell.c)
 target_link_libraries(test_macos_shell PRIVATE runtell_observe)
 target_include_directories(test_macos_shell PRIVATE ${PROJECT_SOURCE_DIR}/src/observe/macos)

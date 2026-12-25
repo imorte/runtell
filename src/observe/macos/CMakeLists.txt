@@ -5,6 +5,7 @@ add_library(runtell_observe STATIC
   shell.c
   support.c
   timeline.c
+  unreported.c
   watch.c)
 target_link_libraries(runtell_observe PUBLIC runtell_segment)
 target_include_directories(runtell_observe PRIVATE .)

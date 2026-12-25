@@ -7,11 +7,13 @@
 #include "plan.h"
 #include "segment.h"
 #include "timeline.h"
+#include "unreported.h"
 #include "watch.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libproc.h>
 #include <paths.h>
 #include <signal.h>
 #include <spawn.h>
@@ -25,8 +27,9 @@
 #define LOST_ALL ((unsigned)(RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN))
 
 /* How long programs may outlive the command and still be recorded to their end. */
-#define GRACE_US 100000
+#define GRACE_US 200000
 #define GRACE_STEP_US 5000
+#define MAX_UNREPORTED 32
 
 extern char **environ;
 
@@ -41,6 +44,7 @@ typedef struct run {
     rt_plan plan;
     pid_t child;
     uint64_t start_us;
+    struct timeval started; /* the same moment on the clock of the system */
     rt_watch watch;
     bool watching;
 } run;
@@ -193,6 +197,7 @@ static rt_status start_command(run *r, const rt_run_options *options, rt_error *
     char *const *argv = (char *const *)(uintptr_t)options->argv;
     rt_plan_start(&r->session, &r->memory, NULL, r->program, argv, r->env, &r->plan);
     r->start_us = rt_clock_us();
+    gettimeofday(&r->started, NULL);
     int error = start_as_planned(r);
     if (error == ENOEXEC) error = start_with_shell(r, options->argv);
     if (error == 0) return RT_OK;
@@ -292,6 +297,45 @@ static void add_merged(void *context, const rt_event *event) {
     rt_timeline_add(m->t, event);
 }
 
+/* Processes in the background, as seen just before the events were read. */
+typedef struct background {
+    pid_t pids[MAX_UNREPORTED];
+    size_t count;
+} background;
+
+static void look_around(const run *r, background *b) {
+    b->count = rt_find_processes(r->directory, r->started, b->pids, MAX_UNREPORTED);
+}
+
+static bool is_unreported(const rt_timeline *t, pid_t pid) {
+    return !rt_timeline_knows(t, (uint64_t)pid) && rt_is_running(pid);
+}
+
+static bool still_busy(const rt_timeline *t, const background *b) {
+    if (rt_timeline_running(t)) return true;
+    for (size_t i = 0; i < b->count; i++) {
+        if (is_unreported(t, b->pids[i])) return true;
+    }
+    return false;
+}
+
+/* All that is known about them is that the command has started them. */
+static void add_unreported(const run *r, rt_timeline *t, const background *b, uint64_t now_us) {
+    for (size_t i = 0; i < b->count; i++) {
+        char path[PROC_PIDPATHINFO_MAXSIZE];
+        rt_event e;
+        if (!is_unreported(t, b->pids[i])) continue;
+        memset(&e, 0, sizeof e);
+        e.type = RT_EVENT_GAP;
+        e.proc = (uint64_t)r->child;
+        e.time_us = now_us;
+        e.u.gap.reason = RT_GAP_RUNNING;
+        e.u.gap.lost = LOST_ALL;
+        e.u.gap.what = proc_pidpath(b->pids[i], path, sizeof path) > 0 ? path : NULL;
+        rt_timeline_add(t, &e);
+    }
+}
+
 /* Reads everything written so far. The caller frees *out, also after a failure. */
 static rt_status read_timeline(const run *r, const rt_run_options *options,
                                const rt_run_result *result, uint64_t end_us, rt_timeline **out,
@@ -312,19 +356,22 @@ static rt_status report(run *r, const rt_run_options *options, const rt_run_resu
                         rt_sink sink, rt_error *err) {
     uint64_t end_us = rt_clock_us() - r->start_us;
     rt_timeline *t;
+    background b;
+    look_around(r, &b);
     if (r->watching) rt_watch_step(&r->watch, 0, 0);
     rt_status status = read_timeline(r, options, result, end_us, &t, err);
-    if (status == RT_OK && rt_timeline_running(t)) {
-        for (int waited = 0; waited < GRACE_US && rt_timeline_running(t);
-             waited += GRACE_STEP_US) {
+    if (status == RT_OK && still_busy(t, &b)) {
+        for (int waited = 0; waited < GRACE_US && still_busy(t, &b); waited += GRACE_STEP_US) {
             usleep(GRACE_STEP_US);
         }
+        look_around(r, &b);
         if (r->watching) rt_watch_step(&r->watch, 0, 0);
         rt_timeline_free(t);
         status = read_timeline(r, options, result, end_us, &t, err);
     }
     uint64_t now_us = rt_clock_us() - r->start_us;
     if (status == RT_OK) add_lost(r, t, now_us);
+    if (status == RT_OK) add_unreported(r, t, &b, now_us);
     if (status == RT_OK) status = rt_timeline_finish(t, now_us, err);
     if (status == RT_OK) status = rt_timeline_replay(t, r->directory, r->start_us, sink, err);
     rt_timeline_free(t);

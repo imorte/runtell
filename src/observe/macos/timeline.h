@@ -20,7 +20,10 @@ void rt_timeline_free(rt_timeline *t);
 /* For rt_segments_replay: `context` is the timeline. Also for Runtell's own events. */
 void rt_timeline_add(void *context, const rt_event *event);
 
-/* Whether a program with our library, or about to load it, is still running. */
+/* Whether the start of this process, which has not ended, is known. */
+bool rt_timeline_knows(const rt_timeline *t, uint64_t pid);
+
+/* Whether any of the programs is still running. */
 bool rt_timeline_running(const rt_timeline *t);
 
 /*

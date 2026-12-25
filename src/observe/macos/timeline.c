@@ -1,12 +1,10 @@
 #include "timeline.h"
 #include "channel.h"
 #include "segment.h"
+#include "unreported.h"
 
-#include <libproc.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/proc.h>
-#include <sys/proc_info.h>
 
 #define NONE SIZE_MAX
 #define BUCKETS 4096
@@ -32,7 +30,6 @@ typedef struct process {
     bool forked;   /* it is still the parent's program */
     bool busy;     /* and has done something */
     bool expected; /* our library should load, but has not reported yet */
-    bool loaded;
 
     /* What the last exec replaced, in case it fails. */
     size_t previous;
@@ -203,7 +200,6 @@ static void undo_exec(rt_timeline *t, process *p) {
     p->start = p->previous;
     p->previous = p->gap = NONE;
     p->expected = false;
-    p->loaded = true;
 }
 
 static void add_start(rt_timeline *t, const rt_event *event) {
@@ -220,7 +216,6 @@ static void add_start(rt_timeline *t, const rt_event *event) {
     if (start.kind == RT_START_FORK && p && !p->ended && p->forked) return; /* both sides */
     if (same_life && start.kind == RT_START_LOADED && p->expected) {
         p->expected = false;
-        p->loaded = true;
         return;
     }
     if (same_life && p->start != NONE) {
@@ -239,7 +234,6 @@ static void add_start(rt_timeline *t, const rt_event *event) {
     p->forked = start.kind == RT_START_FORK;
     p->busy = false;
     p->expected = start.loads;
-    p->loaded = p->forked || start.kind == RT_START_LOADED;
     p->last_us = event->time_us;
 }
 
@@ -277,17 +271,17 @@ void rt_timeline_add(void *context, const rt_event *event) {
 }
 
 static bool is_running(const process *p) {
-    struct proc_bsdshortinfo info;
-    return !p->ended &&
-           proc_pidinfo((int)p->pid, PROC_PIDT_SHORTBSDINFO, 0, &info, sizeof info) ==
-               (int)sizeof info &&
-           info.pbsi_status != SZOMB;
+    return !p->ended && rt_is_running((pid_t)p->pid);
+}
+
+bool rt_timeline_knows(const rt_timeline *t, uint64_t pid) {
+    const process *p = find(t, pid);
+    return p && !p->ended;
 }
 
 bool rt_timeline_running(const rt_timeline *t) {
     for (size_t i = 0; i < t->process_count; i++) {
-        const process *p = &t->processes[i];
-        if ((p->loaded || p->expected) && is_running(p)) return true;
+        if (is_running(&t->processes[i])) return true;
     }
     return false;
 }
@@ -316,11 +310,11 @@ rt_status rt_timeline_finish(rt_timeline *t, uint64_t now_us, rt_error *err) {
             e.u.exit.code = p->code;
             e.u.exit.signal = p->signal;
             add_step(t, &e);
-        } else if (p->loaded && p->start != NONE && is_running(p)) {
+        } else if (p->start != NONE && is_running(p)) {
             /* Left in the background: what it does from now on is not recorded. */
             e.type = RT_EVENT_GAP;
             e.time_us = now_us;
-            e.u.gap.reason = RT_GAP_DROPPED;
+            e.u.gap.reason = RT_GAP_RUNNING;
             e.u.gap.lost = LOST_ALL;
             e.u.gap.what = t->steps[p->start].event.u.process.path;
             add_step(t, &e);

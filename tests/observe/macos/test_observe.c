@@ -291,7 +291,10 @@ static size_t count_events(const char *line) {
 
 static void expect_count(size_t want, const char *line) {
     size_t n = count_events(line);
-    if (n != want) fail("%zu times instead of %zu: %s", n, want, line);
+    if (n == want) return;
+    char *starts = all_events(STARTS | GAPS);
+    fail("%zu times instead of %zu: %s\n%s", n, want, line, starts);
+    free(starts);
 }
 
 /* ---- Files ---- */
@@ -850,11 +853,21 @@ static void test_outlive(void) {
 }
 
 static void test_background(void) {
+    use_system_path();
     prepare_directory();
     const char *command[] = {actor, "background", NULL};
     if (finish(start_observed(command)) != 0) fail("observe failed");
     read_record();
-    expect(GAPS, "2 gap dropped files,net,env,children BIN/actor\n");
+    expect(GAPS, "2 gap running files,net,env,children BIN/actor\n");
+
+    /* Also if it could not be observed in the first place. */
+    prepare_directory();
+    const char *text[] = {"/bin/sh", "-c", "sleep 1 >/dev/null 2>&1 & exit 0", NULL};
+    if (finish(start_observed(text)) != 0) fail("observe failed");
+    read_record();
+    /* The shell can end before or after the other one has started. */
+    expect_count(1, "2 start 1 /bin/sleep | sleep 1");
+    expect_count(1, "2 gap running files,net,env,children /bin/sleep");
 }
 
 static void test_signals(void) {
