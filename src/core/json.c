@@ -1,39 +1,12 @@
 #include "json.h"
 
+#include "utf8.h"
+
 #include <string.h>
 
 #define MAX_DEPTH 32
 
 const char rt_json_no_memory[] = "out of memory";
-
-/* Length of the UTF-8 sequence at `s`, or 0 if the bytes are not valid UTF-8. */
-static size_t utf8_length(const char *s, const char *end) {
-    const unsigned char *p = (const unsigned char *)s;
-    size_t left = (size_t)(end - s);
-    size_t n;
-    unsigned char low = 0x80, high = 0xBF; /* allowed range of the second byte */
-
-    if (left == 0) return 0;
-    if (p[0] < 0x80) return 1;
-    if (p[0] >= 0xC2 && p[0] <= 0xDF) {
-        n = 2;
-    } else if (p[0] >= 0xE0 && p[0] <= 0xEF) {
-        n = 3;
-        if (p[0] == 0xE0) low = 0xA0;  /* overlong */
-        if (p[0] == 0xED) high = 0x9F; /* surrogates */
-    } else if (p[0] >= 0xF0 && p[0] <= 0xF4) {
-        n = 4;
-        if (p[0] == 0xF0) low = 0x90;  /* overlong */
-        if (p[0] == 0xF4) high = 0x8F; /* above U+10FFFF */
-    } else {
-        return 0;
-    }
-    if (left < n || p[1] < low || p[1] > high) return 0;
-    for (size_t i = 2; i < n; i++) {
-        if (p[i] < 0x80 || p[i] > 0xBF) return 0;
-    }
-    return n;
-}
 
 /* ---- Writing ---- */
 
@@ -42,7 +15,7 @@ void rt_json_write_string(FILE *out, const char *s) {
     putc('"', out);
     while (s < end) {
         unsigned char c = (unsigned char)*s;
-        size_t n = utf8_length(s, end);
+        size_t n = rt_utf8_length(s, end);
         if (n == 0) {
             fprintf(out, "\\udc%02x", c);
             s++;
@@ -167,7 +140,7 @@ static bool read_string(parser *j, const char **out) {
         unsigned char c = (unsigned char)*j->p;
         if (c < 0x20) return fail(j, "control character in a string");
         if (c != '\\') {
-            size_t n = utf8_length(j->p, j->end);
+            size_t n = rt_utf8_length(j->p, j->end);
             if (n == 0) return fail(j, "string is not valid UTF-8");
             memcpy(w, j->p, n);
             w += n;

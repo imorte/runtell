@@ -1,0 +1,258 @@
+#include "clean.h"
+
+#include "secrets.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- Strings ---- */
+
+/* The same few paths appear again and again, so each string is stored once. */
+typedef struct rt_string_set {
+    const char **slots;
+    size_t count;
+    size_t capacity;
+} rt_string_set;
+
+static size_t hash_string(const char *s) {
+    uint64_t h = 14695981039346656037u;
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211u;
+    return (size_t)(h ^ h >> 29);
+}
+
+static const char **find_string(const char **slots, size_t capacity, const char *s) {
+    size_t i = hash_string(s) & (capacity - 1);
+    while (slots[i] && strcmp(slots[i], s) != 0) i = (i + 1) & (capacity - 1);
+    return &slots[i];
+}
+
+static bool grow_strings(rt_string_set *set) {
+    size_t capacity = set->capacity ? set->capacity * 2 : 256;
+    const char **slots = calloc(capacity, sizeof *slots);
+    if (!slots) return false;
+    for (size_t i = 0; i < set->capacity; i++) {
+        if (set->slots[i]) *find_string(slots, capacity, set->slots[i]) = set->slots[i];
+    }
+    free((void *)set->slots);
+    set->slots = slots;
+    set->capacity = capacity;
+    return true;
+}
+
+static void *allocate(rt_cleaner *c, size_t size) {
+    void *p = c->failed ? NULL : rt_arena_alloc(&c->arena, size);
+    if (!p) c->failed = true;
+    return p;
+}
+
+/* Returns a string that lives as long as the record. */
+static const char *keep(rt_cleaner *c, const char *s) {
+    rt_string_set *set = c->strings;
+    if (c->failed) return "";
+    if (set->count >= set->capacity / 2 && !grow_strings(set)) {
+        c->failed = true;
+        return "";
+    }
+    const char **slot = find_string(set->slots, set->capacity, s);
+    if (*slot) return *slot;
+    size_t size = strlen(s) + 1;
+    char *copy = allocate(c, size);
+    if (!copy) return "";
+    memcpy(copy, s, size);
+    *slot = copy;
+    set->count++;
+    return copy;
+}
+
+static const char *keep_scratch(rt_cleaner *c) {
+    if (c->scratch.failed) c->failed = true;
+    const char *kept = keep(c, rt_text_string(&c->scratch));
+    rt_text_clear(&c->scratch);
+    return kept;
+}
+
+static const char *clean_path(rt_cleaner *c, const char *path) {
+    if (!path) return NULL;
+    rt_paths_clean(c->paths, path, &c->scratch);
+    return keep_scratch(c);
+}
+
+static const char *const *clean_arguments(rt_cleaner *c, const char *const *argv) {
+    size_t count = 0;
+    rt_mask_state mask = {0};
+    rt_text masked = {0};
+    if (!argv) return NULL;
+    while (argv[count]) count++;
+    const char **list = allocate(c, (count + 1) * sizeof *list);
+    if (!list) return NULL;
+    for (size_t i = 0; i < count; i++) {
+        rt_text_clear(&masked);
+        rt_mask_argument(&mask, argv[i], &masked);
+        rt_paths_clean_argument(c->paths, rt_text_string(&masked), &c->scratch);
+        list[i] = keep_scratch(c);
+    }
+    list[count] = NULL;
+    if (masked.failed) c->failed = true;
+    rt_text_free(&masked);
+    return list;
+}
+
+/* ---- Processes ---- */
+
+typedef struct rt_known_process {
+    uint64_t number;
+    bool exited;
+} rt_known_process;
+
+/*
+ * The process with this system id. `starts` says that a program just started in it:
+ * if the last process with the id has exited, this is a new one. Events that arrive
+ * late, after the exit, still belong to the old one.
+ */
+static rt_known_process *process_of(rt_cleaner *c, uint64_t id, bool starts) {
+    static rt_known_process none;
+    size_t *slot = c->failed ? NULL : rt_map_add(&c->processes, id, SIZE_MAX);
+    if (!slot) {
+        c->failed = true;
+        return &none;
+    }
+    if (*slot != SIZE_MAX && !(starts && c->numbers[*slot].exited)) return &c->numbers[*slot];
+    if (c->process_count == c->process_capacity) {
+        size_t bigger = c->process_capacity ? c->process_capacity * 2 : 64;
+        rt_known_process *numbers = realloc(c->numbers, bigger * sizeof *numbers);
+        if (!numbers) {
+            c->failed = true;
+            return &none;
+        }
+        c->numbers = numbers;
+        c->process_capacity = bigger;
+    }
+    *slot = c->process_count++;
+    rt_known_process *process = &c->numbers[*slot];
+    process->number = c->process_count;
+    process->exited = false;
+    return process;
+}
+
+/* ---- Events ---- */
+
+static bool is_inside(const char *path, const char *directory) {
+    size_t n = directory ? strlen(directory) : 0;
+    return n && strncmp(path, directory, n) == 0 && (path[n] == '/' || path[n] == '\0');
+}
+
+/* Our library loaded into the program and its files are not what the command did. */
+static bool is_our_own(rt_cleaner *c, const rt_event *e) {
+    if (e->type != RT_EVENT_FILE) return false;
+    if (is_inside(e->u.file.path, c->session_dir)) return true;
+    return e->u.file.op != RT_FILE_WRITE && e->u.file.op != RT_FILE_DELETE &&
+           e->u.file.op != RT_FILE_RENAME && e->u.file.op != RT_FILE_MKDIR &&
+           is_inside(e->u.file.path, c->library_dir);
+}
+
+static void add_event(rt_cleaner *c, const rt_event *e) {
+    rt_record *record = c->record;
+    if (record->count == c->event_capacity) {
+        size_t bigger = c->event_capacity ? c->event_capacity * 2 : 1024;
+        rt_event *events = NULL;
+        if (bigger <= SIZE_MAX / sizeof *events) {
+            events = realloc(record->events, bigger * sizeof *events);
+        }
+        if (!events) {
+            c->failed = true;
+            return;
+        }
+        record->events = events;
+        c->event_capacity = bigger;
+    }
+    record->events[record->count++] = *e;
+}
+
+static void on_event(void *context, const rt_event *raw) {
+    rt_cleaner *c = context;
+    rt_event e = *raw;
+    if (c->failed) return;
+    switch (e.type) {
+    case RT_EVENT_PROCESS:
+        /* The parent first: it was there before its child. */
+        if (raw->u.process.parent) {
+            e.u.process.parent = process_of(c, raw->u.process.parent, false)->number;
+        }
+        e.proc = process_of(c, raw->proc, true)->number;
+        e.u.process.path = clean_path(c, raw->u.process.path);
+        e.u.process.argv = clean_arguments(c, raw->u.process.argv);
+        break;
+    case RT_EVENT_EXIT: {
+        rt_known_process *process = process_of(c, raw->proc, false);
+        process->exited = true;
+        e.proc = process->number;
+        break;
+    }
+    case RT_EVENT_FILE:
+        e.u.file.path = clean_path(c, raw->u.file.path);
+        e.u.file.to = clean_path(c, raw->u.file.to);
+        if (c->failed || is_our_own(c, &e)) return;
+        break;
+    case RT_EVENT_NET:
+        e.u.net.host = raw->u.net.host ? keep(c, raw->u.net.host) : NULL;
+        if (raw->u.net.proto == RT_PROTO_UNIX) e.u.net.addr = clean_path(c, raw->u.net.addr);
+        else e.u.net.addr = raw->u.net.addr ? keep(c, raw->u.net.addr) : NULL;
+        break;
+    case RT_EVENT_ENV:
+        e.u.env.name = keep(c, raw->u.env.name);
+        /* Observers are never asked for values yet, so one here is a mistake. */
+        e.u.env.value = NULL;
+        break;
+    case RT_EVENT_GAP:
+        e.u.gap.what = clean_path(c, raw->u.gap.what);
+        break;
+    }
+    if (e.type != RT_EVENT_PROCESS && e.type != RT_EVENT_EXIT) {
+        e.proc = process_of(c, raw->proc, false)->number;
+    }
+    if (!c->failed) add_event(c, &e);
+}
+
+/* ---- Interface ---- */
+
+void rt_cleaner_begin(rt_cleaner *c, rt_record *out, const rt_header *header,
+                      const rt_paths *paths, const char *session_dir, const char *library_dir) {
+    memset(c, 0, sizeof *c);
+    memset(out, 0, sizeof *out);
+    c->record = out;
+    c->paths = paths;
+    c->strings = calloc(1, sizeof *c->strings);
+    if (!c->strings) c->failed = true;
+    c->session_dir = clean_path(c, session_dir);
+    c->library_dir = clean_path(c, library_dir);
+    out->header.format = RT_FORMAT_VERSION;
+    out->header.tool = keep(c, header->tool);
+    out->header.os = keep(c, header->os);
+    out->header.arch = keep(c, header->arch);
+    out->header.started = keep(c, header->started);
+    out->header.cwd = clean_path(c, header->cwd);
+    out->header.argv = clean_arguments(c, header->argv);
+}
+
+rt_sink rt_cleaner_sink(rt_cleaner *c) {
+    rt_sink sink = {on_event, c};
+    return sink;
+}
+
+rt_status rt_cleaner_end(rt_cleaner *c, const rt_run_result *result, rt_error *err) {
+    rt_record *record = c->record;
+    bool failed = c->failed;
+    if (c->strings) free((void *)c->strings->slots);
+    free(c->strings);
+    free(c->numbers);
+    rt_map_free(&c->processes);
+    rt_text_free(&c->scratch);
+    record->memory = c->arena.head;
+    record->complete = true;
+    record->code = result->code;
+    record->signal = result->signal;
+    memset(c, 0, sizeof *c);
+    if (!failed) return RT_OK;
+    rt_record_free(record);
+    return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+}
