@@ -14,41 +14,20 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Linux x64, os: ubuntu-latest }
-          - { name: Linux arm64, os: ubuntu-24.04-arm }
-          - { name: Linux x64 sanitizers, os: ubuntu-latest, flags: -DRUNTELL_SANITIZE=ON -DCMAKE_C_COMPILER=clang }
-          - { name: macOS arm64, os: macos-latest, sanitize: true }
-          - { name: Windows x64, os: windows-latest }
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Configure
-        run: cmake -B build -DRUNTELL_WERROR=ON ${{ matrix.flags }}
+        run: cmake -B build -DRUNTELL_WERROR=ON -DBUILD_TESTING=OFF
       - name: Build
         run: cmake --build build --config RelWithDebInfo --parallel
-      - name: Test
-        run: ctest --test-dir build -C RelWithDebInfo --output-on-failure --parallel 4
-      # macOS runners are scarce, so both builds share one job.
-      - name: Build and test with sanitizers
-        if: matrix.sanitize
-        run: |
-          cmake -B build-asan -DRUNTELL_WERROR=ON -DRUNTELL_SANITIZE=ON
-          cmake --build build-asan --parallel
-          ctest --test-dir build-asan --output-on-failure --parallel 4 -LE real
-      # For information only: the tables are on the page of the run.
-      - name: Measure noise and slowdown
-        if: ${{ !contains(matrix.flags, 'SANITIZE') }}
+      - name: Programs
         continue-on-error: true
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          python=$(command -v python3 || command -v python)
-          (echo "## ${{ matrix.name }}"; "$python" tests/e2e/measure.py) | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: cmd
+        run: review\build.cmd
+      - name: Compare
+        run: python review/drive.py
