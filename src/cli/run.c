@@ -118,14 +118,17 @@ int rt_run(const char *const *argv, const char *output, bool all) {
                                                : RT_EXIT_FAILED;
     }
 
+    /*
+     * From here on the command has run, so its code is what we return: tests that passed
+     * must not fail because there was no room for the record.
+     */
     int code = record.signal ? RT_EXIT_SIGNAL + record.signal : (int)record.code;
     rt_status saved = output ? save(output, &record, &err) : RT_OK;
     fputc('\n', stderr);
     rt_error summary_err = {RT_OK, 0, ""};
     status = show_summary(&record, all, stderr, &summary_err);
-    /* If stderr is gone there is nobody to tell, and the command is not to blame. */
-    if (status != RT_OK && status != RT_ERR_IO) code = complain(summary_err.message);
-    if (saved != RT_OK) code = complain_about_file(output, err.message);
+    if (status != RT_OK) complain(summary_err.message);
+    if (saved != RT_OK) complain_about_file(output, err.message);
     rt_record_free(&record);
     return code;
 }

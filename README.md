@@ -55,9 +55,12 @@ contents are never recorded.
 
 ## Exit codes
 
-Runtell exits with the code of the command, or 128 plus the signal that killed it. If
-Runtell itself fails, for example because it cannot save the record, the code is 125. It is
-126 if the command cannot be started and 127 if it does not exist.
+Runtell exits with the code of the command, or 128 plus the signal that killed it. If the
+command could not be run, the code is 126 if it cannot be started, 127 if it does not exist
+and 125 for any other reason.
+
+If the command ran but its record could not be saved, Runtell says so and still exits with
+the code of the command.
 
 ## Limits
 

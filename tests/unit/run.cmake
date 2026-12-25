@@ -132,6 +132,10 @@ expect_err("^runtell: no/such/directory/x.rec: cannot write the record")
 if(EXISTS ${DIRECTORY}/started)
   fail("the command was started")
 endif()
+# If it goes wrong afterwards, we say so, but the command keeps its exit code.
+file(MAKE_DIRECTORY ${DIRECTORY}/work/gone)
+run(0 -o gone/x.rec ${COMMAND} rmdir gone)
+expect_err("runtell: gone/x.rec: cannot write the record")
 # And if there is nothing to save, an old one stays.
 run(127 -o x.rec no-such-command-anywhere)
 file(READ ${DIRECTORY}/work/x.rec again)

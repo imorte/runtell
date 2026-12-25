@@ -1,7 +1,7 @@
 /*
  * A command for the tests of the command line.
  *
- * usage: command exit <code> | echo | crash | wait <file>
+ * usage: command exit <code> | echo | crash | wait <file> | rmdir <directory>
  */
 #include <signal.h>
 #include <stdio.h>
@@ -9,7 +9,9 @@
 #include <string.h>
 
 #ifdef _WIN32
+#include <direct.h>
 #include <windows.h>
+#define rmdir _rmdir
 #define pause_ms(n) Sleep(n)
 #else
 #include <unistd.h>
@@ -28,6 +30,7 @@ int main(int argc, char **argv) {
         signal(SIGTERM, SIG_DFL);
         raise(SIGTERM);
     }
+    if (argc == 3 && strcmp(argv[1], "rmdir") == 0) return rmdir(argv[2]) == 0 ? 0 : 2;
     if (argc == 3 && strcmp(argv[1], "wait") == 0) {
         FILE *f = fopen(argv[2], "w"); /* tells the test that we are running */
         if (!f || fclose(f) != 0) return 2;
