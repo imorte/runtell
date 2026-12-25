@@ -1,0 +1,15 @@
+runtell: sh build.sh
+exit code 0 after 15 ms, 6 processes
+Changed
+  nothing
+Programs started
+  sh build.sh
+    node a.js --token ***  (via env)
+    tool xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...  -> killed by signal 11 (SEGV)
+    sh build.sh
+    daemon ./conf "it's \"quoted\""
+  orphan  -> exit code 1
+Other files read
+  ./a
+Not seen
+  How 1 process started

@@ -131,8 +131,8 @@ static unsigned flags_of(rt_file_op op, rt_result result) {
     case RT_RESULT_DENIED:
         return change ? RT_USED_WRITE_DENIED : RT_USED_READ_DENIED;
     case RT_RESULT_ERROR:
-        /* Making a directory that is already there is an everyday thing. */
-        if (op == RT_FILE_MKDIR) return RT_USED_CHECKED;
+        /* Something is there: a directory to be made, or not a link when asked for one. */
+        if (op == RT_FILE_MKDIR || op == RT_FILE_PROBE) return RT_USED_CHECKED;
         return change ? RT_USED_WRITE_FAILED : RT_USED_READ_FAILED;
     }
     return 0;
@@ -141,7 +141,12 @@ static unsigned flags_of(rt_file_op op, rt_result result) {
 static void on_file(rt_activity *a, const rt_event *e) {
     const char *path = e->u.file.path;
     rt_file_op op = e->u.file.op;
-    mark(a, path, flags_of(op, e->u.file.result));
+    unsigned flags = flags_of(op, e->u.file.result);
+    if (flags == RT_USED_READ) {
+        const rt_node *change = rt_tree_find(&a->changes, path);
+        if (change && change->state == RT_CHANGE_WRITTEN) flags = RT_USED_READ_OWN;
+    }
+    mark(a, path, flags);
     if (e->u.file.result != RT_RESULT_OK) return;
     if (op == RT_FILE_WRITE) on_create(a, path, RT_CHANGE_WRITTEN);
     else if (op == RT_FILE_MKDIR) on_create(a, path, RT_CHANGE_MADE);

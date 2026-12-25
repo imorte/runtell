@@ -40,11 +40,34 @@ static void set_parent(rt_programs *p, rt_process *process, uint64_t number) {
     process->depth = p->list[process->parent].depth + 1;
 }
 
+static bool same_arguments(const rt_event *a, const rt_event *b) {
+    const char *const *x = a->u.process.argv;
+    const char *const *y = b->u.process.argv;
+    if (!x || !y) return x == y;
+    for (; *x && *y; x++, y++) {
+        if (strcmp(*x, *y) != 0) return false;
+    }
+    return *x == *y;
+}
+
+/* A new process starts as a copy of its parent, and some observers report that. */
+static bool is_copy(const rt_programs *p, const rt_process *process) {
+    if (process->parent == RT_NO_PROCESS || process->first != process->last) return false;
+    const rt_process *parent = &p->list[process->parent];
+    const rt_event *own = process->first->event;
+    for (const rt_program *q = parent->first; q; q = q->next) {
+        if (strcmp(q->event->u.process.path, own->u.process.path) != 0) continue;
+        if (!own->u.process.argv || same_arguments(q->event, own)) return true;
+    }
+    return false;
+}
+
 static bool add_program(rt_programs *p, rt_process *process, const rt_event *e) {
     rt_program *program = rt_arena_alloc(&p->arena, sizeof *program);
     if (!program) return false;
     program->event = e;
     program->next = NULL;
+    if (process->first && is_copy(p, process)) process->first = process->last = NULL;
     if (process->last) process->last->next = program;
     else process->first = program;
     process->last = program;
@@ -188,16 +211,6 @@ static member make_member(const grouping *g, size_t index) {
     return m;
 }
 
-static bool same_arguments(const rt_process *a, const rt_process *b) {
-    const char *const *x = a->last->event->u.process.argv;
-    const char *const *y = b->last->event->u.process.argv;
-    if (!x || !y) return x == y;
-    for (; *x && *y; x++, y++) {
-        if (strcmp(*x, *y) != 0) return false;
-    }
-    return *x == *y;
-}
-
 static int by_appearance(const void *a, const void *b) {
     const group *const *x = a;
     const group *const *y = b;
@@ -229,7 +242,9 @@ static group *make_groups(grouping *g, member *members, size_t count, size_t dep
         for (end = i; end < count && by_kind(&members[i], &members[end]) == 0; end++) {
             size_t index = members[end].index;
             made->count++;
-            made->identical = made->identical && same_arguments(made->process, &g->programs->list[index]);
+            made->identical = made->identical &&
+                              same_arguments(made->process->last->event,
+                                             g->programs->list[index].last->event);
             size_t child = g->first_child[index];
             for (; child != RT_NO_PROCESS; child = g->next_child[child]) children++;
         }

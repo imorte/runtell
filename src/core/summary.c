@@ -142,13 +142,10 @@ static bool matters_when_missing(const summary *s, const rt_node *node, const ch
 }
 
 static void sort_read(summary *s, const char *path, rt_class class) {
-    const rt_node *change = rt_tree_find(&s->activity.changes, path);
     if (class == RT_CLASS_CONFIG) {
         add_to(s, LIST_CONFIG, path, false);
     } else if (s->options->all) {
         add_to(s, LIST_OTHER, path, false);
-    } else if (change && change->state == RT_CHANGE_WRITTEN) {
-        return; /* its own output */
     } else if (class == RT_CLASS_CACHE) {
         s->cache_read++;
     } else if (class == RT_CLASS_SYSTEM) {
@@ -166,10 +163,10 @@ static void sort_used(void *context, rt_node *node, const char *path) {
     rt_class class = rt_classify(path);
     if (flags & RT_USED_TEMPORARY) {
         const rt_node *change = rt_tree_find(&s->activity.changes, path);
+        /* Something else may have taken its name later. */
         if (!change || change->state == RT_CHANGE_NONE) {
             s->temporary++;
             if (all) add_to(s, LIST_TEMPORARY, path, false);
-            else flags = 0;
         }
     }
     if (flags & RT_USED_READ_DENIED) add_to(s, LIST_READ_DENIED, path, false);
@@ -180,6 +177,7 @@ static void sort_used(void *context, rt_node *node, const char *path) {
         add_to(s, flags & RT_USED_WRITE_FAILED ? LIST_WRITE_FAILED : LIST_READ_FAILED, path, false);
     }
     if (flags & RT_USED_READ) sort_read(s, path, class);
+    if ((flags & RT_USED_READ_OWN) && all) add_to(s, LIST_OTHER, path, false);
     if (flags & RT_USED_LOADED) {
         if (all) add_to(s, LIST_LOADED, path, false);
         else if (class == RT_CLASS_SYSTEM) s->system_files += !(flags & RT_USED_READ);

@@ -1,5 +1,6 @@
 #include "classify.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -65,9 +66,10 @@ static bool is_cache(const char *path) {
            contains_any(path, anywhere, COUNT(anywhere));
 }
 
-static bool is_dependency(const char *path) {
+static bool is_managed(const char *path) {
     static const char *const anywhere[] = {"/node_modules/", "/site-packages/",
-                                           "/dist-packages/", "/vendor/bundle/", "/.venv/"};
+                                           "/dist-packages/", "/vendor/bundle/", "/.venv/",
+                                           "/.git/"};
     return contains_any(path, anywhere, COUNT(anywhere));
 }
 
@@ -87,7 +89,7 @@ static const char *base_name(const char *path) {
     return slash ? slash + 1 : path;
 }
 
-bool rt_is_config_name(const char *path) {
+static bool is_config_name(const char *path) {
     static const char *const names[] = {
         "Makefile",        "GNUmakefile", "Dockerfile",   "Gemfile",     "Rakefile",
         "Pipfile",         "Procfile",    "Justfile",     "Vagrantfile", "CMakeLists.txt",
@@ -126,9 +128,8 @@ bool rt_is_config_name(const char *path) {
 /* Settings and keys live here under any name. */
 static bool is_config_place(const char *path) {
     static const char *const starts[] = {"~/.config/", "~/.ssh/",    "~/.aws/",
-                                         "~/.kube/",   "~/.docker/", "~/.gnupg/",
-                                         "$PROJECT/.git/config"};
-    return starts_with_any(path, starts, COUNT(starts));
+                                         "~/.kube/",   "~/.docker/", "~/.gnupg/"};
+    return starts_with_any(path, starts, COUNT(starts)) || ends_with(path, "/.git/config");
 }
 
 /* Of the many files in /etc only a few tell something about the command. */
@@ -146,9 +147,10 @@ static bool is_system_config(const char *path) {
 rt_class rt_classify(const char *path) {
     if (is_device(path)) return RT_CLASS_DEVICE;
     if (is_cache(path)) return RT_CLASS_CACHE;
-    if (is_dependency(path)) return RT_CLASS_DEPENDENCY;
     if (is_system_config(path)) return RT_CLASS_CONFIG;
     if (is_system(path)) return RT_CLASS_SYSTEM;
-    if (is_config_place(path) || rt_is_config_name(path)) return RT_CLASS_CONFIG;
+    if (is_config_place(path)) return RT_CLASS_CONFIG;
+    if (is_managed(path)) return RT_CLASS_MANAGED;
+    if (is_config_name(path)) return RT_CLASS_CONFIG;
     return RT_CLASS_OTHER;
 }

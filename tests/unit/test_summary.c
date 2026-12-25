@@ -233,7 +233,7 @@ static void test_color(const char *fixtures) {
 
 int main(int argc, char **argv) {
     static const char *const fixtures[] = {"ok", "fail", "gaps", "newer"};
-    static const char *const own[] = {"changes", "failures", "hostile"};
+    static const char *const own[] = {"changes", "failures", "programs", "hostile"};
     if (argc < 3) {
         fprintf(stderr, "usage: test_summary <fixtures> <summary directory> [--update]\n");
         return 2;

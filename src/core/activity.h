@@ -18,20 +18,21 @@ enum {
     RT_USED_LOADED = 1 << 1,
     RT_USED_LISTED = 1 << 2,
     RT_USED_CHECKED = 1 << 3,
-    RT_USED_WRITTEN = 1 << 4, /* or anything else that changes the disk */
-    RT_USED_OK = (1 << 5) - 1,
+    RT_USED_WRITTEN = 1 << 4,  /* or anything else that changes the disk */
+    RT_USED_READ_OWN = 1 << 5, /* read what was written during the run */
+    RT_USED_OK = (1 << 6) - 1,
 
-    RT_USED_TEMPORARY = 1 << 5, /* written and deleted again */
+    RT_USED_TEMPORARY = 1 << 6, /* written and deleted again */
 
-    RT_USED_NOT_OPENED = 1 << 6, /* it does not exist, and the program wanted its contents */
-    RT_USED_NOT_LOADED = 1 << 7, /* the same for a library */
-    RT_USED_NOT_THERE = 1 << 8,  /* it does not exist, the program only asked */
+    RT_USED_NOT_OPENED = 1 << 7, /* it does not exist, and the program wanted its contents */
+    RT_USED_NOT_LOADED = 1 << 8, /* the same for a library */
+    RT_USED_NOT_THERE = 1 << 9,  /* it does not exist, the program only asked */
     RT_USED_MISSING = RT_USED_NOT_OPENED | RT_USED_NOT_LOADED | RT_USED_NOT_THERE,
 
-    RT_USED_READ_DENIED = 1 << 9,
-    RT_USED_WRITE_DENIED = 1 << 10,
-    RT_USED_READ_FAILED = 1 << 11,
-    RT_USED_WRITE_FAILED = 1 << 12
+    RT_USED_READ_DENIED = 1 << 10,
+    RT_USED_WRITE_DENIED = 1 << 11,
+    RT_USED_READ_FAILED = 1 << 12,
+    RT_USED_WRITE_FAILED = 1 << 13
 };
 
 /* `state` of a node in `changes`. */

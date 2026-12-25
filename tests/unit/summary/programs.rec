@@ -1,0 +1,17 @@
+{"type":"header","format":1,"tool":"0.1.0","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["sh","build.sh"]}
+{"type":"process","proc":1,"t":1000,"parent":0,"path":"/bin/sh","argv":["sh","build.sh"]}
+{"type":"process","proc":2,"t":2000,"parent":1,"path":"/bin/sh","argv":["sh","build.sh"]}
+{"type":"process","proc":2,"t":3000,"parent":1,"path":"/usr/bin/env","argv":["env","node","a.js"]}
+{"type":"process","proc":2,"t":4000,"parent":1,"path":"/usr/bin/node","argv":["node","a.js","--token","***"]}
+{"type":"exit","proc":2,"t":5000,"code":0}
+{"type":"process","proc":3,"t":6000,"parent":1,"path":"/bin/sh"}
+{"type":"process","proc":3,"t":7000,"parent":1,"path":"/usr/bin/tool","argv":["tool","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]}
+{"type":"exit","proc":3,"t":8000,"code":0,"signal":11}
+{"type":"process","proc":4,"t":9000,"parent":1,"path":"/bin/sh","argv":["sh","build.sh"]}
+{"type":"exit","proc":4,"t":10000,"code":0}
+{"type":"process","proc":5,"t":11000,"parent":1,"path":"/usr/bin/daemon","argv":["daemon","$PROJECT/conf","it's \"quoted\""]}
+{"type":"file","proc":6,"t":12000,"op":"read","result":"ok","path":"$PROJECT/a"}
+{"type":"process","proc":7,"t":13000,"parent":6,"path":"/usr/bin/orphan"}
+{"type":"exit","proc":7,"t":14000,"code":1}
+{"type":"exit","proc":1,"t":15000,"code":0}
+{"type":"end","events":15,"code":0}

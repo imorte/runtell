@@ -1,7 +1,10 @@
 runtell: app
-exit code 0 after 27 ms, 1 process
+exit code 0 after 33 ms, 1 process
 Changed
   wrote    ./out.json
+Configuration read
+  ./.git/config
+  /etc/npmrc
 Looked for, but not found
   ./.env.local
   ./input.csv
@@ -17,6 +20,7 @@ Failed for another reason
   read     ./loop
   change   ./disk-full
 Other files read
+  ./.git/HEAD
   ./b/data.json
 Left out (--all shows everything)
-  1 system file, 8 places where nothing was found, 1 file only checked
+  2 system files, 9 places where nothing was found, 2 files only checked

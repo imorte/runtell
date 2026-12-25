@@ -1,0 +1,17 @@
+runtell: sh build.sh
+recorded 2026-12-25T09:00:00Z on linux x86_64 with Runtell 0.1.0
+exit code 0 after 15 ms, 6 processes
+Changed
+  nothing
+Programs started
+  sh build.sh  [/bin/sh]
+    env node a.js  [/usr/bin/env]  then  node a.js --token ***  [/usr/bin/node]
+    tool xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  [/usr/bin/tool]  -> killed by signal 11 (SEGV)
+    sh build.sh  [/bin/sh]
+    daemon ./conf "it's \"quoted\""  [/usr/bin/daemon]
+  (a program whose start was not seen)
+  /usr/bin/orphan  -> exit code 1
+Other files read
+  ./a
+Not seen
+  How 1 process started

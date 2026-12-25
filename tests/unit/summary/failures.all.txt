@@ -1,8 +1,11 @@
 runtell: app
 recorded 2026-12-25T09:00:00Z on linux x86_64 with Runtell 0.1.0
-exit code 0 after 27 ms, 1 process
+exit code 0 after 33 ms, 1 process
 Changed
   wrote    ./out.json
+Configuration read
+  /etc/npmrc
+  ./.git/config
 Programs started
   app  [/usr/local/bin/app]
 Not found
@@ -17,6 +20,7 @@ Not found
   ./plugin
   ./stale
   ./node_modules/x/package.json
+  ./.git/packed-refs
   ~/.apprc
   ~/code/package.json
 Not allowed
@@ -29,8 +33,11 @@ Failed for another reason
   read     ./loop
   change   ./disk-full
 Other files read
+  /opt/homebrew/lib/node_modules/npm/index.js
   ./b/data.json
+  ./.git/HEAD
 Libraries loaded
   /usr/lib/libz.so
 Only checked
   /usr/bin/git
+  ./not-a-link

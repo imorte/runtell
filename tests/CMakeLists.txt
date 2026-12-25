@@ -3,7 +3,7 @@ target_link_libraries(test_record PRIVATE runtell_core)
 target_include_directories(test_record PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 add_test(NAME record COMMAND test_record ${CMAKE_CURRENT_SOURCE_DIR}/fixtures)
 
-foreach(name secrets paths clean summary)
+foreach(name secrets paths clean classify summary)
   add_executable(test_${name} unit/test_${name}.c)
   target_link_libraries(test_${name} PRIVATE runtell_core)
   target_include_directories(test_${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
@@ -11,6 +11,7 @@ endforeach()
 add_test(NAME secrets COMMAND test_secrets)
 add_test(NAME paths COMMAND test_paths)
 add_test(NAME clean COMMAND test_clean)
+add_test(NAME classify COMMAND test_classify)
 # To accept a new look of the summary, run test_summary with --update at the end.
 add_test(NAME summary COMMAND test_summary
   ${CMAKE_CURRENT_SOURCE_DIR}/fixtures ${CMAKE_CURRENT_SOURCE_DIR}/unit/summary)
@@ -34,6 +35,7 @@ add_test(NAME run COMMAND ${CMAKE_COMMAND}
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/interrupt/tmp)
 add_test(NAME interrupt COMMAND test_interrupt
   $<TARGET_FILE:runtell_fake> $<TARGET_FILE:command> ${CMAKE_CURRENT_BINARY_DIR}/interrupt)
+set_tests_properties(interrupt PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 
 add_executable(test_segment unit/test_segment.c)
 target_link_libraries(test_segment PRIVATE runtell_segment)

@@ -1,26 +1,39 @@
 runtell: ./update.sh "my file"
 recorded 2026-12-25T09:00:00Z on linux x86_64 with Runtell 0.1.0
-exit code 0 after 40 ms, 1 process
+exit code 0 after 59 ms, 1 process
 Changed
   wrote    ./dist/app.js
   wrote    ./node_modules/pkg/index.js
   wrote    ./app.conf
   wrote    ./README
+  wrote    ./x.toml
+  wrote    ./package.json
+  wrote    ./reused
+  wrote    ./v2/bin/tool
   wrote    ~/.cache/tool/1
   created  ./node_modules/pkg/
   created  ./empty/
+  created  ./v2/
+  created  ./v2/bin/
+  created  ./fresh/
   deleted  ./node_modules/pkg/gone.js
   deleted  ./lost
   deleted  ./old/
   deleted  ./old/a
   deleted  ./old/b/
   deleted  ./old/b/c
+  deleted  ./one
   renamed  ./app.conf -> ./app.conf.old
+  renamed  ./old.yaml -> ./old.bak
   wrote and deleted again  $TMP/a1
   wrote and deleted again  $TMP/d1/x
+Configuration read
+  ./package.json
+  ./old.yaml
 Programs started
   ./update.sh "my file"  [./update.sh]
 Other files read
+  ./x.lock
   $TMP/a1
   /dev/urandom
   /etc/passwd

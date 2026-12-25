@@ -25,5 +25,11 @@
 {"type":"file","proc":1,"t":24000,"op":"read","result":"error","path":"$PROJECT/b"}
 {"type":"file","proc":1,"t":25000,"op":"write","result":"error","path":"$PROJECT/disk-full"}
 {"type":"file","proc":1,"t":26000,"op":"read","result":"error","path":"$PROJECT/loop"}
-{"type":"exit","proc":1,"t":27000,"code":0}
-{"type":"end","events":27,"code":0}
+{"type":"file","proc":1,"t":27000,"op":"probe","result":"error","path":"$PROJECT/not-a-link"}
+{"type":"file","proc":1,"t":28000,"op":"read","result":"missing","path":"$PROJECT/.git/packed-refs"}
+{"type":"file","proc":1,"t":29000,"op":"read","result":"ok","path":"$PROJECT/.git/config"}
+{"type":"file","proc":1,"t":30000,"op":"read","result":"ok","path":"$PROJECT/.git/HEAD"}
+{"type":"file","proc":1,"t":31000,"op":"read","result":"ok","path":"/opt/homebrew/lib/node_modules/npm/index.js"}
+{"type":"file","proc":1,"t":32000,"op":"read","result":"ok","path":"/etc/npmrc"}
+{"type":"exit","proc":1,"t":33000,"code":0}
+{"type":"end","events":33,"code":0}

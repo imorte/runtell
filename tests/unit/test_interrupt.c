@@ -39,8 +39,7 @@ static int press(const char *runtell, const char *command) {
     for (int i = 0; i < 500 && !exists(started); i++) Sleep(10);
     if (!GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process.dwProcessId)) {
         TerminateProcess(process.hProcess, 1);
-        puts("skipped: there is no console");
-        return 0;
+        exit(77); /* there is no console: skipped */
     }
     if (WaitForSingleObject(process.hProcess, 8000) != WAIT_OBJECT_0) {
         TerminateProcess(process.hProcess, 1);
