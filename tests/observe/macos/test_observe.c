@@ -390,7 +390,7 @@ static void test_every_call(void) {
         "chmod",    "lchmod",  "fchmodat", "chown",     "lchown", "fchownat",    "chflags",
         "lchflags", "utimes",  "lutimes",  "utimensat", "utime",  "setattrlist"};
     static const char *const made_and_probed[] = {"statfs", "statvfs", "pathconf", "statx"};
-    static const char *const written[] = {"creat", "mkfifo", "mknod", "protected"};
+    static const char *const written[] = {"creat", "mkfifo", "mknod"};
     char line[100];
     RUN(actor, "every-call");
     for (size_t i = 0; i < sizeof made_and_written / sizeof *made_and_written; i++) {
@@ -406,6 +406,10 @@ static void test_every_call(void) {
     for (size_t i = 0; i < sizeof written / sizeof *written; i++) {
         snprintf(line, sizeof line, "1 write ok all/%s", written[i]);
         expect_count(1, line);
+    }
+    /* Not every disk supports this one. */
+    if (count_events("1 write ok all/protected") + count_events("1 write error all/protected") != 1) {
+        fail("open_dprotected_np was not seen");
     }
     expect_count(3, "1 write ok all/setxattr"); /* made, set, removed */
     expect_count(2, "1 probe ok all/setxattr");
@@ -651,12 +655,14 @@ static void test_scripts(void) {
     RUN("/bin/bash", "-e", "./tool");
     expect_count(1, "2 start 1 BIN/actor | BIN/actor touch made");
 
-    /* System programs in a script stay invisible, and that is said. */
+    /*
+     * System programs in a script stay invisible, and that is said. Only where System
+     * Integrity Protection is off, as on GitHub, do they load our library.
+     */
     script("tool", "#!/bin/sh -e\n/bin/cat input.txt\nfalse\necho no\n");
     RUN("./tool");
-    expect(STARTS | GAPS, "1 start 0 tool | ./tool\n"
-                          "1 gap protected files,net,env,children /bin/sh\n"
-                          "1 exit 1\n");
+    expect_count(1, "1 gap protected files,net,env,children /bin/sh");
+    expect_count(1, "1 exit 1");
 
     /* These notice when they are read with `.`, so they are left alone. */
     script("tool", "#!/bin/bash\nif (return 0 2>/dev/null); then echo sourced; fi\n");
