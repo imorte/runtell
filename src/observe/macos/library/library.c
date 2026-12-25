@@ -1,5 +1,6 @@
 #include "library.h"
 #include "channel.h"
+#include "copy.h"
 #include "segment.h"
 
 #include <crt_externs.h>
@@ -17,19 +18,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define WATCH_TIMEOUT_US 50000
-
 static struct {
     _Atomic(bool) ready;
     _Atomic(pid_t) pid;
     _Atomic(void *) segment;
     _Atomic(uint64_t) segments; /* made by this process, for their names */
+    _Atomic(unsigned) lost;     /* what has been reported so far */
     pthread_key_t quiet;        /* unlike __thread it never allocates */
-    bool starter;
-    bool from_shell;
     uint64_t nearest;
     char library[PATH_MAX];
-    char starter_path[PATH_MAX];
     char directory[PATH_MAX];
     char program[RT_PATH_SIZE];
     char **argv;
@@ -112,10 +109,6 @@ void rt_quiet_end(void) {
     if (depth) pthread_setspecific(state.quiet, (void *)(depth - 1));
 }
 
-bool rt_is_starter(void) {
-    return state.starter;
-}
-
 static void report_start(rt_start_kind kind, uint64_t pid, uint64_t parent, uint64_t time_us) {
     rt_start start = {kind, false, parent, state.nearest};
     rt_event e;
@@ -138,6 +131,7 @@ static void notice_fork(void) {
     pid_t now = getpid(), before = atomic_exchange(&state.pid, now);
     if (now == before || !atomic_load(&state.ready)) return;
     int saved = errno;
+    atomic_store(&state.lost, 0);
     rt_report_fork((uint64_t)now, (uint64_t)before, rt_clock_us());
     errno = saved;
 }
@@ -151,13 +145,30 @@ void rt_emit(rt_event *event) {
     errno = saved;
 }
 
+void rt_report_lost(unsigned lost) {
+    rt_event e;
+    if (!rt_observing()) return;
+    notice_fork();
+    if (!(lost & ~atomic_fetch_or(&state.lost, lost))) return;
+    memset(&e, 0, sizeof e);
+    e.type = RT_EVENT_GAP;
+    e.u.gap.reason = RT_GAP_DROPPED;
+    e.u.gap.lost = lost;
+    e.u.gap.what = state.program;
+    rt_emit(&e);
+}
+
+static bool ask_for_copy(const rt_session *session, const char *source, char out[RT_PATH_SIZE]) {
+    return rt_copy_request(session->directory, source, out);
+}
+
 bool rt_current_session(rt_session *out) {
     if (access(state.directory, W_OK) != 0 && errno == ENOENT) return false;
     notice_fork();
     out->library = state.library;
-    out->starter = state.starter_path;
     out->directory = state.directory;
     out->self = (uint64_t)atomic_load(&state.pid);
+    out->copy = ask_for_copy;
     /* A sandbox can keep them out of reach. */
     out->reachable = access(state.directory, W_OK) == 0 && access(state.library, R_OK) == 0;
     return true;
@@ -166,9 +177,21 @@ bool rt_current_session(rt_session *out) {
 const char *rt_locate(int fd, const char *path, char buffer[RT_PATH_SIZE]) {
     char directory[PATH_MAX];
     if (path[0] == '/') return path;
-    if (fd == AT_FDCWD) return rt_absolute(NULL, path, buffer) ? buffer : NULL;
-    if (rt_fcntl(fd, F_GETPATH, directory) != 0) return NULL;
-    return rt_absolute(directory, path, buffer) ? buffer : NULL;
+    errno = 0;
+    if (fd == AT_FDCWD) {
+        if (rt_absolute(NULL, path, buffer)) return buffer;
+    } else if (rt_fcntl(fd, F_GETPATH, directory) == 0) {
+        if (rt_absolute(directory, path, buffer)) return buffer;
+    } else if (errno == EBADF) {
+        return NULL; /* not a directory at all, so the program has got nowhere either */
+    }
+    rt_report_lost(RT_LOST_FILES);
+    return NULL;
+}
+
+bool rt_is_own_path(const char *path) {
+    size_t n = strlen(state.directory);
+    return strncmp(path, state.directory, n) == 0 && (path[n] == '/' || path[n] == '\0');
 }
 
 /* ---- Loaded libraries ---- */
@@ -192,6 +215,18 @@ static void image_added(const struct mach_header *header, intptr_t slide) {
 
 /* ---- Setting up ---- */
 
+static bool is_ours(char *entry) {
+    if (strncmp(entry, RT_ENV_SESSION "=", sizeof RT_ENV_SESSION) == 0) return true;
+    if (strncmp(entry, RT_ENV_PROGRAM "=", sizeof RT_ENV_PROGRAM) == 0) return true;
+    if (strncmp(entry, RT_ENV_INSERT "=", sizeof RT_ENV_INSERT) != 0) return false;
+    char *value = entry + sizeof RT_ENV_INSERT;
+    size_t n = strlen(state.library);
+    if (strncmp(value, state.library, n) != 0) return false;
+    if (value[n] == ':') memmove(value, value + n + 1, strlen(value + n + 1) + 1);
+    else return value[n] == '\0';
+    return false; /* what is left is the program's own */
+}
+
 /*
  * The program should not see our variables: it may print its environment or decide
  * something by it. Every program it starts gets them back from the hooks.
@@ -202,69 +237,45 @@ static void image_added(const struct mach_header *header, intptr_t slide) {
 static void hide_variables(char **env, char **behind) {
     char **to = env, **from = env;
     for (; *from; from++) {
-        if (strncmp(*from, RT_ENV_SESSION "=", sizeof RT_ENV_SESSION) == 0) continue;
-        if (strncmp(*from, RT_ENV_INSERT "=", sizeof RT_ENV_INSERT) == 0) {
-            char *value = *from + sizeof RT_ENV_INSERT;
-            size_t n = strlen(state.library);
-            if (strncmp(value, state.library, n) == 0) {
-                if (value[n] == '\0') continue;
-                if (value[n] == ':') memmove(value, value + n + 1, strlen(value + n + 1) + 1);
-            }
-        }
-        *to++ = *from;
+        if (!is_ours(*from)) *to++ = *from;
     }
     *to = NULL;
     if (behind != from + 1) return;
     while (to < from) *++to = behind[0];
 }
 
-/* Takes the session out of our variable, see channel.h, and finds our own files. */
+/* Takes the session out of our variable, see channel.h, and finds our own file. */
 static bool read_session(char *const *env) {
     const char *value = rt_env_get(env, RT_ENV_SESSION);
     char *end;
     Dl_info info;
     if (!value) return false;
     state.nearest = strtoull(value, &end, 10) & (((uint64_t)1 << RT_PID_BITS) - 1);
-    if (*end == RT_FROM_SHELL[0]) {
-        state.from_shell = true;
-        end++;
-    }
     if (*end != ':' || end[1] != '/') return false;
     if (strlcpy(state.directory, end + 1, PATH_MAX) >= PATH_MAX) return false;
-
     if (!dladdr(&this_image, &info) || !info.dli_fname) return false;
-    if (strlcpy(state.library, info.dli_fname, PATH_MAX) >= PATH_MAX) return false;
-    const char *slash = strrchr(state.library, '/');
-    int length = slash ? (int)(slash - state.library) : 0;
-    int n = snprintf(state.starter_path, PATH_MAX, "%.*s/" RT_STARTER_NAME, length, state.library);
-    return n > 0 && n < PATH_MAX;
+    return strlcpy(state.library, info.dli_fname, PATH_MAX) < PATH_MAX;
 }
 
-static void read_program(char **argv) {
+static void read_program(char **argv, char *const *env) {
+    const char *original = rt_env_get(env, RT_ENV_PROGRAM);
     char path[PATH_MAX];
     uint32_t size = sizeof path;
     state.argv = argv;
-    if (_NSGetExecutablePath(path, &size) != 0 || !rt_absolute(NULL, path, state.program)) {
+    if (original) {
+        strlcpy(state.program, original, sizeof state.program);
+    } else if (_NSGetExecutablePath(path, &size) != 0 ||
+               !rt_absolute(NULL, path, state.program)) {
         strlcpy(state.program, "/", sizeof state.program);
     }
-    state.starter = strcmp(state.program, state.starter_path) == 0;
 }
 
-void rt_ask_for_watch(uint64_t pid, bool wait) {
+void rt_ask_for_watch(uint64_t pid) {
     char path[RT_PATH_SIZE];
     int saved = errno;
-    session_path(path, RT_WATCH_DIRECTORY "/", pid, "");
-    if (mkdir(path, 0700) == 0 && wait) {
-        uint64_t limit = rt_clock_us() + WATCH_TIMEOUT_US;
-        while (access(path, F_OK) == 0 && rt_clock_us() < limit) usleep(20);
-    }
+    session_path(path, RT_REQUEST_DIRECTORY "/", pid, "");
+    mkdir(path, 0700);
     errno = saved;
-}
-
-/* If our parent cannot be observed, it will not report how we end. */
-static bool parent_is_blind(void) {
-    if (state.nearest == (uint64_t)getpid()) return false; /* the shell itself, after exec */
-    return state.from_shell || state.nearest != (uint64_t)getppid();
 }
 
 __attribute__((constructor)) static void set_up(int argc, char **argv, char **env,
@@ -272,17 +283,16 @@ __attribute__((constructor)) static void set_up(int argc, char **argv, char **en
     int saved = errno;
     (void)argc;
     if (!read_session(env)) return;
+    read_program(argv, env);
     hide_variables(env, behind);
-    read_program(argv);
     atomic_store(&state.pid, getpid());
     if (pthread_key_create(&state.quiet, NULL) != 0) return;
     /* Without a session there is nobody to report to. */
     if (access(state.directory, W_OK) == 0) {
-        /* The program after runtell-start may be over in no time and cannot report. */
-        if (parent_is_blind()) rt_ask_for_watch((uint64_t)getpid(), state.starter);
-        if (!state.starter) {
-            report_start(RT_START_LOADED, (uint64_t)getpid(), (uint64_t)getppid(), rt_clock_us());
-        }
+        uint64_t self = (uint64_t)getpid(), parent = (uint64_t)getppid();
+        /* If our parent cannot be observed, it will not report how we end. */
+        if (state.nearest != self && state.nearest != parent) rt_ask_for_watch(self);
+        report_start(RT_START_LOADED, self, parent, rt_clock_us());
         atomic_store(&state.ready, true);
         pthread_atfork(NULL, NULL, notice_fork);
         _dyld_register_func_for_add_image(image_added);

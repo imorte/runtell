@@ -34,8 +34,11 @@
 #define NOT_STARTED 211
 #define MAX_PROCESSES 256
 
+extern char **environ;
+
 static const char *observe, *library_dir, *programs;
 static char work[PATH_MAX]; /* new for every test */
+static char home[PATH_MAX];
 static char run_dir[PATH_MAX], session_dir[PATH_MAX], record_path[PATH_MAX];
 static char actor[PATH_MAX];
 static int failures;
@@ -89,6 +92,7 @@ static void clear_directory(const char *path) {
 }
 
 static char extra_name[100], extra_text[2000]; /* one more file, executable */
+static bool no_copies; /* as if copies of system tools did not work here */
 
 static void prepare_directory(void) {
     clear_directory(run_dir);
@@ -102,6 +106,7 @@ static void prepare_directory(void) {
     write_file(dir, "inner.txt", "more\n", 0644);
     write_file(dir, "inner.sh", "#!/bin/sh\necho \"$0\" \"$1\"\nexit 8\n", 0755);
     if (extra_name[0]) write_file(run_dir, extra_name, extra_text, 0755);
+    if (no_copies) write_file(session_dir, "copies", "", 0600);
 }
 
 /* ---- Running ---- */
@@ -134,9 +139,9 @@ static int finish(pid_t pid) {
 }
 
 static pid_t start_observed(const char *const *command) {
-    const char *argv[64] = {observe, library_dir, session_dir, record_path};
+    const char *argv[128] = {observe, library_dir, session_dir, record_path};
     size_t n = 4;
-    while (*command && n < 63) argv[n++] = *command++;
+    while (*command && n < 127) argv[n++] = *command++;
     argv[n] = NULL;
     return start(argv, "observed.out", "observed.err");
 }
@@ -161,8 +166,22 @@ static void read_record(void) {
     if (!record.complete) fail("the record is not complete");
 }
 
+static bool ignore_process_ids; /* in messages of shells */
+
+static void remove_numbers(char *text) {
+    char *to = text;
+    for (; *text; text++) {
+        if (*text < '0' || *text > '9') *to++ = *text;
+    }
+    *to = '\0';
+}
+
 static void compare_files(const char *a, const char *b) {
     char *x = read_file(work, a), *y = read_file(work, b);
+    if (ignore_process_ids) {
+        remove_numbers(x);
+        remove_numbers(y);
+    }
     if (strcmp(x, y) != 0) fail("--- %s\n%s\n--- %s\n%s", a, x, b, y);
     free(x);
     free(y);
@@ -227,6 +246,7 @@ static bool describe(const rt_event *e, unsigned what, char *out, size_t size) {
     char path[PATH_MAX], to[PATH_MAX] = "";
     int proc = number_of(e->proc);
     size_t n;
+    *out = '\0';
     switch (e->type) {
     case RT_EVENT_PROCESS:
         shorten(e->u.process.path, path);
@@ -419,6 +439,33 @@ static void test_every_call(void) {
     expect_count(1, "1 probe missing all/missing");
 }
 
+/* Around our functions, but not around libc. */
+static void test_syscall(void) {
+    RUN(actor, "syscall");
+    expect(STARTS | FILES | GAPS, "1 start 0 BIN/actor | BIN/actor syscall\n"
+                                  "1 mkdir ok a\n"
+                                  "1 write ok a/x\n"
+                                  "1 probe ok a\n"
+                                  "1 read missing a/y\n"
+                                  "1 rename ok a/x -> a/z\n"
+                                  "1 rename ok a/z -> x\n"
+                                  "1 probe ok x\n"
+                                  "1 delete ok x\n"
+                                  "1 probe ok dir\n"
+                                  "1 list ok dir\n"
+                                  "2 start 1 BIN/actor | actor touch one\n"
+                                  "2 write ok one\n"
+                                  "2 exit 0\n"
+                                  "1 gap dropped files BIN/actor\n"
+                                  "1 exit 9\n");
+}
+
+/* The system does not tell where a directory is if its path is longer than PATH_MAX. */
+static void test_deep(void) {
+    RUN(actor, "deep");
+    expect(GAPS, "1 gap dropped files BIN/actor\n");
+}
+
 static void test_load(void) {
     char plugin[PATH_MAX];
     snprintf(plugin, sizeof plugin, "%s/plugin.so", programs);
@@ -428,12 +475,7 @@ static void test_load(void) {
 
 /* ---- Programs ---- */
 
-static void use_system_path(void) {
-    setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
-}
-
 static void test_spawn(void) {
-    use_system_path();
     RUN(actor, "spawn");
     expect(STARTS | FILES | GAPS,
            "1 start 0 BIN/actor | BIN/actor spawn\n"
@@ -449,7 +491,7 @@ static void test_spawn(void) {
            "1 probe missing nosuch\n"
            "1 probe denied input.txt\n"
            "6 start 1 dir/inner.sh | ./inner.sh arg\n"
-           "6 gap protected files,net,env /bin/sh\n"
+           "6 read ok dir/inner.sh\n"
            "6 exit 8\n"
            "7 start 1 BIN/actor | actor touch one\n"
            "7 write ok one\n"
@@ -467,7 +509,6 @@ static void test_spawn(void) {
 }
 
 static void test_exec(void) {
-    use_system_path();
     RUN(actor, "exec");
     expect(STARTS | FILES | GAPS,
            "1 start 0 BIN/actor | BIN/actor exec\n"
@@ -514,19 +555,15 @@ static void test_shell_functions(void) {
     snprintf(want, sizeof want,
              "1 start 0 BIN/actor | BIN/actor shell\n"
              "2 start 1 /bin/sh | sh -c '%s' touch one; exit 3\n"
-             "2 gap protected files,net,env /bin/sh\n"
              "3 start 2 BIN/actor | BIN/actor touch one\n"
-             "3 write ok one\n"
              "3 exit 0\n"
              "2 exit 3\n"
              "4 start 1 /bin/sh | sh -c '%s' touch two\n"
-             "4 gap protected files,net,env /bin/sh\n"
              "4 start 1 BIN/actor | BIN/actor touch two\n"
-             "4 write ok two\n"
              "4 exit 0\n"
              "1 exit 0\n",
              actor, actor);
-    expect(STARTS | FILES | GAPS, want);
+    expect(STARTS | GAPS, want);
 }
 
 static void test_failures(void) {
@@ -541,80 +578,106 @@ static void test_failures(void) {
     extra_name[0] = '\0';
     RUN("./noshebang");
     expect(STARTS | GAPS, "1 start 0 noshebang | ./noshebang\n"
-                          "1 gap protected files,net,env /bin/sh\n"
                           "1 exit 3\n");
 }
 
 /* ---- Shells and env ---- */
 
-static void test_sh(void) {
-    use_system_path();
-    /* Single commands take the place of the shell. */
-    RUN("/bin/sh", "-c", "$0 touch a && exit 5", actor);
-    expect(STARTS | GAPS, "1 start 0 /bin/sh | /bin/sh -c $0 touch a && exit 5 BIN/actor\n"
-                          "1 gap protected files,net,env,children /bin/sh\n"
-                          "2 start 1 BIN/actor | BIN/actor touch a\n"
-                          "2 exit 0\n"
-                          "1 exit 5\n");
-
-    /* A program that does not exist yet could be anything later. */
-    RUN("/bin/sh", "-c", "cat input.txt > found; ./missing; exit 4");
-    expect(STARTS | GAPS, "1 start 0 /bin/sh | "
-                          "/bin/sh -c cat input.txt > found; ./missing; exit 4\n"
-                          "1 gap protected files,net,env,children /bin/sh\n"
-                          "2 start 1 /bin/cat | cat input.txt\n"
-                          "2 gap protected files,net,env,children /bin/cat\n"
-                          "2 exit 0\n"
-                          "1 exit 4\n");
-
-    /* System programs are reported too, although they cannot be observed. */
-    RUN("/bin/sh", "-c", "/bin/cat input.txt && /bin/sh -c 'exit 2' || /bin/cat dir/inner.txt");
-    expect(STARTS | GAPS,
-           "1 start 0 /bin/sh | /bin/sh -c /bin/cat input.txt && /bin/sh -c 'exit 2' || "
-           "/bin/cat dir/inner.txt\n"
-           "1 gap protected files,net,env /bin/sh\n"
-           "2 start 1 /bin/cat | /bin/cat input.txt\n"
-           "2 gap protected files,net,env,children /bin/cat\n"
-           "2 exit 0\n"
-           "3 start 1 /bin/sh | /bin/sh -c exit 2\n"
-           "3 gap protected files,net,env /bin/sh\n"
-           "3 exit 2\n"
-           "4 start 1 /bin/cat | /bin/cat dir/inner.txt\n"
-           "4 gap protected files,net,env,children /bin/cat\n"
-           "4 exit 0\n"
-           "1 exit 0\n");
+static void script(const char *name, const char *text) {
+    snprintf(extra_name, sizeof extra_name, "%s", name);
+    snprintf(extra_text, sizeof extra_text, "%s", text);
 }
 
-/* What the text does must not depend on our changes to it. */
+static void test_sh(void) {
+    RUN("/bin/sh", "-c", "$0 touch a && cat input.txt > found; exit 5", actor);
+    expect_count(1, "1 start 0 /bin/sh | "
+                    "/bin/sh -c $0 touch a && cat input.txt > found; exit 5 BIN/actor");
+    expect_count(1, "2 start 1 BIN/actor | BIN/actor touch a");
+    expect_count(1, "2 write ok a");
+    /* System programs are reported too, although they cannot be observed. */
+    expect_count(1, "3 start 1 /bin/cat | cat input.txt");
+    expect_count(1, "3 write ok found");
+    expect(GAPS, "3 gap protected files,net,env,children /bin/cat\n");
+    expect_count(1, "3 exit 0");
+    expect_count(1, "1 exit 5");
+
+    RUN("/bin/sh", "tool", "x"); /* does not exist */
+    expect_count(1, "1 read missing tool");
+    char text[PATH_MAX + 200];
+    snprintf(text, sizeof text, "#!/bin/sh\n'%s' touch made\nexit 5\n", actor);
+    script("tool", text);
+    RUN("./tool", "a b", "c");
+    expect(STARTS | GAPS, "1 start 0 tool | ./tool a b c\n"
+                          "2 start 1 BIN/actor | BIN/actor touch made\n"
+                          "2 exit 0\n"
+                          "1 exit 5\n");
+    expect_count(1, "1 read ok tool");
+
+    script("tool", "#!/no/such/interpreter\n");
+    const char *command[] = {"./tool", NULL};
+    prepare_directory();
+    int status = finish(start_observed(command));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 126) fail("no interpreter: %x", status);
+    extra_name[0] = '\0';
+}
+
+/* Where no copy can be made the shell runs all the same, and that is said. */
+static void test_no_copies(void) {
+    no_copies = true;
+    RUN("/bin/sh", "-c", "$0 touch a; echo $SHLVL; exit 5", actor);
+    expect(STARTS | GAPS, "1 start 0 /bin/sh | "
+                          "/bin/sh -c $0 touch a; echo $SHLVL; exit 5 BIN/actor\n"
+                          "1 gap protected files,net,env,children /bin/sh\n"
+                          "1 exit 5\n");
+    no_copies = false;
+}
+
+/*
+ * A shell must do exactly the same under observation. The program runs each text with
+ * the shell, so that all of them need only one copy of it.
+ */
 static void test_same(const char *shell) {
     if (access(shell, X_OK) != 0) skip("this shell is not here");
-    use_system_path();
-    static const char *const texts[] = {
+    ignore_process_ids = true; /* "line 1: 123 Killed: 9" */
+    RUN(actor, "each-text", shell,
         "echo $0 $1 $#; exit 7",
+        "echo $0 $BASH $BASH_VERSION $ZSH_NAME $ZSH_EVAL_CONTEXT",
         "nosuch",
         "./input.txt",
         "if",
-        "echo $-; set -u; echo $NOTHING",
+        "echo (",
+        "echo $-; set -u; echo $MISSING; echo after",
+        "readonly A=1; A=2; echo after",
+        "echo $((1/0)); echo after",
         "echo a; (echo b; exit 3); echo $?",
         "for i in 1 2; do echo $i; done",
         "cat <<END\n$HOME\nEND",
         "echo '$DYLD' \"it's\"",
-        "/usr/bin/printenv _",
+        "echo $_; /usr/bin/printenv _",
         "A=1 /usr/bin/printenv A",
-        "A=1 B=\"$1\" /usr/bin/printenv B 2>/dev/null",
         ">out /bin/echo x; /bin/cat out",
-        "/usr/bin/env | /usr/bin/grep -c -e DYLD -e RUNTELL",
-        "set | /usr/bin/grep -c RUNTELL_",
+        "export -p",
+        "export -p > saved.env; cat saved.env",
+        "set | grep -e DYLD -e RUNTELL -e copies",
+        "/usr/bin/env",
+        "echo $SHLVL; /bin/sh -c 'echo $SHLVL'; /bin/sh -c /usr/bin/env",
+        "echo \"$BASH_EXECUTION_STRING\"",
+        "/bin/ps -o ucomm=,command= -p $$",
+        "set -e -x; echo traced; false; echo no",
+        "trap 'echo returned' RETURN; f() { :; }; f; echo after",
+        "trap 'echo bye' EXIT; exit 4",
+        "\"$ACTOR\" die; echo $?",
+        "/bin/sleep 0.05 & jobs; wait",
+        "type cat; command -v cat; umask",
+        "exec 3>fd3; echo x >&3; exec 3>&-; cat fd3",
+        "cd dir; pwd; echo *",
+        "read x < input.txt; echo $x; cat <(echo sub)",
         "dir/inner.sh x; echo $?",
         "/bin/sh dir/inner.sh y",
         "./noshebang; echo $?",
         "kill -9 $$",
-        "true &\nwait $!; echo $?",
-    };
-    for (size_t i = 0; i < sizeof texts / sizeof *texts; i++) {
-        fprintf(stderr, "%s -c '%s'\n", shell, texts[i]); /* seen if it fails or hangs */
-        RUN(shell, "-c", texts[i], "name", "arg");
-    }
+        "true &\nwait $!; echo $?");
+    ignore_process_ids = false;
 }
 
 static void test_sh_same(void) {
@@ -625,6 +688,7 @@ static void test_bash_same(void) {
     test_same("/bin/bash");
 }
 
+/* Runs as it is where it takes part in the policy for scripts, see copy_make.c. */
 static void test_zsh_same(void) {
     test_same("/bin/zsh");
 }
@@ -633,75 +697,74 @@ static void test_dash_same(void) {
     test_same("/bin/dash");
 }
 
+static void test_ksh_same(void) {
+    test_same("/bin/ksh");
+}
+
+static void test_scripts_same(void) {
+    ignore_process_ids = true;
+    RUN(actor, "each-script",
+        "#!/bin/bash\nset -u\necho $MISSING\necho after\n",
+        "#!/bin/zsh\nset -u\necho $MISSING\necho after\n",
+        "#!/bin/sh\nreadonly A=1\nA=2\necho after\n",
+        "#!/bin/sh\necho $((1/0))\necho after\n",
+        "#!/bin/sh\necho \"{\"; return 3; echo after\n",
+        "#!/bin/bash\necho 'echo appended' >> \"$0\"\necho end\n",
+        "#!/bin/sh\nexport -p > saved.env\ncat saved.env\n",
+        "#!/bin/bash\ndeclare -x\n",
+        "#!/bin/bash\nset | grep -v PPID\n",
+        "#!/bin/bash\nnosuch\nif\n",
+        "#!/bin/bash\n\"$ACTOR\" die\necho $?\n",
+        "#!/bin/bash\nset -x\necho a\n",
+        "#!/bin/bash\nif (return 0 2>/dev/null); then echo sourced; fi\n",
+        "#!/bin/bash\necho ${#BASH_SOURCE[@]} ${BASH_SOURCE[0]} $LINENO $BASH_SUBSHELL\n",
+        "#!/bin/bash\n[[ $0 == \"$BASH_SOURCE\" ]] && echo main\n",
+        "#!/bin/zsh\necho $0 $ZSH_EVAL_CONTEXT\nzmodload zsh/datetime && echo loaded\n",
+        "#!/bin/sh\n[ \"$0\" = ./tool ] && echo main\necho \"$#|$*\"\n",
+        "#!/bin/sh -e\n/bin/cat input.txt\nfalse\necho no\n",
+        "#!/bin/dash\necho $0 $1\n",
+        "#!/bin/ksh\necho $0 $1 ${.sh.version}\n",
+        "#!/bin/csh\necho $0 $1 $shlvl\nsetenv\n",
+        "#!/bin/tcsh -f\necho $0 $1 $tcsh\n",
+        "#!/usr/bin/env bash\necho $0 $BASH $SHLVL\n",
+        "#!/usr/bin/env -S A=1 bash -e\necho $A $-\n",
+        "echo no interpreter $0 $1\n");
+    ignore_process_ids = false;
+}
+
+static void test_startup_files(void) {
+    static const char *const names[] = {".profile", ".bash_profile", ".bashrc", ".zshenv",
+                                        ".zprofile", ".zshrc", ".zlogin", ".env", ".cshrc"};
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        char text[100];
+        snprintf(text, sizeof text, "echo this is %s\n", names[i]);
+        write_file(home, names[i], text, 0644);
+    }
+    RUN("/bin/sh", "-c",
+        "/bin/sh -l -c 'echo 1'; /bin/bash -l -c 'echo 2'; /bin/zsh -l -c 'echo 3'; "
+        "ENV=$HOME/.env /bin/sh -i -c 'echo 4'; /bin/bash -i -c 'echo 5'; /bin/zsh -i -c 'echo 6'; "
+        "/bin/csh -c 'echo 7'; ENV=$HOME/.env /bin/ksh -i -c 'echo 8'");
+}
+
 static void test_shell_options(void) {
-    RUN("/bin/sh", "-e", "-c", "false; echo no");
-    RUN("/bin/sh", "-xc", "echo traced");
-    RUN("/bin/bash", "-eo", "pipefail", "-c", "false | true; echo no");
-    RUN("/bin/bash", "--norc", "-c", "echo x");
-    RUN("/bin/sh", "-c");
+    RUN("/bin/sh", "-c",
+        "sh -e -c 'false; echo no'; sh -xc 'echo traced'; sh -c; echo $?; "
+        "bash -eo pipefail -c 'false | true; echo no'; bash --norc -c 'echo x'; "
+        "bash --posix -c 'echo $SHELLOPTS'; bash -n -c 'if'; echo 'echo $0 $1' | sh -s arg");
 }
 
+/*
+ * A shell replaces itself with the last command. Whoever stops the shell then stops the
+ * command, and nothing is left behind. `*` and `$()` need another shell in between.
+ */
 static void test_signal_to_shell(void) {
-    /* The shell must not stay in between, or the command would survive this. */
-    char text[PATH_MAX + 100];
-    snprintf(text, sizeof text, "'%s' die", actor);
-    RUN("/bin/sh", "-c", text);
-    if (record.signal != SIGKILL) fail("the shell did not hand over to the command");
-}
-
-static void script(const char *name, const char *text) {
-    snprintf(extra_name, sizeof extra_name, "%s", name);
-    snprintf(extra_text, sizeof extra_text, "%s", text);
-}
-
-static void test_scripts(void) {
-    use_system_path();
-    char text[PATH_MAX + 200];
-    snprintf(text, sizeof text, "#!/bin/sh\necho \"$0|$#|$*\"\n'%s' touch made\nexit 5\n", actor);
-    script("tool", text);
-    RUN("./tool", "a b", "c");
-    expect(STARTS | GAPS, "1 start 0 tool | ./tool a b c\n"
-                          "1 gap protected files,net,env /bin/sh\n"
-                          "2 start 1 BIN/actor | BIN/actor touch made\n"
-                          "2 exit 0\n"
-                          "1 exit 5\n");
-    RUN("/bin/sh", "tool", "x");
-    expect_count(1, "2 start 1 BIN/actor | BIN/actor touch made");
-    RUN("/bin/bash", "-e", "./tool");
-    expect_count(1, "2 start 1 BIN/actor | BIN/actor touch made");
-
-    /*
-     * System programs in a script stay invisible, and that is said. Only where System
-     * Integrity Protection is off, as on GitHub, do they load our library.
-     */
-    script("tool", "#!/bin/sh -e\n/bin/cat input.txt\nfalse\necho no\n");
-    RUN("./tool");
-    expect_count(1, "1 gap protected files,net,env,children /bin/sh");
-    expect_count(1, "1 exit 1");
-
-    /* These notice when they are read with `.`, so they are left alone. */
-    script("tool", "#!/bin/bash\nif (return 0 2>/dev/null); then echo sourced; fi\n");
-    RUN("./tool");
-    script("tool", "#!/bin/bash\nset -x\necho a\n");
-    RUN("./tool");
-    script("tool", "#!/bin/bash\necho ${#BASH_SOURCE[@]} ${BASH_SOURCE[0]}\n");
-    RUN("./tool");
-    RUN("/bin/bash", "tool");
-    script("tool", "#!/bin/zsh\necho $0 $ZSH_EVAL_CONTEXT\n");
-    RUN("./tool");
-    script("tool", "#!/bin/sh\n[ \"$0\" = ./tool ] && echo main; return 3\n");
-    RUN("./tool");
-
-    script("tool", "#!/no/such/interpreter\n");
-    const char *command[] = {"./tool", NULL};
-    prepare_directory();
-    int status = finish(start_observed(command));
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 126) fail("no interpreter: %x", status);
-    extra_name[0] = '\0';
+    RUN(actor, "stop-shell", "\"$ACTOR\" wait-for-signal");
+    RUN(actor, "stop-shell", "\"$ACTOR\" wait-for-signal src/*.{css,ts}");
+    RUN(actor, "stop-shell", "\"$ACTOR\" wait-for-signal $(echo x)");
+    RUN(actor, "stop-shell", "\"$ACTOR\" wait-for-signal; echo after");
 }
 
 static void test_env(void) {
-    use_system_path();
     char text[PATH_MAX + 200];
     RUN("/usr/bin/env", "A=1", actor, "touch", "x");
     expect(STARTS | FILES | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env A=1 BIN/actor touch x\n"
@@ -715,12 +778,12 @@ static void test_env(void) {
     expect_count(1, "1 start 0 BIN/actor | BIN/actor names");
     RUN("/usr/bin/env", "/bin/cat", "input.txt");
     expect(STARTS | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env /bin/cat input.txt\n"
-                          "1 gap protected files,net,env /usr/bin/env\n"
                           "1 start 0 /bin/cat | /bin/cat input.txt\n"
                           "1 gap protected files,net,env,children /bin/cat\n"
                           "1 exit 0\n");
     RUN("/usr/bin/env", "sh", "-c", "exit 3");
     expect_count(1, "1 start 0 /bin/sh | sh -c exit 3");
+    RUN("/usr/bin/env", "./noshebang");
     RUN("/usr/bin/env", "no-such-program");
     RUN("/usr/bin/env", "-i", "A=1");
     RUN("/usr/bin/env", "-S", "A=1 /bin/echo x", "y");
@@ -731,7 +794,6 @@ static void test_env(void) {
     script("tool", text);
     RUN("./tool");
     expect(STARTS | FILES | GAPS, "1 start 0 tool | ./tool\n"
-                                  "1 gap protected files,net,env /usr/bin/env\n"
                                   "1 start 0 BIN/actor | BIN/actor touch ./tool\n"
                                   "1 write ok tool\n"
                                   "1 exit 0\n");
@@ -874,7 +936,6 @@ static void test_outlive(void) {
 }
 
 static void test_background(void) {
-    use_system_path();
     prepare_directory();
     const char *command[] = {actor, "background", NULL};
     if (finish(start_observed(command)) != 0) fail("observe failed");
@@ -886,30 +947,90 @@ static void test_background(void) {
     const char *text[] = {"/bin/sh", "-c", "sleep 1 >/dev/null 2>&1 & exit 0", NULL};
     if (finish(start_observed(text)) != 0) fail("observe failed");
     read_record();
-    /* The shell can end before or after the other one has started. */
     expect_count(1, "2 start 1 /bin/sleep | sleep 1");
     expect_count(1, "2 gap running files,net,env,children /bin/sleep");
 }
 
+/* A shell in the background goes on when its file and the session are gone. */
+static void test_background_shell(void) {
+    prepare_directory();
+    const char *command[] = {"/bin/sh", "-c",
+                             "(exec >/dev/null 2>&1; while [ ! -e go ]; do sleep 0.05; done; "
+                             "/bin/sh -c '/usr/bin/env > variables'; echo $? > done) & exit 0",
+                             NULL};
+    if (finish(start_observed(command)) != 0) fail("observe failed");
+    clear_directory(session_dir);
+    write_file(run_dir, "go", "", 0644);
+    wait_for_file("done");
+    usleep(50000);
+    char *code = read_file(run_dir, "done"), *variables = read_file(run_dir, "variables");
+    if (strcmp(code, "0\n") != 0) fail("the shell got into trouble: %s", code);
+    if (strstr(variables, "DYLD") || !strstr(variables, "PATH=")) fail("got: %s", variables);
+    free(code);
+    free(variables);
+}
+
+/* Once the command has started, nothing may keep Runtell from telling how it ended. */
+static void test_wrecked_session(void) {
+    prepare_directory();
+    const char *command[] = {actor, "wreck", session_dir, NULL};
+    if (finish(start_observed(command)) != 0) fail("observe failed");
+    read_record();
+    if (record.code != 7) fail("the command ended with 7, not %d", (int)record.code);
+    expect(GAPS, "1 gap dropped files,net,env,children -\n");
+}
+
+/* Every signal arrives once, whether it was sent to everybody or to Runtell alone. */
 static void test_signals(void) {
+    static const int numbers[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2};
+    for (size_t i = 0; i < 2 * sizeof numbers / sizeof *numbers; i++) {
+        int number = numbers[i / 2];
+        bool group = i % 2;
+        char text[24];
+        snprintf(text, sizeof text, "%d", number);
+        const char *command[] = {actor, "count-signal", text, NULL};
+        prepare_directory();
+        pid_t pid = start_observed(command);
+        wait_for_file("ready");
+        kill(group ? -pid : pid, number);
+        if (finish(pid) != 0) fail("Runtell did not survive signal %d", number);
+        read_record();
+        if (record.code != 1) {
+            fail("signal %d to %s arrived %d times", number, group ? "the group" : "Runtell",
+                 (int)record.code);
+        }
+    }
+
+    /* Without a handler it ends the command. */
     const char *command[] = {actor, "wait-for-signal", NULL};
-    /* Ctrl+C goes to everyone in the foreground. */
     prepare_directory();
     pid_t pid = start_observed(command);
-    wait_for_file("ready");
-    kill(-pid, SIGINT);
-    if (finish(pid) != 0) fail("Runtell did not survive Ctrl+C");
-    read_record();
-    expect(STARTS, "1 start 0 BIN/actor | BIN/actor wait-for-signal\n1 killed 2\n");
-
-    /* Somebody stops Runtell and means the command. */
-    prepare_directory();
-    pid = start_observed(command);
     wait_for_file("ready");
     kill(pid, SIGTERM);
     if (finish(pid) != 0) fail("Runtell did not survive SIGTERM");
     read_record();
     expect(STARTS, "1 start 0 BIN/actor | BIN/actor wait-for-signal\n1 killed 15\n");
+}
+
+/* Ctrl+Z, then fg. */
+static void test_stop(void) {
+    char number[24];
+    int status = 0;
+    snprintf(number, sizeof number, "%d", SIGTERM);
+    const char *command[] = {actor, "count-signal", number, NULL};
+    prepare_directory();
+    pid_t pid = start_observed(command);
+    wait_for_file("ready");
+    kill(-pid, SIGTSTP);
+    if (waitpid(pid, &status, WUNTRACED) != pid || !WIFSTOPPED(status)) {
+        fail("Runtell has not stopped: %x", status);
+        return;
+    }
+    kill(-pid, SIGCONT);
+    kill(-pid, SIGTERM);
+    if (finish(pid) != 0) fail("Runtell has not finished");
+    read_record();
+    if (record.code != 1) fail("SIGTERM arrived %d times", (int)record.code);
 }
 
 /* A real Ctrl+C must reach the command once, not twice. */
@@ -920,8 +1041,8 @@ static void test_terminal(void) {
     if (pid < 0) skip("there are no pseudo-terminals here");
     if (pid == 0) {
         if (chdir(run_dir) != 0) _exit(1);
-        execl(observe, observe, library_dir, session_dir, record_path, actor, "count-interrupts",
-              (char *)NULL);
+        execl(observe, observe, library_dir, session_dir, record_path, actor, "count-signal",
+              "2", (char *)NULL);
         _exit(1);
     }
     wait_for_file("ready");
@@ -934,16 +1055,6 @@ static void test_terminal(void) {
     if (status != 0) fail("Runtell did not survive Ctrl+C: %x", status);
     read_record();
     if (record.code != 1) fail("SIGINT arrived %d times", (int)record.code);
-
-    /* Without a keyboard somebody has sent it to us alone. */
-    prepare_directory();
-    const char *command[] = {actor, "count-interrupts", NULL};
-    pid = start_observed(command);
-    wait_for_file("ready");
-    kill(pid, SIGINT);
-    if (finish(pid) != 0) fail("Runtell did not survive SIGINT");
-    read_record();
-    if (record.code != 1) fail("SIGINT was passed on %d times", (int)record.code);
 }
 
 /* ---- Real programs ---- */
@@ -1010,6 +1121,8 @@ static const struct {
     {"change", test_change},
     {"copy", test_copy},
     {"every-call", test_every_call},
+    {"syscall", test_syscall},
+    {"deep", test_deep},
     {"load", test_load},
     {"spawn", test_spawn},
     {"exec", test_exec},
@@ -1017,13 +1130,16 @@ static const struct {
     {"shell-functions", test_shell_functions},
     {"failures", test_failures},
     {"sh", test_sh},
+    {"no-copies", test_no_copies},
     {"sh-same", test_sh_same},
     {"bash-same", test_bash_same},
     {"zsh-same", test_zsh_same},
     {"dash-same", test_dash_same},
+    {"ksh-same", test_ksh_same},
+    {"scripts-same", test_scripts_same},
+    {"startup-files", test_startup_files},
     {"shell-options", test_shell_options},
     {"signal-to-shell", test_signal_to_shell},
-    {"scripts", test_scripts},
     {"env", test_env},
     {"signed", test_signed},
     {"architectures", test_architectures},
@@ -1033,7 +1149,10 @@ static const struct {
     {"no-descriptors", test_no_descriptors},
     {"outlive", test_outlive},
     {"background", test_background},
+    {"background-shell", test_background_shell},
+    {"wrecked-session", test_wrecked_session},
     {"signals", test_signals},
+    {"stop", test_stop},
     {"terminal", test_terminal},
     {"npm", test_npm},
     {"git", test_git},
@@ -1054,6 +1173,22 @@ int main(int argc, char **argv) {
     snprintf(session_dir, sizeof session_dir, "%s/session", work);
     snprintf(record_path, sizeof record_path, "%s/record", work);
     snprintf(actor, sizeof actor, "%s/actor", programs);
+
+    /*
+     * The tests compare what programs print, some of them their variables. Those of the
+     * caller are nobody's business, and only the real programs need to be found.
+     */
+    static char path[4 * PATH_MAX];
+    static char *clean[] = {NULL};
+    snprintf(path, sizeof path, "%s", getenv("PATH") ? getenv("PATH") : "");
+    snprintf(home, sizeof home, "%s/home", work);
+    if (mkdir(home, 0755) != 0) die(home);
+    environ = clean;
+    bool real = strcmp(argv[5], "npm") == 0 || strcmp(argv[5], "git") == 0 ||
+                strcmp(argv[5], "python") == 0;
+    setenv("PATH", real && *path ? path : "/usr/bin:/bin:/usr/sbin:/sbin", 1);
+    setenv("HOME", home, 1);
+    setenv("ACTOR", actor, 1);
 
     for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
         if (strcmp(tests[i].name, argv[5]) != 0) continue;

@@ -1,10 +1,12 @@
 #include "timeline.h"
 #include "channel.h"
 #include "segment.h"
-#include "unreported.h"
 
+#include <libproc.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/proc.h>
+#include <sys/proc_info.h>
 
 #define NONE SIZE_MAX
 #define BUCKETS 4096
@@ -50,7 +52,8 @@ struct rt_timeline {
     process *processes;
     size_t process_count, process_capacity;
     size_t buckets[BUCKETS];
-    bool out_of_memory;
+    bool lost; /* something is missing, and we do not know what */
+    uint64_t now_us;
 
     /* While replaying. */
     rt_sink sink;
@@ -59,23 +62,33 @@ struct rt_timeline {
 
 /* ---- Storage ---- */
 
-rt_timeline *rt_timeline_new(uint64_t root) {
+rt_timeline *rt_timeline_new(void) {
     rt_timeline *t = calloc(1, sizeof *t);
-    if (!t) return NULL;
-    t->root = root;
-    for (size_t i = 0; i < BUCKETS; i++) t->buckets[i] = NONE;
+    if (t) rt_timeline_clear(t, 0);
     return t;
 }
 
-void rt_timeline_free(rt_timeline *t) {
-    if (!t) return;
+void rt_timeline_clear(rt_timeline *t, uint64_t root) {
     for (size_t i = 0; i < t->step_count; i++) {
         free(t->steps[i].text);
         free((void *)t->steps[i].argv);
     }
+    t->root = root;
+    t->step_count = t->process_count = 0;
+    t->lost = false;
+    for (size_t i = 0; i < BUCKETS; i++) t->buckets[i] = NONE;
+}
+
+void rt_timeline_free(rt_timeline *t) {
+    if (!t) return;
+    rt_timeline_clear(t, 0);
     free(t->steps);
     free(t->processes);
     free(t);
+}
+
+void rt_timeline_lose(rt_timeline *t) {
+    t->lost = true;
 }
 
 static bool grow(rt_timeline *t, void **items, size_t *capacity, size_t count, size_t size) {
@@ -83,7 +96,7 @@ static bool grow(rt_timeline *t, void **items, size_t *capacity, size_t count, s
     size_t bigger = *capacity ? *capacity * 2 : 64;
     void *p = realloc(*items, bigger * size);
     if (!p) {
-        t->out_of_memory = true;
+        t->lost = true;
         return false;
     }
     *items = p;
@@ -132,7 +145,7 @@ static size_t add_step(rt_timeline *t, const rt_event *event) {
     }
     if (!ok) {
         s->dropped = true;
-        t->out_of_memory = true;
+        t->lost = true;
         return NONE;
     }
     return s->order;
@@ -182,7 +195,7 @@ static void settle_expected(rt_timeline *t, process *p) {
     add_step(t, &gap);
 }
 
-/* The parts of a shell that start programs are processes nobody has reported. */
+/* Between two programs there can be some that nobody has reported. */
 static uint64_t known_parent(const rt_timeline *t, uint64_t pid, const rt_start *start) {
     if (pid == t->root) return 0;
     if (start->parent != pid && find(t, start->parent)) return start->parent;
@@ -271,12 +284,11 @@ void rt_timeline_add(void *context, const rt_event *event) {
 }
 
 static bool is_running(const process *p) {
-    return !p->ended && rt_is_running((pid_t)p->pid);
-}
-
-bool rt_timeline_knows(const rt_timeline *t, uint64_t pid) {
-    const process *p = find(t, pid);
-    return p && !p->ended;
+    struct proc_bsdshortinfo info;
+    int size = (int)sizeof info;
+    return !p->ended &&
+           proc_pidinfo((pid_t)p->pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size &&
+           info.pbsi_status != SZOMB;
 }
 
 bool rt_timeline_running(const rt_timeline *t) {
@@ -297,7 +309,8 @@ static int by_time(const void *a, const void *b) {
     return x->order < y->order ? -1 : x->order > y->order;
 }
 
-rt_status rt_timeline_finish(rt_timeline *t, uint64_t now_us, rt_error *err) {
+void rt_timeline_finish(rt_timeline *t, uint64_t now_us) {
+    t->now_us = now_us;
     for (size_t i = 0; i < t->process_count; i++) {
         process *p = &t->processes[i];
         rt_event e;
@@ -319,11 +332,9 @@ rt_status rt_timeline_finish(rt_timeline *t, uint64_t now_us, rt_error *err) {
             e.u.gap.what = t->steps[p->start].event.u.process.path;
             add_step(t, &e);
         }
-        settle_expected(t, p);
+        if (!t->lost) settle_expected(t, p); /* its report may be among what is missing */
     }
-    if (t->out_of_memory) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
     if (t->step_count) qsort(t->steps, t->step_count, sizeof *t->steps, by_time);
-    return RT_OK;
 }
 
 /* ---- Passing on ---- */
@@ -350,12 +361,19 @@ static void pass_on(void *context, const rt_event *event) {
     t->sink.event(t->sink.context, event);
 }
 
-rt_status rt_timeline_replay(rt_timeline *t, const char *session_dir, uint64_t start_us,
-                             rt_sink sink, rt_error *err) {
+void rt_timeline_replay(rt_timeline *t, const char *session_dir, uint64_t start_us, rt_sink sink) {
     rt_sink own = {pass_on, t};
     t->sink = sink;
     t->next = 0;
-    rt_status status = rt_segments_replay(session_dir, start_us, t->root, own, err);
-    if (status == RT_OK) flush(t, NULL);
-    return status;
+    if (rt_segments_replay(session_dir, start_us, t->root, own, NULL) != RT_OK) t->lost = true;
+    flush(t, NULL);
+    if (!t->lost) return;
+    rt_event gap;
+    memset(&gap, 0, sizeof gap);
+    gap.type = RT_EVENT_GAP;
+    gap.proc = t->root;
+    gap.time_us = t->now_us;
+    gap.u.gap.reason = RT_GAP_DROPPED;
+    gap.u.gap.lost = LOST_ALL;
+    sink.event(sink.context, &gap);
 }

@@ -38,6 +38,9 @@ char *rt_number_text(uint64_t number, char out[24]); /* returns `out` */
 
 uint64_t rt_clock_us(void); /* the same clock in every process */
 
+/* The three parts one after the other, cut if they are too long. */
+void rt_path_join(char out[RT_PATH_SIZE], const char *a, const char *b, const char *c);
+
 /* `directory` is where a relative path starts, NULL for the working directory. */
 bool rt_absolute(const char *directory, const char *path, char out[RT_PATH_SIZE]);
 

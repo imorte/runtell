@@ -56,6 +56,12 @@ char *rt_number_text(uint64_t number, char out[24]) {
     return out;
 }
 
+void rt_path_join(char out[RT_PATH_SIZE], const char *a, const char *b, const char *c) {
+    strlcpy(out, a, RT_PATH_SIZE);
+    strlcat(out, b, RT_PATH_SIZE);
+    strlcat(out, c, RT_PATH_SIZE);
+}
+
 uint64_t rt_clock_us(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
 }

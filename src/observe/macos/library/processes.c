@@ -19,6 +19,8 @@ pid_t waitpid_nocancel(pid_t pid, int *status, int options) __asm("_waitpid$NOCA
 int waitid_nocancel(idtype_t type, id_t id, siginfo_t *info, int options)
     __asm("_waitid$NOCANCEL");
 
+#define LOST_ALL ((unsigned)(RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN))
+
 /* ---- Reporting ---- */
 
 static void report_plan(const rt_plan *plan, rt_start_kind kind, uint64_t proc, uint64_t parent,
@@ -42,8 +44,7 @@ static void report_plan(const rt_plan *plan, rt_start_kind kind, uint64_t proc, 
         e.u.gap.lost = plan->lost;
         e.u.gap.what = plan->blind;
         rt_emit(&e);
-        /* It cannot report its end itself, and not every parent waits. */
-        if (!rt_is_starter()) rt_ask_for_watch(proc, false);
+        rt_ask_for_watch(proc); /* it cannot report its end, and not every parent waits */
     }
 }
 
@@ -77,7 +78,10 @@ static void forget_directory(const void *owner) {
 static void remember_directory(const void *owner, const char *path) {
     char full[RT_PATH_SIZE];
     char *known = tracked_directory(owner);
-    if (!rt_absolute(known, path, full)) return;
+    if (!rt_absolute(known, path, full)) {
+        atomic_store(&tracking_failed, true);
+        return;
+    }
     for (size_t i = 0; !known && i < TRACKED_ACTIONS; i++) {
         const void *expected = NULL;
         if (atomic_compare_exchange_strong(&tracked[i].owner, &expected, owner)) {
@@ -156,17 +160,6 @@ static bool make_plan(rt_scratch *memory, const char *directory, const char *pat
     return ok;
 }
 
-/* The changed call failed, but the original one may work: too long, for one. */
-static void fall_back(rt_plan *plan, const char *path, char *const *argv, char *const *envp) {
-    plan->path = path;
-    plan->argv = argv;
-    plan->envp = envp;
-    plan->loads = false;
-    plan->reason = RT_GAP_INJECT;
-    plan->lost = RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN;
-    if (!plan->blind) plan->blind = plan->program;
-}
-
 /* A process that replaces its program reports before, because there is no after. */
 static void report_exec(const rt_plan *plan, char *const *argv) {
     report_plan(plan, RT_START_EXEC, (uint64_t)getpid(), (uint64_t)getppid(), rt_clock_us(),
@@ -185,13 +178,14 @@ static void report_failed_exec(const rt_plan *plan) {
 static void report_not_started(const char *directory, const char *path, int error) {
     char full[RT_PATH_SIZE];
     int saved = errno;
-    if (path && error != EFAULT && *path && rt_absolute(directory, path, full)) {
-        rt_report_probe(full, error);
+    if (path && error != EFAULT && *path) {
+        if (rt_absolute(directory, path, full)) rt_report_probe(full, error);
+        else rt_report_lost(RT_LOST_FILES);
     }
     errno = saved;
 }
 
-static int hook_execve(const char *path, char *const *argv, char *const *envp) {
+int rt_hook_execve(const char *path, char *const *argv, char *const *envp) {
     rt_scratch memory;
     rt_plan plan;
     if (!make_plan(&memory, NULL, path, argv, envp, &plan)) {
@@ -203,7 +197,7 @@ static int hook_execve(const char *path, char *const *argv, char *const *envp) {
     execve(plan.path, plan.argv, plan.envp);
     if (plan.changed) {
         report_failed_exec(&plan);
-        fall_back(&plan, path, argv, envp);
+        rt_plan_fall_back(&plan, path, argv, envp);
         report_exec(&plan, argv);
         execve(path, argv, envp);
     }
@@ -214,13 +208,13 @@ static int hook_execve(const char *path, char *const *argv, char *const *envp) {
     report_not_started(NULL, path, error);
     return -1;
 }
-RT_INTERPOSE(hook_execve, execve);
+RT_INTERPOSE(rt_hook_execve, execve);
 
 /* The child reports itself, but perhaps not before we and Runtell are done. */
 static pid_t hook_fork(void) {
     uint64_t before = rt_clock_us();
     pid_t child = fork();
-    if (child > 0 && rt_observing() && !rt_is_starter()) {
+    if (child > 0 && rt_observing()) {
         int saved = errno;
         rt_report_fork((uint64_t)child, (uint64_t)getpid(), before);
         errno = saved;
@@ -243,6 +237,7 @@ static int hook_posix_spawn(pid_t *pid, const char *path,
     rt_plan plan;
     const char *directory = actions ? tracked_directory(actions) : NULL;
     bool blindly = actions && path && path[0] != '/' && atomic_load(&tracking_failed);
+    if (blindly) rt_report_lost(LOST_ALL);
     if (blindly || !make_plan(&memory, directory, path, argv, envp, &plan)) {
         int error = posix_spawn(pid, path, actions, attributes, argv, envp);
         if (error != 0) report_not_started(directory, path, error);
@@ -255,7 +250,7 @@ static int hook_posix_spawn(pid_t *pid, const char *path,
     int rc = posix_spawn(&child, plan.path, actions, attributes, plan.argv, plan.envp);
     if (rc != 0 && plan.changed) {
         if (exec) report_failed_exec(&plan);
-        fall_back(&plan, path, argv, envp);
+        rt_plan_fall_back(&plan, path, argv, envp);
         if (exec) report_exec(&plan, argv);
         rc = posix_spawn(&child, path, actions, attributes, argv, envp);
     }
@@ -275,7 +270,7 @@ RT_INTERPOSE(hook_posix_spawn, posix_spawn);
 /* ---- Ending ---- */
 
 /* Everything ends up here, also returning from main. */
-static void hook_exit(int code) {
+void rt_hook_exit(int code) {
     if (rt_observing()) {
         rt_event e;
         memset(&e, 0, sizeof e);
@@ -285,7 +280,7 @@ static void hook_exit(int code) {
     }
     _exit(code);
 }
-RT_INTERPOSE(hook_exit, _exit);
+RT_INTERPOSE(rt_hook_exit, _exit);
 
 static pid_t waited(pid_t pid, int status) {
     if (pid > 0 && rt_observing() && (WIFEXITED(status) || WIFSIGNALED(status))) {
@@ -298,6 +293,10 @@ static pid_t waited(pid_t pid, int status) {
         rt_emit(&e);
     }
     return pid;
+}
+
+void rt_report_waited(pid_t pid, int status) {
+    waited(pid, status);
 }
 
 static pid_t hook_waitpid(pid_t pid, int *status, int options) {

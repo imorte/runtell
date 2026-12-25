@@ -9,23 +9,30 @@
 #include <stdint.h>
 
 #define RT_LIBRARY_NAME "runtell-observe.dylib"
-#define RT_STARTER_NAME "runtell-start"
 
 /*
- * The second variable is "<process id>:<session directory>": the process that set
- * it, and where segments go. A shell adds RT_FROM_SHELL to the process id. System
- * programs drop every variable that starts with DYLD_ before they run, so neither of
- * the two shows up in their output.
+ * What observed programs find in their environment. The library takes it out before the
+ * program starts, and system programs drop everything that starts with DYLD_.
  */
 #define RT_ENV_INSERT "DYLD_INSERT_LIBRARIES"
+/* "<process id>:<session directory>": who has set it, and where segments go. */
 #define RT_ENV_SESSION "DYLD_RUNTELL"
-#define RT_FROM_SHELL "+"
+/* For a copy, see copy.h: the path of the original. */
+#define RT_ENV_PROGRAM "DYLD_RUNTELL_PROGRAM"
 
 /* <session directory>/<process id>.lost, a directory: making one needs no descriptor. */
 #define RT_LOST_SUFFIX ".lost"
 
-/* <session directory>/watch/<process id>, see watch.h. */
-#define RT_WATCH_DIRECTORY "watch"
+/*
+ * Programs ask Runtell for something by making a directory in <session directory>/requests:
+ * <process id> to have that process watched, see requests.h, or the name of a tool to have
+ * it copied. Runtell removes the directory when that is done.
+ */
+#define RT_REQUEST_DIRECTORY "requests"
+
+/* Copies are in <session directory>/copies, or a directory that says it did not work. */
+#define RT_COPY_DIRECTORY "copies"
+#define RT_COPY_FAILED ".failed"
 
 /*
  * Several processes report the start of the same program: the one that starts it

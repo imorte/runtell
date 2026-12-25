@@ -1,8 +1,3 @@
-add_executable(test_macos_shell test_shell.c)
-target_link_libraries(test_macos_shell PRIVATE runtell_observe)
-target_include_directories(test_macos_shell PRIVATE ${PROJECT_SOURCE_DIR}/src/observe/macos)
-add_test(NAME macos-shell-text COMMAND test_macos_shell)
-
 # The programs that are observed are built without sanitizers, like any program that
 # a user would run.
 set(programs ${CMAKE_CURRENT_BINARY_DIR}/programs)
@@ -47,11 +42,13 @@ add_custom_target(runtell_signed_programs ALL DEPENDS ${signed} ${programs}/acto
 add_executable(test_macos_observe test_observe.c)
 target_link_libraries(test_macos_observe PRIVATE runtell_core)
 foreach(name
-    open probe list change copy every-call load
+    open probe list change copy every-call syscall deep load
     spawn exec fork shell-functions failures
-    sh sh-same bash-same zsh-same dash-same shell-options signal-to-shell scripts env
+    sh no-copies sh-same bash-same zsh-same dash-same ksh-same scripts-same startup-files
+    shell-options signal-to-shell env
     signed architectures
-    sandbox close-all threads no-descriptors outlive background signals terminal
+    sandbox close-all threads no-descriptors outlive background background-shell
+    wrecked-session signals stop terminal
     npm git python)
   add_test(NAME macos-${name} COMMAND test_macos_observe $<TARGET_FILE:observe>
     ${RUNTELL_LIBRARY_DIR} ${programs} ${CMAKE_CURRENT_BINARY_DIR}/work ${name})

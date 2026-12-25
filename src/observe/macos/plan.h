@@ -2,28 +2,27 @@
  * Decides how to start a program so that it, and what it starts, can be observed.
  * Used by Runtell for the command itself and by the library for everything else.
  *
- * System programs neither load our library nor pass our variables on. For env and
- * the shells the command is changed so that they set the variables again:
+ * System programs neither load our library nor pass our variables on. The ones that
+ * start most other programs, shells and env, are replaced by a copy, see copy.h. For
+ * env there is a shortcut without a copy if the next program can be observed:
  *
- *   env node x           env DYLD_INSERT_LIBRARIES=... node x
- *   sh -c 'node x'       sh -c 'export DYLD_INSERT_LIBRARIES=...; exec node x'
- *   sh script            sh -c 'export DYLD_INSERT_LIBRARIES=...; . "$0"' script
- *
- * Programs they start that would be lost again, such as other system programs, go
- * through runtell-start, which reports them and replaces itself with them.
+ *   env node x    becomes    env DYLD_INSERT_LIBRARIES=... node x
  */
 #ifndef RUNTELL_MACOS_PLAN_H
 #define RUNTELL_MACOS_PLAN_H
 
 #include "program.h"
+#include "support.h"
 
 /* All paths are absolute. The strings belong to the caller. */
 typedef struct rt_session {
     const char *library;
-    const char *starter;
     const char *directory; /* for segments */
     uint64_t self;         /* process id of whoever is asking */
     bool reachable;        /* false if new programs could not use these paths */
+
+    /* Provides the copy of a system tool, see copy.h. False if there is none. */
+    bool (*copy)(const struct rt_session *session, const char *source, char out[RT_PATH_SIZE]);
 } rt_session;
 
 typedef struct rt_plan {
@@ -49,5 +48,8 @@ typedef struct rt_plan {
  */
 void rt_plan_start(const rt_session *session, rt_scratch *memory, const char *directory,
                    const char *path, char *const *argv, char *const *envp, rt_plan *out);
+
+/* The changed call has failed, but the original one may work: too long, for one. */
+void rt_plan_fall_back(rt_plan *plan, const char *path, char *const *argv, char *const *envp);
 
 #endif

@@ -10,6 +10,7 @@
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <pthread.h>
+#include <removefile.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -21,6 +22,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
@@ -219,6 +221,63 @@ static int do_load(const char *plugin) {
     return 0;
 }
 
+/* The compiler warns about syscall because Apple does not promise that it stays. */
+static int do_syscall(void) {
+    char buffer[4096];
+    struct stat st;
+    off_t position = 0;
+    long base = 0;
+    TRY(syscall(SYS_mkdir, "a", 0755));
+    int fd = syscall(SYS_open, "a/x", O_WRONLY | O_CREAT, 0640);
+    if (fstat(fd, &st) == 0) printf("mode %o\n", st.st_mode & 07777);
+    close_ok(fd);
+    int dir = open("a", O_RDONLY);
+    TRY(syscall(SYS_openat, dir, "y", O_RDONLY));
+    TRY(syscall(SYS_renameat, dir, "x", dir, "z"));
+    TRY(syscall(SYS_rename, "a/z", "x"));
+    TRY(syscall(SYS_stat64, "x", &st));
+    TRY(syscall(SYS_unlink, "x"));
+    dir = open("dir", O_RDONLY);
+    TRY(syscall(SYS_getdirentries64, dir, buffer, sizeof buffer, &base) > 0 ? 0 : -1);
+    TRY(syscall(SYS_getpid) == getpid() ? 0 : -1);
+    /* The offset is the fourth argument and takes a whole register. */
+    fd = open("/dev/null", O_RDONLY);
+    TRY(syscall(SYS_pread, fd, buffer, (size_t)1, position));
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        char *plain[] = {"actor", "touch", "one", NULL};
+        syscall(SYS_execve, self, plain, environ);
+        _exit(1);
+    }
+    int status = -1;
+    TRY(syscall(SYS_wait4, pid, &status, 0, NULL) == pid ? 0 : -1);
+    printf("status %d\n", status);
+    TRY(syscall(SYS_clonefileat, AT_FDCWD, "input.txt", AT_FDCWD, "clone.txt", 0));
+    fflush(stdout);
+    syscall(SYS_exit, 9);
+    return 0;
+}
+
+/* Deeper than PATH_MAX. Goes back up, because tools cannot delete that easily. */
+static int do_deep(void) {
+    char name[101];
+    memset(name, 'd', 100);
+    name[100] = '\0';
+    for (int i = 0; i < 13; i++) {
+        TRY(mkdir(name, 0755));
+        TRY(chdir(name));
+    }
+    printf("touch %d\n", touch("file"));
+    TRY(rename("file", "file2"));
+    TRY(unlink("file2"));
+    for (int i = 0; i < 13; i++) {
+        TRY(chdir(".."));
+        TRY(rmdir(name));
+    }
+    return 0;
+}
+
 /* ---- Programs ---- */
 
 static void wait_for(pid_t pid) {
@@ -340,7 +399,66 @@ static int do_shell(void) {
     return 0;
 }
 
+/* Runs every text with the shell. */
+static int do_each_text(char **argv) {
+    char *shell = *argv++;
+    for (; *argv; argv++) {
+        char *command[] = {shell, "-c", *argv, "name", "arg", NULL};
+        printf("--- %s\n", *argv);
+        fprintf(stderr, "--- %s\n", *argv);
+        fflush(stdout);
+        spawn(shell, command, environ, NULL);
+    }
+    return 0;
+}
+
+/* Makes a script of every text and runs it. */
+static int do_each_script(char **argv) {
+    char *command[] = {"./tool", "a b", "c", NULL};
+    char *with_shell[] = {"sh", "./tool", "a b", "c", NULL};
+    for (; *argv; argv++) {
+        printf("--- %s\n", *argv);
+        fprintf(stderr, "--- %s\n", *argv);
+        fflush(stdout);
+        FILE *f = fopen("tool", "w");
+        if (!f || fputs(*argv, f) < 0 || fclose(f) != 0) return 1;
+        chmod("tool", 0755);
+        if (**argv == '#') spawn("./tool", command, environ, NULL);
+        else spawn("/bin/sh", with_shell, environ, NULL);
+    }
+    return 0;
+}
+
+/* Stops a shell like kill() in Node does, and looks whether its command is gone as well. */
+static int do_stop_shell(char *text) {
+    char *command[] = {"sh", "-c", text, NULL};
+    pid_t pid, inner = 0;
+    unlink("ready");
+    if (posix_spawn(&pid, "/bin/sh", NULL, NULL, command, environ) != 0) return 1;
+    for (int i = 0; i < 5000 && !inner; i++) {
+        FILE *f = fopen("ready", "r");
+        if (f) {
+            if (fscanf(f, "%d", &inner) != 1) inner = 0;
+            fclose(f);
+        }
+        usleep(1000);
+    }
+    kill(pid, SIGTERM);
+    wait_for(pid);
+    usleep(20000);
+    printf("same process %d, still there %d\n", inner == pid, kill(inner, 0) == 0);
+    if (inner != pid) kill(inner, SIGKILL);
+    return 0;
+}
+
 /* ---- Trouble ---- */
+
+static int do_wreck(const char *session) {
+    touch("before");
+    removefile(session, NULL, REMOVEFILE_RECURSIVE);
+    touch("after");
+    return 7;
+}
 
 /* Children can no longer write to the session, so they must be left alone. */
 static int do_sandbox(void) {
@@ -426,26 +544,33 @@ static int do_background(void) {
     return 0;
 }
 
+static void write_ready(void) {
+    FILE *f = fopen("ready.new", "w");
+    fprintf(f, "%d\n", getpid());
+    fclose(f);
+    rename("ready.new", "ready");
+}
+
 static int do_wait_for_signal(void) {
-    touch("ready");
+    write_ready();
     for (int i = 0; i < 1000; i++) usleep(10000);
     return 0;
 }
 
-static volatile sig_atomic_t interrupts;
+static volatile sig_atomic_t arrived;
 
-static void on_interrupt(int number) {
+static void on_signal(int number) {
     (void)number;
-    interrupts++;
+    arrived++;
 }
 
 /* A second signal would follow the first one at once. */
-static int do_count_interrupts(void) {
-    signal(SIGINT, on_interrupt);
+static int do_count_signal(int number) {
+    signal(number, on_signal);
     touch("ready");
-    for (int i = 0; i < 500 && !interrupts; i++) usleep(10000);
-    for (int i = 0; i < 20; i++) usleep(10000);
-    return interrupts;
+    for (int i = 0; i < 1000 && !arrived; i++) usleep(5000);
+    for (int i = 0; i < 20; i++) usleep(5000);
+    return arrived;
 }
 
 static int print_names(void) {
@@ -487,7 +612,13 @@ int main(int argc, char **argv) {
     if (strcmp(what, "outlive") == 0) return do_outlive();
     if (strcmp(what, "background") == 0) return do_background();
     if (strcmp(what, "wait-for-signal") == 0) return do_wait_for_signal();
-    if (strcmp(what, "count-interrupts") == 0) return do_count_interrupts();
+    if (strcmp(what, "count-signal") == 0) return do_count_signal(atoi(argv[2]));
+    if (strcmp(what, "syscall") == 0) return do_syscall();
+    if (strcmp(what, "deep") == 0) return do_deep();
+    if (strcmp(what, "each-text") == 0) return do_each_text(argv + 2);
+    if (strcmp(what, "each-script") == 0) return do_each_script(argv + 2);
+    if (strcmp(what, "stop-shell") == 0) return do_stop_shell(argv[2]);
+    if (strcmp(what, "wreck") == 0) return do_wreck(argv[2]);
     fprintf(stderr, "actor: what is %s?\n", what);
     return 99;
 }

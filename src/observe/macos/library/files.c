@@ -62,7 +62,7 @@ static rt_result result_of(int error) {
 
 /* `error` is 0 or errno. With EFAULT the path cannot be read. */
 static bool worth_reporting(const char *path, int error) {
-    return rt_observing() && !rt_is_starter() && error != EFAULT && path && *path;
+    return rt_observing() && error != EFAULT && path && *path;
 }
 
 static void report_at(rt_file_op op, int fd, const char *path, int error, uint64_t time_us) {
@@ -76,7 +76,7 @@ static void report_at(rt_file_op op, int fd, const char *path, int error, uint64
     e.u.file.op = op;
     e.u.file.result = result_of(error);
     e.u.file.path = rt_locate(fd, path, buffer);
-    if (e.u.file.path) rt_emit(&e);
+    if (e.u.file.path && !rt_is_own_path(e.u.file.path)) rt_emit(&e);
     errno = saved;
 }
 
@@ -125,25 +125,26 @@ static bool set_listed(int fd, bool on) {
     return before & bit;
 }
 
-static void report_listing(int fd) {
+void rt_report_listing(int fd) {
     char path[PATH_MAX];
     int saved = errno;
-    if (rt_observing() && !set_listed(fd, true) && rt_fcntl(fd, F_GETPATH, path) == 0) {
-        report(RT_FILE_LIST, AT_FDCWD, path, 0);
+    if (rt_observing() && !set_listed(fd, true)) {
+        if (rt_fcntl(fd, F_GETPATH, path) == 0) report(RT_FILE_LIST, AT_FDCWD, path, 0);
+        else rt_report_lost(RT_LOST_FILES);
     }
     errno = saved;
 }
 
 static DIR *hook_fdopendir(int fd) {
     DIR *d = fdopendir(fd);
-    if (d) report_listing(fd);
+    if (d) rt_report_listing(fd);
     return d;
 }
 RT_INTERPOSE(hook_fdopendir, fdopendir);
 
 static int hook_getattrlistbulk(int fd, void *list, void *out, size_t size, uint64_t options) {
     int rc = getattrlistbulk(fd, list, out, size, options);
-    if (rc >= 0) report_listing(fd);
+    if (rc >= 0) rt_report_listing(fd);
     return rc;
 }
 RT_INTERPOSE(hook_getattrlistbulk, getattrlistbulk);
@@ -274,6 +275,7 @@ static int hook_openbyid(fsid_t *volume, fsobj_id_t *file, int flags) {
     char path[PATH_MAX];
     int fd = openbyid_np(volume, file, flags), saved = errno;
     bool known = fd >= 0 && rt_observing() && rt_fcntl(fd, F_GETPATH, path) == 0;
+    if (!known) rt_report_lost(RT_LOST_FILES); /* it does not say which file is missing */
     errno = saved;
     return known ? opened(fd, AT_FDCWD, path, flags, false) : fd;
 }
@@ -519,8 +521,23 @@ static int hook_chdir(const char *path) {
 }
 RT_INTERPOSE(hook_chdir, chdir);
 
+/* ---- For the other files of the library ---- */
+
 void rt_report_probe(const char *path, int error) {
     report(RT_FILE_PROBE, AT_FDCWD, path, error);
+}
+
+void rt_report_file(rt_file_op op, int fd, const char *path, int error) {
+    report(op, fd, path, error);
+}
+
+void rt_report_open(int fd, int dir, const char *path, int flags) {
+    opened(fd, dir, path, flags, false);
+}
+
+void rt_report_rename(int from_dir, const char *from, int to_dir, const char *to, int error) {
+    errno = error;
+    reported_rename(from_dir, from, to_dir, to, error ? -1 : 0);
 }
 
 #ifdef __x86_64__

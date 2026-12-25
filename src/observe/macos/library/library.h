@@ -39,22 +39,42 @@ void rt_emit(rt_event *event);
 /* Reports a child that runs the same program, from either side of the fork. */
 void rt_report_fork(uint64_t child, uint64_t parent, uint64_t time_us);
 
+/*
+ * Admits that something was missed: a combination of rt_lost. Once per process and
+ * combination, because a program that does it once tends to do it all the time.
+ */
+void rt_report_lost(unsigned lost);
+
 /* The program found out something about a path. `error` is 0 or errno. In files.c. */
 void rt_report_probe(const char *path, int error);
 
-/* Only starts are of interest in runtell-start, not what it looks at. */
-bool rt_is_starter(void);
+/* What a direct system call did, for syscalls.c. In files.c. */
+void rt_report_file(rt_file_op op, int fd, const char *path, int error);
+void rt_report_open(int fd, int dir, const char *path, int flags);
+void rt_report_listing(int fd);
+void rt_report_rename(int from_dir, const char *from, int to_dir, const char *to, int error);
+
+/* The same in processes.c: the hooks themselves, and the end of a child. */
+int rt_hook_execve(const char *path, char *const *argv, char *const *envp);
+void rt_hook_exit(int code) __attribute__((noreturn));
+void rt_report_waited(pid_t pid, int status);
 
 /* For starting programs. False if Runtell has ended and removed the session. */
 bool rt_current_session(rt_session *out);
 
 /*
- * Asks Runtell to look how a process ends, for when nobody else may report it.
- * Waits, though not for long, until that is the case if `wait` is set.
+ * Whether a path belongs to Runtell: nothing that the program would find without us.
+ * macOS looks around next to a program when it starts, so for a copy we do see that.
  */
-void rt_ask_for_watch(uint64_t pid, bool wait);
+bool rt_is_own_path(const char *path);
 
-/* Path behind `path` as seen from `fd`; `path` itself if it is absolute. NULL if unknown. */
+/* Asks Runtell to look how a process ends, for when nobody else may report it. */
+void rt_ask_for_watch(uint64_t pid);
+
+/*
+ * Path behind `path` as seen from `fd`; `path` itself if it is absolute. NULL if the
+ * system cannot tell, for one because it is longer than PATH_MAX; reports that as lost.
+ */
 const char *rt_locate(int fd, const char *path, char buffer[RT_PATH_SIZE]);
 
 #endif
