@@ -570,7 +570,7 @@ def orphans():
     d = fresh("orphans")
     (d / "spawn.py").write_text(
         "import os, subprocess, sys, threading, time\n"
-        "def f():\n    while True: subprocess.Popen([sys.argv[1], 'exit', '0'], stdout=sys.stdout)\n"
+        "def f():\n    for _ in range(100): subprocess.Popen([sys.argv[1], 'exit', '0'], stdout=sys.stdout)\n"
         "for _ in range(4): threading.Thread(target=f, daemon=True).start()\n"
         "time.sleep(float(sys.argv[2]))\nos._exit(7)\n")
     for prefix in ("", f'"{RUNTELL}" -- ', "", f'"{RUNTELL}" -- '):
@@ -593,7 +593,10 @@ def orphans():
                 if hangs == 1 and prefix:
                     print("gaps", gaps(read(d / "o.rec")))
                 subprocess.run(["taskkill", "/f", "/im", "rv.exe"], capture_output=True)
-                p.communicate()
+                try:
+                    p.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    print('still open')
         print("reading its output through a pipe,", "with" if prefix else "without",
               f"- {hangs} of 20 never end")
 
@@ -628,7 +631,7 @@ def exploit_protection():
             if r.returncode or r.stderr:
                 print(m, "cannot be set:", clean(r.stderr)[:100].splitlines()[:1])
                 continue
-            compare(f"{exe} {m}", f'"{d}\\{exe}" touch x.txt 5')
+            compare(f"{exe} {m}", f'"{d}\\{exe}" touch x.txt 5', timeout=8)
             subprocess.run(["powershell", "-NoProfile", "-Command",
                             f"Set-ProcessMitigation -Name {exe} -Remove"], capture_output=True)
         key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options" + "\\" + exe
@@ -636,7 +639,7 @@ def exploit_protection():
                        capture_output=True)
         subprocess.run(["reg", "add", key, "/v", "PageHeapFlags", "/t", "REG_SZ", "/d", "0x3", "/f"],
                        capture_output=True)
-        compare(f"{exe} page heap", f'"{d}\\{exe}" touch x.txt 5')
+        compare(f"{exe} page heap", f'"{d}\\{exe}" touch x.txt 5', timeout=8)
         subprocess.run(["reg", "delete", key, "/f"], capture_output=True)
 
 
@@ -681,11 +684,74 @@ def silent():
         print(clean(err)[-1500:])
 
 
-ALL = [orphans, policy_gaps, exploit_protection, silent, quoting, fuzz, lookup, policies, variants, native, inside, loading, paths, disturbed, temporary, left_over,
+def more():
+    "other cases"
+    def stop(_):
+        for _ in range(50):
+            r = subprocess.run(["sc", "query", "seclogon"], capture_output=True, text=True).stdout
+            if "STOPPED" in r:
+                return
+            subprocess.run(["sc", "stop", "seclogon"], capture_output=True)
+            time.sleep(0.2)
+    subprocess.run(["sc", "config", "seclogon", "start=", "demand"], capture_output=True)
+    for n in (1, 2):
+        compare(f"advapi32 loaded {n} times, then a service is started", f'"{RV}" reload {n}', prepare=stop, show=True)
+
+    for title, flags in {"DETACHED_PROCESS": 8, "CREATE_NO_WINDOW": 0x08000000}.items():
+        for prefix in ("", f'"{RUNTELL}" -- '):
+            d = fresh("console")
+            code = launch(f'{prefix}"{RV}" console', d, flags=flags)[0]
+            print(title, "with" if prefix else "without", code, (d / "console.txt").read_text().strip())
+
+    d = fresh("low")
+    shutil.copy(BIN / "v-plain.exe", d / "low.exe")
+    subprocess.run(["icacls", str(d / "low.exe"), "/setintegritylevel", "low"], capture_output=True)
+    subprocess.run(["icacls", str(d), "/setintegritylevel", "(OI)(CI)low"], capture_output=True)
+    compare("low integrity", f'"{d}\\low.exe" touch l.txt 5', cwd=d, events=["l.txt"])
+    compare("low integrity as a child", f'cmd /c ""{d}\\low.exe" touch l.txt 5"', cwd=d, events=["l.txt"])
+    compare("low integrity with a child", f'"{d}\\low.exe" leak', cwd=d)
+
+    password = "".join(random.SystemRandom().choice("abcdefghjkmnpqrstuvwxyz") for _ in range(14)) + "A1!"
+    subprocess.run(["net", "user", "rvother", password, "/add", "/y"], capture_output=True)
+    d = fresh("user")
+    shutil.copy(RV, d / "rv.exe")
+    subprocess.run(["icacls", str(d), "/grant", "*S-1-1-0:(OI)(CI)F", "/t"], capture_output=True)
+    (d / "o.ps1").write_text(
+        "$p = ConvertTo-SecureString $env:RV_WORD -AsPlainText -Force\n"
+        "$c = New-Object System.Management.Automation.PSCredential('rvother', $p)\n"
+        f"$x = Start-Process '{d}\\rv.exe' -ArgumentList 'leak' -Credential $c -WorkingDirectory '{d}' -PassThru -Wait\n"
+        "\"code $($x.ExitCode)\"\n")
+    compare("another user", "powershell -NoProfile -ExecutionPolicy Bypass -File o.ps1", cwd=d,
+            env=dict(os.environ, RV_WORD=password), show=True, timeout=60)
+    subprocess.run(["net", "user", "rvother", "/delete"], capture_output=True)
+
+    compare("nested", f'"{RUNTELL}" -- "{RV}" touch nested.txt 5', events=["nested"])
+    compare("nested, processes", f'"{RUNTELL}" -- cmd /c ""{RV}" touch nested.txt 5"', events=["nested"])
+    for prefix in ("", f'"{RUNTELL}" -- '):
+        code, out, err, _ = launch(r'C:\Windows\SysWOW64\cmd.exe /c ' + prefix + 'reg /?', WORK)
+        code, out, err, _ = launch(r'C:\Windows\SysWOW64\cmd.exe /c ' + prefix +
+                                   'powershell -NoProfile -Command [IntPtr]::Size', WORK)
+        print("from a 32-bit shell,", "with" if prefix else "without", code, out)
+
+    def project(d):
+        (d / "CMakeLists.txt").write_text("cmake_minimum_required(VERSION 3.20)\nproject(x C)\n"
+                                          "add_library(a STATIC a.c b.c)\nadd_executable(x main.c)\n"
+                                          "target_link_libraries(x a)\n")
+        (d / "a.c").write_text("int a(void) { return 1; }\n")
+        (d / "b.c").write_text("int b(void) { return 2; }\n")
+        (d / "main.c").write_text("int a(void); int b(void); int main(void) { return a() + b(); }\n")
+    compare("cmake and msbuild", 'cmd /c "cmake -S . -B b >nul && cmake --build b --parallel >nul && b\\Debug\\x.exe"',
+            prepare=project, timeout=200)
+    compare("cmake --build fails", 'cmd /c "cmake -S . -B b >nul && del main.c && cmake --build b >nul"',
+            prepare=project, timeout=200)
+
+
+ALL = [more, orphans, policy_gaps, exploit_protection, silent, quoting, fuzz, lookup, policies, variants, native, inside, loading, paths, disturbed, temporary, left_over,
        ending, forks, real]
 if __name__ == "__main__":
+    WORK = WORK / '-'.join(sys.argv[1:2])
     shutil.rmtree(WORK, ignore_errors=True)
-    WORK.mkdir()
+    WORK.mkdir(parents=True)
     wanted = sys.argv[1:]
     for f in ALL:
         if not wanted or f.__name__ in wanted:

@@ -29,5 +29,28 @@ jobs:
         continue-on-error: true
         shell: cmd
         run: review\build.cmd
-      - name: Compare
-        run: python review/drive.py orphans policy_gaps exploit_protection silent
+      - name: Compare, policy_gaps
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        run: python review/drive.py policy_gaps
+      - name: Compare, silent
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python review/drive.py silent
+      - name: Compare, more
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 6
+        run: python review/drive.py more
+      - name: Compare, orphans
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 6
+        run: python review/drive.py orphans
+      - name: Compare, exploit_protection
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 7
+        run: python review/drive.py exploit_protection

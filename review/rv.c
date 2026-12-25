@@ -640,6 +640,40 @@ static int envhash(void) {
     return 0;
 }
 
+/* ---- A library that is loaded, freed and loaded again ---- */
+
+static int reload(int times) {
+    HMODULE advapi = NULL;
+    for (int i = 0; i < times; i++) {
+        if (advapi) {
+            FreeLibrary(advapi);
+            printf("sechost %s\n", GetModuleHandleW(L"sechost.dll") ? "stays" : "gone");
+        }
+        advapi = LoadLibraryW(L"advapi32.dll");
+        if (!advapi) return 1;
+    }
+    typedef void *(WINAPI * manager_function)(const wchar_t *, const wchar_t *, DWORD);
+    typedef void *(WINAPI * service_function)(void *, const wchar_t *, DWORD);
+    typedef BOOL(WINAPI * start_function)(void *, DWORD, const wchar_t **);
+    manager_function manager = (manager_function)(void *)GetProcAddress(advapi, "OpenSCManagerW");
+    service_function service = (service_function)(void *)GetProcAddress(advapi, "OpenServiceW");
+    start_function run = (start_function)(void *)GetProcAddress(advapi, "StartServiceW");
+    void *m = manager(NULL, NULL, 1);
+    void *s = m ? service(m, L"seclogon", 0x10) : NULL;
+    printf("started %d\n", s ? run(s, 0, NULL) : -1);
+    return 0;
+}
+
+/* Does this process have a console? To a file, because there may be nothing to print to. */
+static int console(void) {
+    FILE *f = fopen("console.txt", "w");
+    DWORD ids[10];
+    if (!f) return 1;
+    fprintf(f, "%s\n", GetConsoleProcessList(ids, 10) ? "has a console" : "has none");
+    fclose(f);
+    return 5;
+}
+
 int wmain(int argc, wchar_t **argv) {
     const wchar_t *a = argc > 1 ? argv[1] : L"";
     GetModuleFileNameW(NULL, self, MAX_PATH * 4);
@@ -662,6 +696,8 @@ int wmain(int argc, wchar_t **argv) {
     if (!wcscmp(a, L"stack")) return stack();
     if (!wcscmp(a, L"load")) return load(argc, argv);
     if (!wcscmp(a, L"space")) return space(_wtoi(argv[2]));
+    if (!wcscmp(a, L"reload")) return reload(_wtoi(argv[2]));
+    if (!wcscmp(a, L"console")) return console();
     if (!wcscmp(a, L"envhash")) return envhash();
     if (!wcscmp(a, L"move")) return printf("%d %lu\n", MoveFileExW(argv[2], argv[3], 3), GetLastError()), 0;
     if (!wcscmp(a, L"delete")) return printf("%d\n", DeleteFileW(argv[2])), 0;
