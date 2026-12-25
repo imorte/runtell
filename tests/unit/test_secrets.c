@@ -294,7 +294,11 @@ static void test_speed(void) {
         "eyJ",   "bot123:",  "123456:",  "@",       "a@",   "a:b@c ",  "PASSWORD '", "set ",
         "bearer ", "login ", "BY '",     "password  ", "?token=", "--password=", "hooks.slack.com/",
     };
+#ifdef RT_ARENA_EXACT
+    enum { SIZE = 40000 }; /* with sanitizers everything is ten times slower */
+#else
     enum { SIZE = 300000 };
+#endif
     char *text = malloc(SIZE + 1);
     rt_text out = {0};
     if (!text) abort();

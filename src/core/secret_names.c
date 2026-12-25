@@ -86,6 +86,7 @@ static bool has_strong_word(const char *s) {
         "credential", "apikey",        "accesskey",     "privatekey", "secretkey", "signingkey",
         "encryptionkey", "authorization", "bearer", "cookie", "mnemonic",
     };
+    if (strlen(s) < strlen("token")) return false; /* the shortest one */
     for (size_t i = 0; i < COUNT(strong); i++) {
         const char *found = strstr(s, strong[i]);
         if (!found) continue;
