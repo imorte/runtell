@@ -281,7 +281,20 @@ static pid_t hook_waitpid_nocancel(pid_t pid, int *status, int options) {
 }
 RT_INTERPOSE(hook_waitpid_nocancel, waitpid_nocancel);
 
-/* wait and wait3 call this one. */
+static pid_t hook_wait(int *status) {
+    int own = 0;
+    pid_t child = wait(status ? status : &own);
+    return waited(child, child > 0 && status ? *status : own);
+}
+RT_INTERPOSE(hook_wait, wait);
+
+static pid_t hook_wait3(int *status, int options, struct rusage *usage) {
+    int own = 0;
+    pid_t child = wait3(status ? status : &own, options, usage);
+    return waited(child, child > 0 && status ? *status : own);
+}
+RT_INTERPOSE(hook_wait3, wait3);
+
 static pid_t hook_wait4(pid_t pid, int *status, int options, struct rusage *usage) {
     int own = 0;
     pid_t child = wait4(pid, status ? status : &own, options, usage);

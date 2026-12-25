@@ -17,6 +17,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define WATCH_TIMEOUT_US 50000
+
 static struct {
     _Atomic(bool) ready;
     _Atomic(pid_t) pid;
@@ -24,6 +26,7 @@ static struct {
     _Atomic(unsigned) segments; /* made by this process, for their names */
     pthread_key_t quiet;        /* unlike __thread it never allocates */
     bool starter;
+    bool from_shell;
     uint64_t nearest;
     char library[PATH_MAX];
     char starter_path[PATH_MAX];
@@ -195,6 +198,10 @@ static bool read_session(char *const *env) {
     Dl_info info;
     if (!value) return false;
     state.nearest = strtoull(value, &end, 10) & (((uint64_t)1 << RT_PID_BITS) - 1);
+    if (*end == RT_FROM_SHELL[0]) {
+        state.from_shell = true;
+        end++;
+    }
     if (*end != ':' || end[1] != '/') return false;
     if (strlcpy(state.directory, end + 1, PATH_MAX) >= PATH_MAX) return false;
 
@@ -216,6 +223,22 @@ static void read_program(char **argv) {
     state.starter = strcmp(state.program, state.starter_path) == 0;
 }
 
+/*
+ * Our parent cannot be observed and will not report how we end: ask Runtell to look.
+ * runtell-start waits until that is the case, since the next program may be over in
+ * no time and cannot report anything itself.
+ */
+static void ask_for_watch(void) {
+    char path[RT_PATH_SIZE];
+    uint64_t parent = (uint64_t)getppid();
+    if (state.nearest == (uint64_t)getpid()) return; /* the shell itself, after exec */
+    if (state.nearest == parent && !state.from_shell) return;
+    snprintf(path, sizeof path, "%s/" RT_WATCH_DIRECTORY "/%d", state.directory, getpid());
+    if (mkdir(path, 0700) != 0 || !state.starter) return;
+    uint64_t limit = rt_clock_us() + WATCH_TIMEOUT_US;
+    while (access(path, F_OK) == 0 && rt_clock_us() < limit) usleep(20);
+}
+
 __attribute__((constructor)) static void set_up(int argc, char **argv, char **env) {
     int saved = errno;
     (void)argc;
@@ -228,6 +251,7 @@ __attribute__((constructor)) static void set_up(int argc, char **argv, char **en
     if (pthread_key_create(&state.quiet, NULL) != 0) return;
     /* Without a session there is nobody to report to. */
     if (access(state.directory, W_OK) == 0) {
+        ask_for_watch();
         if (!state.starter) report_start(RT_START_LOADED, (uint64_t)getppid());
         atomic_store(&state.ready, true);
         pthread_atfork(NULL, NULL, notice_fork);

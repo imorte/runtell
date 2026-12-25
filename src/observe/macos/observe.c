@@ -7,9 +7,11 @@
 #include "plan.h"
 #include "segment.h"
 #include "timeline.h"
+#include "watch.h"
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <paths.h>
 #include <signal.h>
 #include <spawn.h>
@@ -39,6 +41,8 @@ typedef struct run {
     rt_plan plan;
     pid_t child;
     uint64_t start_us;
+    rt_watch watch;
+    bool watching;
 } run;
 
 /* ---- Finding ---- */
@@ -174,8 +178,11 @@ static rt_status start_command(run *r, const rt_run_options *options, rt_error *
     return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0, "%s: %s", options->argv[0], strerror(error));
 }
 
-static rt_status wait_for_command(const run *r, rt_run_result *result, rt_error *err) {
+static rt_status wait_for_command(run *r, rt_run_result *result, rt_error *err) {
     int status;
+    if (r->watching && rt_watch_process(&r->watch, r->child)) {
+        while (!rt_watch_step(&r->watch, r->child, -1)) continue;
+    }
     while (waitpid(r->child, &status, 0) != r->child) {
         if (errno != EINTR) {
             return rt_fail(err, RT_ERR_IO, 0, "cannot wait for the command: %s", strerror(errno));
@@ -217,6 +224,7 @@ static void add_lost(const run *r, rt_timeline *t, uint64_t now_us) {
         char *end;
         uint64_t pid = strtoull(entry->d_name, &end, 10);
         if (pid == 0 || strcmp(end, RT_LOST_SUFFIX) != 0) continue;
+        unlinkat(dirfd(d), entry->d_name, AT_REMOVEDIR);
         rt_event e;
         memset(&e, 0, sizeof e);
         e.type = RT_EVENT_GAP;
@@ -229,37 +237,68 @@ static void add_lost(const run *r, rt_timeline *t, uint64_t now_us) {
     if (d) closedir(d);
 }
 
+static void add_exit(rt_timeline *t, pid_t pid, uint64_t time_us, int64_t code, int signal) {
+    rt_event e;
+    memset(&e, 0, sizeof e);
+    e.type = RT_EVENT_EXIT;
+    e.proc = (uint64_t)pid;
+    e.time_us = time_us;
+    e.u.exit.code = code | RT_EXIT_WAITED;
+    e.u.exit.signal = signal;
+    rt_timeline_add(t, &e);
+}
+
+/* Puts the exits that we have seen ourselves between the events of the library. */
+typedef struct merge {
+    const run *r;
+    rt_timeline *t;
+    size_t next;
+} merge;
+
+static void add_exits_until(merge *m, uint64_t time_us) {
+    for (; m->next < m->r->watch.count; m->next++) {
+        const rt_exit *x = &m->r->watch.exits[m->next];
+        uint64_t at = x->time_us - m->r->start_us;
+        if (at > time_us) return;
+        add_exit(m->t, x->pid, at, WIFEXITED(x->status) ? WEXITSTATUS(x->status) : 0,
+                 WIFSIGNALED(x->status) ? WTERMSIG(x->status) : 0);
+    }
+}
+
+static void add_merged(void *context, const rt_event *event) {
+    merge *m = context;
+    add_exits_until(m, event->time_us);
+    rt_timeline_add(m->t, event);
+}
+
 /* Reads everything written so far. The caller frees *out, also after a failure. */
 static rt_status read_timeline(const run *r, const rt_run_options *options,
                                const rt_run_result *result, uint64_t end_us, rt_timeline **out,
                                rt_error *err) {
     rt_timeline *t = *out = rt_timeline_new((uint64_t)r->child);
     if (!t) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
-    rt_sink into = {rt_timeline_add, t};
+    merge m = {r, t, 0};
+    rt_sink into = {add_merged, &m};
     add_command_start(r, options, t);
     rt_status status =
         rt_segments_replay(r->directory, r->start_us, (uint64_t)r->child, into, err);
-    rt_event e;
-    memset(&e, 0, sizeof e);
-    e.type = RT_EVENT_EXIT;
-    e.proc = (uint64_t)r->child;
-    e.time_us = end_us;
-    e.u.exit.code = result->code | RT_EXIT_WAITED;
-    e.u.exit.signal = result->signal;
-    rt_timeline_add(t, &e);
+    add_exits_until(&m, UINT64_MAX);
+    add_exit(t, r->child, end_us, result->code, result->signal);
     return status;
 }
 
-static rt_status report(const run *r, const rt_run_options *options, const rt_run_result *result,
+static rt_status report(run *r, const rt_run_options *options, const rt_run_result *result,
                         rt_sink sink, rt_error *err) {
     uint64_t end_us = rt_clock_us() - r->start_us;
     rt_timeline *t;
+    if (r->watching) rt_watch_step(&r->watch, 0, 0);
     rt_status status = read_timeline(r, options, result, end_us, &t, err);
     if (status == RT_OK && rt_timeline_running(t)) {
         for (int waited = 0; waited < GRACE_US && rt_timeline_running(t);
              waited += GRACE_STEP_US) {
             usleep(GRACE_STEP_US);
         }
+        if (r->watching) rt_watch_step(&r->watch, 0, 0);
         rt_timeline_free(t);
         status = read_timeline(r, options, result, end_us, &t, err);
     }
@@ -284,6 +323,8 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
     rt_status status = find_libraries(r, options, err);
     if (status == RT_OK) status = find_command(r, options->argv[0], err);
     if (status == RT_OK) status = copy_environment(r, err);
+    bool opened = status == RT_OK;
+    if (opened) r->watching = rt_watch_open(&r->watch, r->directory);
     if (status == RT_OK) status = start_command(r, options, err);
     if (status == RT_OK) {
         signal_target = r->child;
@@ -291,6 +332,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
         signal_target = 0;
     }
     if (status == RT_OK) status = report(r, options, result, sink, err);
+    if (opened) rt_watch_close(&r->watch);
     give_back_signals(before);
     rt_scratch_close(&r->memory);
     free(r);

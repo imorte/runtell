@@ -13,14 +13,19 @@
 
 /*
  * The second variable is "<process id>:<session directory>": the process that set
- * it, and where segments go. System programs drop every variable that starts with
- * DYLD_ before they run, so neither of the two shows up in their output.
+ * it, and where segments go. A shell adds RT_FROM_SHELL to the process id. System
+ * programs drop every variable that starts with DYLD_ before they run, so neither of
+ * the two shows up in their output.
  */
 #define RT_ENV_INSERT "DYLD_INSERT_LIBRARIES"
 #define RT_ENV_SESSION "DYLD_RUNTELL"
+#define RT_FROM_SHELL "+"
 
 /* <session directory>/<process id>.lost, a directory: making one needs no descriptor. */
 #define RT_LOST_SUFFIX ".lost"
+
+/* <session directory>/watch/<process id>, see watch.h. */
+#define RT_WATCH_DIRECTORY "watch"
 
 /*
  * Several processes report the start of the same program: the one that starts it

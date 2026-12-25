@@ -198,13 +198,29 @@ static bool contains(const char *text, size_t length, const char *what) {
     return memmem(text, length, what, strlen(what)) != NULL;
 }
 
+/* `return` outside of a function is an error in a script, but ends a sourced one. */
+static bool returns_from_script(const char *script, size_t length) {
+    const char *end = script + length;
+    int depth = 0;
+    for (const char *p = script; p < end; p++) {
+        if (*p == '{') depth++;
+        else if (*p == '}') depth--;
+        else if (*p == 'r' && depth <= 0 && end - p >= 6 && memcmp(p, "return", 6) == 0) {
+            bool starts = p == script || !(isalnum((unsigned char)p[-1]) || p[-1] == '_');
+            bool ends = end - p == 6 || !(isalnum((unsigned char)p[6]) || p[6] == '_');
+            if (starts && ends) return true;
+        }
+    }
+    return false;
+}
+
 bool rt_shell_minds_sourcing(const char *script, size_t length) {
     static const char *const signs[] = {
         "BASH_SOURCE[1]", "#BASH_SOURCE", "BASH_SOURCE[@]", "FUNCNAME",     "caller",
-        "(return",        "( return",     "return 0 2>",    "ZSH_EVAL_CONTEXT", "ZSH_ARGZERO",
-        "funcfiletrace",  "funcstack",    "$-",             "${-",          "xtrace",
-        "BASH_EXECUTION_STRING", NULL};
+        "ZSH_EVAL_CONTEXT", "ZSH_ARGZERO", "funcfiletrace", "funcstack",    "$-",
+        "${-",            "xtrace",       "BASH_EXECUTION_STRING", NULL};
     if (memchr(script, '\0', length)) return true; /* data after the script */
+    if (returns_from_script(script, length)) return true;
     for (size_t i = 0; signs[i]; i++) {
         if (contains(script, length, signs[i])) return true;
     }

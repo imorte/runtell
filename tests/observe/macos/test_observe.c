@@ -1,0 +1,942 @@
+/*
+ * Runs commands with and without the observer in the same fresh directory, compares
+ * what they print and return, and checks the recorded events.
+ *
+ * usage: test_observe <observe> <library dir> <programs dir> <work dir> <test>
+ *
+ * Events are compared as text, one per line:
+ *
+ *   1 start 0 BIN/actor | actor touch one
+ *   1 write ok one
+ *   1 gap protected files,net,env /bin/sh
+ *   1 exit 0
+ *
+ * Processes are numbered in order of appearance. Files outside of the directory and
+ * of the programs are left out.
+ */
+#include "runtell/record.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <removefile.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define SKIPPED 77
+#define NOT_STARTED 211
+#define MAX_PROCESSES 256
+
+static const char *observe, *library_dir, *programs;
+static char work[PATH_MAX]; /* new for every test */
+static char run_dir[PATH_MAX], session_dir[PATH_MAX], record_path[PATH_MAX];
+static char actor[PATH_MAX];
+static int failures;
+
+static void fail(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    vfprintf(stderr, format, args);
+    va_end(args);
+    fputc('\n', stderr);
+    failures++;
+}
+
+static void die(const char *what) {
+    perror(what);
+    exit(1);
+}
+
+static void skip(const char *why) {
+    printf("skipped: %s\n", why);
+    exit(SKIPPED);
+}
+
+/* ---- Files ---- */
+
+static void write_file(const char *directory, const char *name, const char *text, mode_t mode) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", directory, name);
+    FILE *f = fopen(path, "w");
+    if (!f || fputs(text, f) < 0 || fclose(f) != 0 || chmod(path, mode) != 0) die(path);
+}
+
+/* Up to a limit; the caller frees it. */
+static char *read_file(const char *directory, const char *name) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", directory, name);
+    char *text = calloc(1, 1 << 20);
+    FILE *f = fopen(path, "r");
+    if (!text) die("calloc");
+    if (f) {
+        if (fread(text, 1, (1 << 20) - 1, f) == 0 && ferror(f)) die(path);
+        fclose(f);
+    }
+    return text;
+}
+
+static void clear_directory(const char *path) {
+    /* Everything this test makes is below its own directory. */
+    if (strncmp(path, work, strlen(work)) != 0) die("clear_directory");
+    if (removefile(path, NULL, REMOVEFILE_RECURSIVE) != 0 && errno != ENOENT) die(path);
+}
+
+static char extra_name[100], extra_text[2000]; /* one more file, executable */
+
+static void prepare_directory(void) {
+    clear_directory(run_dir);
+    clear_directory(session_dir);
+    if (mkdir(run_dir, 0755) != 0 || mkdir(session_dir, 0700) != 0) die("mkdir");
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s/dir", run_dir);
+    if (mkdir(dir, 0755) != 0) die(dir);
+    write_file(run_dir, "input.txt", "some text\n", 0644);
+    write_file(run_dir, "noshebang", "exit 3\n", 0755);
+    write_file(dir, "inner.txt", "more\n", 0644);
+    write_file(dir, "inner.sh", "#!/bin/sh\necho \"$0\" \"$1\"\nexit 8\n", 0755);
+    if (extra_name[0]) write_file(run_dir, extra_name, extra_text, 0755);
+}
+
+/* ---- Running ---- */
+
+static pid_t start(const char *const *argv, const char *out, const char *err) {
+    pid_t pid = fork();
+    if (pid < 0) die("fork");
+    if (pid > 0) return pid;
+    char path[PATH_MAX];
+    setpgid(0, 0);
+    if (chdir(run_dir) != 0) die(run_dir);
+    int null = open("/dev/null", O_RDONLY);
+    snprintf(path, sizeof path, "%s/%s", work, out);
+    int o = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    snprintf(path, sizeof path, "%s/%s", work, err);
+    int e = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (null < 0 || o < 0 || e < 0) die(path);
+    dup2(null, 0);
+    dup2(o, 1);
+    dup2(e, 2);
+    for (int fd = 3; fd < 20; fd++) close(fd);
+    execvp(argv[0], (char *const *)(uintptr_t)argv);
+    _exit(NOT_STARTED);
+}
+
+static int finish(pid_t pid) {
+    int status;
+    if (waitpid(pid, &status, 0) != pid) die("waitpid");
+    return status;
+}
+
+static pid_t start_observed(const char *const *command) {
+    const char *argv[64] = {observe, library_dir, session_dir, record_path};
+    size_t n = 4;
+    while (*command && n < 63) argv[n++] = *command++;
+    argv[n] = NULL;
+    return start(argv, "observed.out", "observed.err");
+}
+
+static rt_record record;
+
+/* Process ids in order of appearance in the record. */
+static uint64_t known[MAX_PROCESSES];
+static int known_count;
+
+static void read_record(void) {
+    rt_error err;
+    FILE *f = fopen(record_path, "rb");
+    if (!f) die(record_path);
+    rt_record_free(&record);
+    known_count = 0;
+    if (rt_record_read(f, &record, &err) != RT_OK) {
+        fprintf(stderr, "record: %s\n", err.message);
+        exit(1);
+    }
+    fclose(f);
+    if (!record.complete) fail("the record is not complete");
+}
+
+static void compare_files(const char *a, const char *b) {
+    char *x = read_file(work, a), *y = read_file(work, b);
+    if (strcmp(x, y) != 0) fail("--- %s\n%s\n--- %s\n%s", a, x, b, y);
+    free(x);
+    free(y);
+}
+
+/* The heart of it: nothing may change when we watch. */
+static void run_both(const char *const *command) {
+    prepare_directory();
+    int plain = finish(start(command, "plain.out", "plain.err"));
+    if (WIFEXITED(plain) && WEXITSTATUS(plain) == NOT_STARTED) skip("the command does not run here");
+    prepare_directory();
+    int observed = finish(start_observed(command));
+    if (observed != 0) {
+        char *err = read_file(work, "observed.err");
+        fail("observe failed with %x: %s", observed, err);
+        exit(1);
+    }
+    read_record();
+    compare_files("plain.out", "observed.out");
+    compare_files("plain.err", "observed.err");
+    int code = WIFEXITED(plain) ? WEXITSTATUS(plain) : 0;
+    int signal_number = WIFSIGNALED(plain) ? WTERMSIG(plain) : 0;
+    if (record.code != code || record.signal != signal_number) {
+        fail("ended with %d, signal %d; without Runtell %d, signal %d", (int)record.code,
+             record.signal, code, signal_number);
+    }
+}
+
+#define RUN(...) run_both((const char *const[]){__VA_ARGS__, NULL})
+
+/* ---- Events as text ---- */
+
+enum { STARTS = 1, FILES = 2, GAPS = 4 };
+
+/* False for files that are none of the test's business. */
+static bool shorten(const char *path, char out[PATH_MAX]) {
+    size_t r = strlen(run_dir), p = strlen(programs);
+    if (strcmp(path, run_dir) == 0) {
+        strcpy(out, ".");
+    } else if (strncmp(path, run_dir, r) == 0 && path[r] == '/') {
+        snprintf(out, PATH_MAX, "%s", path + r + 1);
+    } else if (strncmp(path, programs, p) == 0 && path[p] == '/') {
+        snprintf(out, PATH_MAX, "BIN/%s", path + p + 1);
+    } else {
+        snprintf(out, PATH_MAX, "%s", path);
+        return false;
+    }
+    return true;
+}
+
+static int number_of(uint64_t pid) {
+    for (int i = 0; i < known_count; i++) {
+        if (known[i] == pid) return i + 1;
+    }
+    if (pid == 0 || known_count == MAX_PROCESSES) return 0;
+    known[known_count++] = pid;
+    return known_count;
+}
+
+/* Returns false if the event is not wanted. */
+static bool describe(const rt_event *e, unsigned what, char *out, size_t size) {
+    char path[PATH_MAX], to[PATH_MAX] = "";
+    int proc = number_of(e->proc);
+    size_t n;
+    switch (e->type) {
+    case RT_EVENT_PROCESS:
+        shorten(e->u.process.path, path);
+        n = (size_t)snprintf(out, size, "%d start %d %s |", proc, number_of(e->u.process.parent),
+                             path);
+        for (const char *const *a = e->u.process.argv; a && *a && n < size; a++) {
+            shorten(*a, path);
+            n += (size_t)snprintf(out + n, size - n, " %s", path);
+        }
+        return what & STARTS;
+    case RT_EVENT_EXIT:
+        if (e->u.exit.signal) snprintf(out, size, "%d killed %d", proc, e->u.exit.signal);
+        else snprintf(out, size, "%d exit %d", proc, (int)e->u.exit.code);
+        return what & STARTS;
+    case RT_EVENT_GAP:
+        shorten(e->u.gap.what ? e->u.gap.what : "-", path);
+        n = (size_t)snprintf(out, size, "%d gap %s ", proc, rt_gap_reason_name(e->u.gap.reason));
+        for (unsigned bit = 1; bit <= RT_LOST_CHILDREN; bit <<= 1) {
+            if (!(e->u.gap.lost & bit)) continue;
+            n += (size_t)snprintf(out + n, size - n, "%s%s", out[n - 1] == ' ' ? "" : ",",
+                                  rt_lost_name((rt_lost)bit));
+        }
+        snprintf(out + n, size - n, " %s", path);
+        return what & GAPS;
+    case RT_EVENT_FILE:
+        if (!shorten(e->u.file.path, path)) return false;
+        if (e->u.file.to) shorten(e->u.file.to, to);
+        snprintf(out, size, "%d %s %s %s%s%s", proc, rt_file_op_name(e->u.file.op),
+                 rt_result_name(e->u.file.result), path, *to ? " -> " : "", to);
+        return what & FILES;
+    default: snprintf(out, size, "unexpected type %d", e->type); return true;
+    }
+}
+
+static char *all_events(unsigned what) {
+    size_t size = 1 << 20, n = 0;
+    char *text = calloc(1, size), line[2 * PATH_MAX];
+    if (!text) die("calloc");
+    for (size_t i = 0; i < record.count; i++) {
+        if (!describe(&record.events[i], what, line, sizeof line)) continue;
+        if (n + strlen(line) + 2 >= size) break;
+        n += (size_t)snprintf(text + n, size - n, "%s\n", line);
+    }
+    return text;
+}
+
+static void expect(unsigned what, const char *want) {
+    char *got = all_events(what);
+    if (strcmp(got, want) != 0) fail("--- expected\n%s--- got\n%s", want, got);
+    free(got);
+}
+
+static size_t count_events(const char *line) {
+    char got[2 * PATH_MAX];
+    size_t n = 0;
+    for (size_t i = 0; i < record.count; i++) {
+        describe(&record.events[i], 0, got, sizeof got);
+        n += strcmp(got, line) == 0;
+    }
+    return n;
+}
+
+static void expect_count(size_t want, const char *line) {
+    size_t n = count_events(line);
+    if (n != want) fail("%zu times instead of %zu: %s", n, want, line);
+}
+
+/* ---- Files ---- */
+
+static void test_open(void) {
+    RUN(actor, "open");
+    expect(FILES | GAPS, "1 read ok input.txt\n"
+                         "1 read missing missing.txt\n"
+                         "1 read missing input.txt/below\n"
+                         "1 write ok new.txt\n"
+                         "1 write error new.txt\n"
+                         "1 read ok new.txt\n"
+                         "1 write ok new.txt\n"
+                         "1 read denied new.txt\n"
+                         "1 probe ok dir\n"
+                         "1 read ok dir/inner.txt\n"
+                         "1 write ok dir/made.txt\n"
+                         "1 probe ok dir/made.txt\n"
+                         "1 read ok input.txt\n"
+                         "1 write ok new2.txt\n"
+                         "1 read ok new2.txt\n"
+                         "1 write ok new2.txt\n"
+                         "1 read missing nodir/x\n"
+                         "1 write ok new2.txt\n"
+                         "1 read ok dir/inner.txt\n"
+                         "1 read ok dir/../input.txt\n"
+                         "1 read ok dir/inner.txt\n");
+}
+
+static void test_probe(void) {
+    RUN(actor, "probe");
+    expect(FILES, "1 probe ok input.txt\n"
+                  "1 probe missing missing.txt\n"
+                  "1 write ok link\n"
+                  "1 probe ok link\n"
+                  "1 probe ok input.txt\n"
+                  "1 probe denied input.txt\n"
+                  "1 probe ok dir\n"
+                  "1 probe ok dir/inner.txt\n"
+                  "1 probe missing dir/nothing\n"
+                  "1 probe ok link\n"
+                  "1 probe ok link\n");
+}
+
+static void test_list(void) {
+    RUN(actor, "list");
+    expect(FILES, "1 list ok dir\n"
+                  "1 list missing nodir\n"
+                  "1 list ok dir\n"
+                  "1 probe ok dir\n"
+                  "1 list ok dir\n");
+}
+
+static void test_change(void) {
+    RUN(actor, "change");
+    expect(FILES, "1 mkdir ok a\n"
+                  "1 mkdir error a\n"
+                  "1 mkdir missing no/dir\n"
+                  "1 probe ok a\n"
+                  "1 mkdir ok a/b\n"
+                  "1 write ok x\n"
+                  "1 write ok y\n"
+                  "1 rename ok x -> a/x\n"
+                  "1 rename missing missing -> z\n"
+                  "1 rename ok a/x -> x2\n"
+                  "1 rename ok x2 -> y\n"
+                  "1 rename ok y -> x2\n"
+                  "1 write ok hard\n"
+                  "1 write ok soft\n"
+                  "1 delete ok hard\n"
+                  "1 delete missing missing\n"
+                  "1 delete denied a\n"
+                  "1 delete ok soft\n"
+                  "1 delete ok a/b\n"
+                  "1 delete ok a\n"
+                  "1 mkdir ok c\n"
+                  "1 delete ok c\n");
+}
+
+static void test_copy(void) {
+    RUN(actor, "copy");
+    expect_count(1, "1 write ok clone.txt");
+    expect_count(1, "1 read missing missing.txt");
+    expect_count(0, "1 write missing clone2.txt");
+    expect_count(1, "1 write missing nodir/clone3.txt");
+    expect_count(1, "1 write ok copy.txt");
+    expect_count(1, "1 write ok copy2.txt");
+    if (count_events("1 read ok input.txt") < 3) fail("not every copy has a source");
+}
+
+static void test_load(void) {
+    char plugin[PATH_MAX];
+    snprintf(plugin, sizeof plugin, "%s/plugin.so", programs);
+    RUN(actor, "load", plugin);
+    expect(FILES, "1 load ok BIN/plugin.so\n");
+}
+
+/* ---- Programs ---- */
+
+static void test_spawn(void) {
+    RUN(actor, "spawn");
+    expect(STARTS | FILES | GAPS,
+           "1 start 0 BIN/actor | BIN/actor spawn\n"
+           "2 start 1 BIN/actor | actor touch one\n"
+           "2 write ok one\n"
+           "2 exit 0\n"
+           "3 start 1 BIN/actor | actor exit 300\n"
+           "3 exit 44\n"
+           "4 start 1 BIN/actor | actor die\n"
+           "4 killed 9\n"
+           "5 start 1 BIN/actor | actor names\n"
+           "5 exit 0\n"
+           "6 start 1 dir/inner.sh | ./inner.sh arg\n"
+           "6 gap protected files,net,env /bin/sh\n"
+           "6 exit 8\n"
+           "7 start 1 BIN/actor | actor touch one\n"
+           "7 write ok one\n"
+           "7 exit 0\n"
+           "8 start 1 BIN/actor | actor touch one\n"
+           "8 write ok one\n"
+           "8 exit 0\n"
+           "9 start 1 BIN/actor | actor touch one\n"
+           "9 write ok one\n"
+           "9 exit 0\n"
+           "10 start 1 BIN/actor | actor touch one\n"
+           "10 write ok one\n"
+           "10 exit 0\n"
+           "1 exit 0\n");
+}
+
+static void test_exec(void) {
+    RUN(actor, "exec");
+    expect(STARTS | FILES | GAPS,
+           "1 start 0 BIN/actor | BIN/actor exec\n"
+           "2 start 1 BIN/actor | actor touch one\n"
+           "2 write ok one\n"
+           "2 exit 0\n"
+           "3 start 1 BIN/actor | actor touch two\n"
+           "3 write ok two\n"
+           "3 exit 0\n"
+           "4 start 1 BIN/actor | BIN/actor exec\n"
+           "4 write ok before\n"
+           "4 start 1 BIN/actor | actor touch three\n"
+           "4 write ok three\n"
+           "4 exit 0\n"
+           "5 start 1 BIN/actor | BIN/actor exec\n"
+           "5 exit 9\n"
+           "6 start 1 BIN/actor | actor touch one\n"
+           "6 write ok one\n"
+           "6 exit 0\n"
+           "7 start 1 BIN/actor | actor touch one\n"
+           "7 write ok one\n"
+           "7 exit 0\n"
+           "1 exit 0\n");
+}
+
+static void test_fork(void) {
+    RUN(actor, "fork");
+    expect(STARTS | FILES | GAPS, "1 start 0 BIN/actor | BIN/actor fork\n"
+                                  "2 start 1 BIN/actor | BIN/actor fork\n"
+                                  "2 write ok child\n"
+                                  "2 exit 4\n"
+                                  "3 start 1 BIN/actor | BIN/actor fork\n"
+                                  "3 exit 5\n"
+                                  "1 write ok parent\n"
+                                  "1 exit 6\n");
+}
+
+static void test_shell_functions(void) {
+    RUN(actor, "shell");
+    char want[4 * PATH_MAX];
+    snprintf(want, sizeof want,
+             "1 start 0 BIN/actor | BIN/actor shell\n"
+             "2 start 1 /bin/sh | sh -c '%s' touch one; exit 3\n"
+             "2 gap protected files,net,env /bin/sh\n"
+             "3 start 2 BIN/actor | BIN/actor touch one\n"
+             "3 write ok one\n"
+             "3 exit 0\n"
+             "2 exit 3\n"
+             "4 start 1 /bin/sh | sh -c '%s' touch two\n"
+             "4 gap protected files,net,env /bin/sh\n"
+             "4 start 1 BIN/actor | BIN/actor touch two\n"
+             "4 write ok two\n"
+             "4 exit 0\n"
+             "1 exit 0\n",
+             actor, actor);
+    expect(STARTS | FILES | GAPS, want);
+}
+
+static void test_failures(void) {
+    const char *missing[] = {"no-such-program", NULL}, *text[] = {"./input.txt", NULL};
+    prepare_directory();
+    int status = finish(start_observed(missing));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 127) fail("missing: %x", status);
+    prepare_directory();
+    status = finish(start_observed(text));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 126) fail("not executable: %x", status);
+
+    extra_name[0] = '\0';
+    RUN("./noshebang");
+    expect(STARTS | GAPS, "1 start 0 noshebang | ./noshebang\n"
+                          "1 gap protected files,net,env /bin/sh\n"
+                          "1 exit 3\n");
+}
+
+/* ---- Shells and env ---- */
+
+static void use_system_path(void) {
+    setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
+}
+
+static void test_sh(void) {
+    use_system_path();
+    /* Single commands take the place of the shell. */
+    RUN("/bin/sh", "-c", "$0 touch a && exit 5", actor);
+    expect(STARTS | GAPS, "1 start 0 /bin/sh | /bin/sh -c $0 touch a && exit 5 BIN/actor\n"
+                          "1 gap protected files,net,env,children /bin/sh\n"
+                          "2 start 1 BIN/actor | BIN/actor touch a\n"
+                          "2 exit 0\n"
+                          "1 exit 5\n");
+
+    /* A program that does not exist yet could be anything later. */
+    RUN("/bin/sh", "-c", "cat input.txt > found; ./missing; exit 4");
+    expect(STARTS | GAPS, "1 start 0 /bin/sh | /bin/sh -c cat input.txt > found; ./missing; exit 4\n"
+                          "1 gap protected files,net,env,children /bin/sh\n"
+                          "2 start 1 /bin/cat | cat input.txt\n"
+                          "2 gap protected files,net,env,children /bin/cat\n"
+                          "2 exit 0\n"
+                          "1 exit 4\n");
+
+    /* System programs are reported too, although they cannot be observed. */
+    RUN("/bin/sh", "-c", "/bin/cat input.txt && /bin/sh -c 'exit 2' || /bin/cat dir/inner.txt");
+    expect(STARTS | GAPS,
+           "1 start 0 /bin/sh | /bin/sh -c /bin/cat input.txt && /bin/sh -c 'exit 2' || "
+           "/bin/cat dir/inner.txt\n"
+           "1 gap protected files,net,env /bin/sh\n"
+           "2 start 1 /bin/cat | /bin/cat input.txt\n"
+           "2 gap protected files,net,env,children /bin/cat\n"
+           "2 exit 0\n"
+           "3 start 1 /bin/sh | /bin/sh -c exit 2\n"
+           "3 gap protected files,net,env /bin/sh\n"
+           "3 exit 2\n"
+           "4 start 1 /bin/cat | /bin/cat dir/inner.txt\n"
+           "4 gap protected files,net,env,children /bin/cat\n"
+           "4 exit 0\n"
+           "1 exit 0\n");
+}
+
+/* What the text does must not depend on our changes to it. */
+static void test_sh_same(void) {
+    use_system_path();
+    static const char *const texts[] = {
+        "echo $0 $1 $#; exit 7",
+        "nosuch",
+        "./input.txt",
+        "if",
+        "echo $-; set -u; echo $NOTHING",
+        "echo a; (echo b; exit 3); echo $?",
+        "for i in 1 2; do echo $i; done",
+        "cat <<END\n$HOME\nEND",
+        "echo '$DYLD' \"it's\"",
+        "/usr/bin/printenv _",
+        "/usr/bin/env | /usr/bin/grep -c -e DYLD -e RUNTELL",
+        "set | /usr/bin/grep -c RUNTELL_",
+        "dir/inner.sh x; echo $?",
+        "/bin/sh dir/inner.sh y",
+        "./noshebang; echo $?",
+        "kill -9 $$",
+        "true &\nwait $!; echo $?",
+    };
+    static const char *const shells[] = {"/bin/sh", "/bin/bash", "/bin/zsh", "/bin/dash"};
+    for (size_t s = 0; s < sizeof shells / sizeof *shells; s++) {
+        if (access(shells[s], X_OK) != 0) continue;
+        for (size_t i = 0; i < sizeof texts / sizeof *texts; i++) {
+            int before = failures;
+            RUN(shells[s], "-c", texts[i], "name", "arg");
+            if (failures > before) fail("in %s -c '%s'", shells[s], texts[i]);
+        }
+    }
+    RUN("/bin/sh", "-e", "-c", "false; echo no");
+    RUN("/bin/sh", "-xc", "echo traced");
+    RUN("/bin/bash", "-eo", "pipefail", "-c", "false | true; echo no");
+    RUN("/bin/bash", "--norc", "-c", "echo x");
+    RUN("/bin/sh", "-c");
+}
+
+static void test_signal_to_shell(void) {
+    /* The shell must not stay in between, or the command would survive this. */
+    char text[PATH_MAX + 100];
+    snprintf(text, sizeof text, "'%s' die", actor);
+    RUN("/bin/sh", "-c", text);
+    if (record.signal != SIGKILL) fail("the shell did not hand over to the command");
+}
+
+static void script(const char *name, const char *text) {
+    snprintf(extra_name, sizeof extra_name, "%s", name);
+    snprintf(extra_text, sizeof extra_text, "%s", text);
+}
+
+static void test_scripts(void) {
+    use_system_path();
+    char text[PATH_MAX + 200];
+    snprintf(text, sizeof text, "#!/bin/sh\necho \"$0|$#|$*\"\n'%s' touch made\nexit 5\n", actor);
+    script("tool", text);
+    RUN("./tool", "a b", "c");
+    expect(STARTS | GAPS, "1 start 0 tool | ./tool a b c\n"
+                          "1 gap protected files,net,env /bin/sh\n"
+                          "2 start 1 BIN/actor | BIN/actor touch made\n"
+                          "2 exit 0\n"
+                          "1 exit 5\n");
+    RUN("/bin/sh", "tool", "x");
+    expect_count(1, "2 start 1 BIN/actor | BIN/actor touch made");
+    RUN("/bin/bash", "-e", "./tool");
+    expect_count(1, "2 start 1 BIN/actor | BIN/actor touch made");
+
+    /* System programs in a script stay invisible, and that is said. */
+    script("tool", "#!/bin/sh -e\n/bin/cat input.txt\nfalse\necho no\n");
+    RUN("./tool");
+    expect(STARTS | GAPS, "1 start 0 tool | ./tool\n"
+                          "1 gap protected files,net,env,children /bin/sh\n"
+                          "1 exit 1\n");
+
+    /* These notice when they are read with `.`, so they are left alone. */
+    script("tool", "#!/bin/bash\nif (return 0 2>/dev/null); then echo sourced; else echo run; fi\n");
+    RUN("./tool");
+    script("tool", "#!/bin/bash\nset -x\necho a\n");
+    RUN("./tool");
+    script("tool", "#!/bin/bash\necho ${#BASH_SOURCE[@]} ${BASH_SOURCE[0]}\n");
+    RUN("./tool");
+    RUN("/bin/bash", "tool");
+    script("tool", "#!/bin/zsh\necho $0 $ZSH_EVAL_CONTEXT\n");
+    RUN("./tool");
+    script("tool", "#!/bin/sh\n[ \"$0\" = ./tool ] && echo main; return 3\n");
+    RUN("./tool");
+
+    script("tool", "#!/no/such/interpreter\n");
+    const char *command[] = {"./tool", NULL};
+    prepare_directory();
+    int status = finish(start_observed(command));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 126) fail("no interpreter: %x", status);
+    extra_name[0] = '\0';
+}
+
+static void test_env(void) {
+    use_system_path();
+    char text[PATH_MAX + 200];
+    RUN("/usr/bin/env", "A=1", actor, "touch", "x");
+    expect(STARTS | FILES | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env A=1 BIN/actor touch x\n"
+                                  "1 gap protected files,net,env /usr/bin/env\n"
+                                  "1 start 0 BIN/actor | BIN/actor touch x\n"
+                                  "1 write ok x\n"
+                                  "1 exit 0\n");
+    RUN("/usr/bin/env", "-i", "A=1", actor, "names");
+    expect_count(1, "1 start 0 BIN/actor | BIN/actor names");
+    RUN("/usr/bin/env", "-u", "HOME", "A=1", actor, "names");
+    expect_count(1, "1 start 0 BIN/actor | BIN/actor names");
+    RUN("/usr/bin/env", "/bin/cat", "input.txt");
+    expect(STARTS | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env /bin/cat input.txt\n"
+                          "1 gap protected files,net,env /usr/bin/env\n"
+                          "1 start 0 /bin/cat | /bin/cat input.txt\n"
+                          "1 gap protected files,net,env,children /bin/cat\n"
+                          "1 exit 0\n");
+    RUN("/usr/bin/env", "sh", "-c", "exit 3");
+    expect_count(1, "1 start 0 /bin/sh | sh -c exit 3");
+    RUN("/usr/bin/env", "no-such-program");
+    RUN("/usr/bin/env", "-i", "A=1");
+    RUN("/usr/bin/env", "-S", "A=1 /bin/echo x", "y");
+    RUN("/usr/bin/env", "--bad-option");
+
+    snprintf(text, sizeof text, "#!/usr/bin/env -S A=1 %s touch\n", actor);
+    if (strpbrk(actor, " \t\"'\\$#")) return; /* cannot be written in a script */
+    script("tool", text);
+    RUN("./tool");
+    expect(STARTS | FILES | GAPS, "1 start 0 tool | ./tool\n"
+                                  "1 gap protected files,net,env /usr/bin/env\n"
+                                  "1 start 0 BIN/actor | BIN/actor touch ./tool\n"
+                                  "1 write ok tool\n"
+                                  "1 exit 0\n");
+    /* A script like tsc, started by a shell: the most common case with npm. */
+    RUN("/bin/sh", "-c", "./tool && echo done");
+    expect_count(1, "2 start 1 tool | ./tool");
+    expect_count(1, "2 start 1 BIN/actor | BIN/actor touch ./tool");
+    extra_name[0] = '\0';
+}
+
+/* ---- Programs that cannot be observed ---- */
+
+/* `name` is a copy of the actor, signed in a special way. */
+static void check_signed(const char *name, const char *gap) {
+    char path[PATH_MAX], want[2 * PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", programs, name);
+    if (access(path, X_OK) != 0) {
+        printf("%s was not built\n", name);
+        return;
+    }
+    RUN(path, "touch", "x");
+    if (gap) {
+        snprintf(want, sizeof want,
+                 "1 start 0 BIN/%s | BIN/%s touch x\n"
+                 "1 gap %s BIN/%s\n"
+                 "1 exit 0\n",
+                 name, name, gap, name);
+    } else {
+        snprintf(want, sizeof want,
+                 "1 start 0 BIN/%s | BIN/%s touch x\n"
+                 "1 write ok x\n"
+                 "1 exit 0\n",
+                 name, name);
+    }
+    expect(STARTS | FILES | GAPS, want);
+}
+
+static void test_signed(void) {
+    const char *all = "protected files,net,env,children";
+    check_signed("actor", NULL);
+    check_signed("actor-runtime", all);
+    check_signed("actor-library-validation", all);
+    check_signed("actor-restrict", all);
+    check_signed("actor-setuid", all);
+    check_signed("actor-entitled", NULL);
+}
+
+static void test_architectures(void) {
+    static const char *const names[] = {"actor-x86_64", "actor-arm64e"};
+    int tried = 0;
+    for (size_t i = 0; i < 2; i++) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof path, "%s/%s", programs, names[i]);
+        if (access(path, X_OK) != 0) continue;
+        prepare_directory();
+        const char *command[] = {path, "exit", "0", NULL};
+        if (finish(start(command, "plain.out", "plain.err")) != 0) {
+            printf("%s does not run on this machine\n", names[i]);
+            continue;
+        }
+        tried++;
+        check_signed(names[i], NULL);
+        RUN(path, "open");
+        expect_count(1, "1 read missing nodir/x");
+        expect_count(1, "1 write ok dir/made.txt");
+        RUN(path, "list");
+        expect_count(3, "1 list ok dir");
+        RUN(path, "exec");
+        expect_count(1, "4 write ok three");
+    }
+    if (!tried) skip("no other architectures here");
+}
+
+/* ---- Trouble ---- */
+
+static void test_close_all(void) {
+    RUN(actor, "close-all");
+    expect_count(200, "1 write ok noise");
+}
+
+static void test_threads(void) {
+    RUN(actor, "threads");
+    for (int i = 0; i < 8; i++) {
+        char line[100];
+        snprintf(line, sizeof line, "1 probe missing thread-%d", i);
+        expect_count(4000, line);
+    }
+    for (int i = 2; i < 7; i++) {
+        char line[100];
+        snprintf(line, sizeof line, "%d write ok forked", i);
+        expect_count(1, line);
+        snprintf(line, sizeof line, "%d exit 0", i);
+        expect_count(1, line);
+    }
+    char *gaps = all_events(GAPS);
+    if (*gaps) fail("unexpected gaps:\n%s", gaps);
+    free(gaps);
+}
+
+static void test_no_descriptors(void) {
+    RUN(actor, "no-descriptors");
+    expect(GAPS, "1 gap dropped files,net,env,children -\n");
+}
+
+static void wait_for_file(const char *name) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", run_dir, name);
+    for (int i = 0; i < 5000 && access(path, F_OK) != 0; i++) usleep(1000);
+}
+
+/* Programs in the background go on after Runtell has cleaned up. */
+static void test_outlive(void) {
+    char insert[PATH_MAX + 100], session[PATH_MAX + 100];
+    prepare_directory();
+    snprintf(insert, sizeof insert, "%s/runtell-observe.dylib", library_dir);
+    snprintf(session, sizeof session, "1:%s", session_dir);
+    setenv("DYLD_INSERT_LIBRARIES", insert, 1);
+    setenv("DYLD_RUNTELL", session, 1);
+    const char *command[] = {actor, "outlive", NULL};
+    pid_t pid = start(command, "observed.out", "observed.err");
+    unsetenv("DYLD_INSERT_LIBRARIES");
+    unsetenv("DYLD_RUNTELL");
+    wait_for_file("ready");
+    clear_directory(session_dir);
+    write_file(run_dir, "go", "", 0644);
+    int status = finish(pid);
+    char *out = read_file(work, "observed.out");
+    if (status != 0 || !strstr(out, "outlived")) fail("status %x, output: %s", status, out);
+    if (strstr(out, "DYLD")) fail("variables of an ended run are still passed on: %s", out);
+    free(out);
+}
+
+static void test_background(void) {
+    prepare_directory();
+    const char *command[] = {actor, "background", NULL};
+    if (finish(start_observed(command)) != 0) fail("observe failed");
+    read_record();
+    expect(GAPS, "2 gap dropped files,net,env,children BIN/actor\n");
+}
+
+static void test_signals(void) {
+    const char *command[] = {actor, "wait-for-signal", NULL};
+    /* Ctrl+C goes to everyone in the foreground. */
+    prepare_directory();
+    pid_t pid = start_observed(command);
+    wait_for_file("ready");
+    kill(-pid, SIGINT);
+    if (finish(pid) != 0) fail("Runtell did not survive Ctrl+C");
+    read_record();
+    expect(STARTS, "1 start 0 BIN/actor | BIN/actor wait-for-signal\n1 killed 2\n");
+
+    /* Somebody stops Runtell and means the command. */
+    prepare_directory();
+    pid = start_observed(command);
+    wait_for_file("ready");
+    kill(pid, SIGTERM);
+    if (finish(pid) != 0) fail("Runtell did not survive SIGTERM");
+    read_record();
+    expect(STARTS, "1 start 0 BIN/actor | BIN/actor wait-for-signal\n1 killed 15\n");
+}
+
+/* ---- Real programs ---- */
+
+static bool installed(const char *name) {
+    char command[200];
+    snprintf(command, sizeof command, "command -v %s >/dev/null", name);
+    return system(command) == 0;
+}
+
+/* The command must be visible or the record must admit that it is not. */
+static void check_seen(const char *program) {
+    char *gaps = all_events(GAPS);
+    size_t files = 0;
+    for (size_t i = 0; i < record.count; i++) files += record.events[i].type == RT_EVENT_FILE;
+    printf("%s: %zu events, %zu about files\n%s", program, record.count, files, gaps);
+    if (files < 10 && !*gaps) fail("%s: neither events nor a gap", program);
+    free(gaps);
+}
+
+static void test_npm(void) {
+    if (!installed("npm")) skip("npm is not installed");
+    setenv("npm_config_update_notifier", "false", 1);
+    script("package.json",
+           "{\"name\":\"x\",\"version\":\"1.0.0\",\"scripts\":{"
+           "\"build\":\"node -e \\\"require('fs').writeFileSync('made','')\\\" && exit 6\"}}");
+    RUN("npm", "--version");
+    check_seen("npm --version");
+    RUN("npm", "run", "build");
+    check_seen("npm run build");
+    if (count_events("2 write ok made") + count_events("3 write ok made") != 1) {
+        char *starts = all_events(STARTS | GAPS);
+        fail("the script's file is missing:\n%s", starts);
+        free(starts);
+    }
+    extra_name[0] = '\0';
+}
+
+static void test_git(void) {
+    if (!installed("git")) skip("git is not installed");
+    setenv("GIT_CONFIG_GLOBAL", "/dev/null", 1);
+    RUN("git", "init", "-q", ".");
+    check_seen("git init");
+    RUN("git", "status");
+    check_seen("git status");
+}
+
+static void test_python(void) {
+    if (!installed("python3")) skip("python3 is not installed");
+    RUN("python3", "-c", "import json, subprocess; print(open('input.txt').read()); "
+                         "print(subprocess.run(['/bin/echo', 'x']).returncode)");
+    check_seen("python3");
+}
+
+/* ---- */
+
+static const struct {
+    const char *name;
+    void (*run)(void);
+} tests[] = {
+    {"open", test_open},
+    {"probe", test_probe},
+    {"list", test_list},
+    {"change", test_change},
+    {"copy", test_copy},
+    {"load", test_load},
+    {"spawn", test_spawn},
+    {"exec", test_exec},
+    {"fork", test_fork},
+    {"shell-functions", test_shell_functions},
+    {"failures", test_failures},
+    {"sh", test_sh},
+    {"sh-same", test_sh_same},
+    {"signal-to-shell", test_signal_to_shell},
+    {"scripts", test_scripts},
+    {"env", test_env},
+    {"signed", test_signed},
+    {"architectures", test_architectures},
+    {"close-all", test_close_all},
+    {"threads", test_threads},
+    {"no-descriptors", test_no_descriptors},
+    {"outlive", test_outlive},
+    {"background", test_background},
+    {"signals", test_signals},
+    {"npm", test_npm},
+    {"git", test_git},
+    {"python", test_python},
+};
+
+int main(int argc, char **argv) {
+    static char real_programs[PATH_MAX];
+    if (argc != 6) return 2;
+    observe = argv[1];
+    library_dir = argv[2];
+    programs = realpath(argv[3], real_programs);
+    if (!programs || (mkdir(argv[4], 0755) != 0 && errno != EEXIST)) die(argv[4]);
+    char made[PATH_MAX];
+    snprintf(made, sizeof made, "%s/%s.XXXXXX", argv[4], argv[5]);
+    if (!mkdtemp(made) || !realpath(made, work)) die(made);
+    snprintf(run_dir, sizeof run_dir, "%s/run", work);
+    snprintf(session_dir, sizeof session_dir, "%s/session", work);
+    snprintf(record_path, sizeof record_path, "%s/record", work);
+    snprintf(actor, sizeof actor, "%s/actor", programs);
+
+    for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
+        if (strcmp(tests[i].name, argv[5]) != 0) continue;
+        tests[i].run();
+        rt_record_free(&record);
+        if (failures) return 1; /* the files stay for a look */
+        clear_directory(work);
+        return 0;
+    }
+    fprintf(stderr, "no test called %s\n", argv[5]);
+    return 2;
+}

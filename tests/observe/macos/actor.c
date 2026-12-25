@@ -1,0 +1,401 @@
+/*
+ * Does known things in the current directory. Prints what every call returned, so
+ * that a run under Runtell can be compared with one without.
+ */
+#include <copyfile.h>
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/clonefile.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+extern char **environ;
+static const char *self; /* absolute path of this program */
+
+/* Prints success or errno, and leaves errno as it found it. */
+#define TRY(call)                                                      \
+    do {                                                               \
+        errno = 0;                                                     \
+        long result = (long)(call);                                    \
+        printf("%s: %s %d\n", #call, result == -1 ? "-1" : "ok", errno); \
+    } while (0)
+
+static void close_ok(int fd) {
+    if (fd >= 0) close(fd);
+}
+
+static int touch(const char *path) {
+    int fd = open(path, O_WRONLY | O_CREAT, 0644);
+    if (fd < 0) return 1;
+    close(fd);
+    return 0;
+}
+
+/* ---- Files ---- */
+
+static int do_open(void) {
+    struct stat st;
+    umask(0);
+    close_ok(open("input.txt", O_RDONLY));
+    TRY(open("missing.txt", O_RDONLY));
+    TRY(open("input.txt/below", O_RDONLY));
+    int fd = open("new.txt", O_WRONLY | O_CREAT | O_EXCL, 0640);
+    if (fstat(fd, &st) == 0) printf("mode %o\n", st.st_mode & 07777);
+    close_ok(fd);
+    TRY(open("new.txt", O_WRONLY | O_CREAT | O_EXCL, 0640));
+    close_ok(open("new.txt", O_RDWR));
+    chmod("new.txt", 0);
+    TRY(open("new.txt", O_RDONLY));
+    TRY(open(NULL, O_RDONLY));
+    int dir = open("dir", O_RDONLY | O_DIRECTORY);
+    close_ok(openat(dir, "inner.txt", O_RDONLY));
+    close_ok(openat(dir, "made.txt", O_WRONLY | O_CREAT, 0600));
+    if (fstatat(dir, "made.txt", &st, 0) == 0) printf("mode %o\n", st.st_mode & 07777);
+    TRY(openat(-7, "inner.txt", O_RDONLY));
+    close_ok(dir);
+    FILE *f = fopen("input.txt", "r");
+    f = freopen("new2.txt", "w", f);
+    fclose(f);
+    f = fopen("new2.txt", "a+");
+    fclose(f);
+    printf("fopen %d\n", fopen("nodir/x", "r") != NULL);
+    truncate("new2.txt", 10);
+    chdir("dir");
+    close_ok(open("inner.txt", O_RDONLY));
+    close_ok(open("../input.txt", O_RDONLY));
+    close_ok(open("./inner.txt", O_RDONLY));
+    char *cwd = getcwd(NULL, 0); /* no event */
+    free(cwd);
+    return 0;
+}
+
+static int do_probe(void) {
+    struct stat st;
+    char target[100];
+    TRY(stat("input.txt", &st));
+    TRY(stat("missing.txt", &st));
+    symlink("input.txt", "link");
+    TRY(lstat("link", &st));
+    TRY(access("input.txt", R_OK));
+    TRY(access("input.txt", X_OK));
+    int dir = open("dir", O_RDONLY);
+    TRY(fstatat(dir, "inner.txt", &st, 0));
+    TRY(faccessat(dir, "nothing", F_OK, 0));
+    TRY(readlink("link", target, sizeof target) == 9 ? 0 : -1);
+    free(realpath("link", NULL));
+    TRY(stat("", &st));
+    TRY(stat(NULL, &st));
+    return 0;
+}
+
+static int do_list(void) {
+    struct dirent **entries;
+    DIR *d = opendir("dir");
+    int n = 0;
+    while (readdir(d)) n++;
+    closedir(d);
+    printf("opendir %d\n", n);
+    printf("missing %d\n", opendir("nodir") != NULL);
+    printf("scandir %d\n", scandir("dir", &entries, NULL, alphasort));
+    int fd = open("dir", O_RDONLY);
+    d = fdopendir(fd);
+    n = 0;
+    while (readdir(d)) n++;
+    closedir(d);
+    printf("fdopendir %d\n", n);
+    return 0;
+}
+
+static int do_change(void) {
+    TRY(mkdir("a", 0755));
+    TRY(mkdir("a", 0755));
+    TRY(mkdir("no/dir", 0755));
+    int dir = open("a", O_RDONLY);
+    TRY(mkdirat(dir, "b", 0755));
+    touch("x");
+    touch("y");
+    TRY(rename("x", "a/x"));
+    TRY(rename("missing", "z"));
+    TRY(renameat(dir, "x", AT_FDCWD, "x2"));
+    TRY(renamex_np("x2", "y", RENAME_SWAP));
+    TRY(link("y", "hard"));
+    TRY(symlink("y", "soft"));
+    TRY(unlink("hard"));
+    TRY(unlink("missing"));
+    TRY(unlink("a"));
+    TRY(remove("soft"));
+    TRY(unlinkat(dir, "b", AT_REMOVEDIR));
+    TRY(rmdir("a"));
+    TRY(mkdir("c", 0755));
+    TRY(remove("c"));
+    return 0;
+}
+
+static int do_copy(void) {
+    TRY(clonefile("input.txt", "clone.txt", 0));
+    TRY(clonefile("missing.txt", "clone2.txt", 0));
+    TRY(clonefile("input.txt", "nodir/clone3.txt", 0));
+    TRY(copyfile("input.txt", "copy.txt", NULL, COPYFILE_DATA));
+    TRY(copyfile("input.txt", "copy2.txt", NULL, COPYFILE_CLONE));
+    return 0;
+}
+
+static int do_load(const char *plugin) {
+    void *p = dlopen(plugin, RTLD_NOW);
+    printf("dlopen %d\n", p != NULL);
+    return 0;
+}
+
+/* ---- Programs ---- */
+
+static void wait_for(pid_t pid) {
+    int status = 0;
+    if (waitpid(pid, &status, 0) != pid) printf("waitpid failed\n");
+    else if (WIFSIGNALED(status)) printf("signal %d\n", WTERMSIG(status));
+    else printf("code %d\n", WEXITSTATUS(status));
+}
+
+static void spawn(const char *path, char **argv, char **env,
+                  const posix_spawn_file_actions_t *actions) {
+    pid_t pid;
+    int rc = posix_spawn(&pid, path, actions, NULL, argv, env);
+    printf("posix_spawn %d\n", rc);
+    if (rc == 0) wait_for(pid);
+}
+
+static int do_spawn(void) {
+    char *plain[] = {"actor", "touch", "one", NULL};
+    char *code[] = {"actor", "exit", "300", NULL};
+    char *killed[] = {"actor", "die", NULL};
+    char *names[] = {"actor", "names", NULL};
+    char *script[] = {"./inner.sh", "arg", NULL};
+    char *own_env[] = {"ONLY=1", NULL};
+    posix_spawn_file_actions_t actions;
+    pid_t pid;
+
+    spawn(self, plain, environ, NULL);
+    spawn(self, code, environ, NULL);
+    spawn(self, killed, environ, NULL);
+    fflush(stdout);
+    spawn(self, names, own_env, NULL);
+    spawn("nosuch", plain, environ, NULL);
+    spawn("input.txt", plain, environ, NULL);
+    printf("posix_spawnp %d\n", posix_spawnp(&pid, "no-such-program", NULL, NULL, plain, environ));
+
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addchdir_np(&actions, "dir");
+    fflush(stdout);
+    spawn("./inner.sh", script, environ, &actions);
+    posix_spawn_file_actions_destroy(&actions);
+
+    int status;
+    if (posix_spawn(&pid, self, NULL, NULL, plain, environ) == 0) wait(NULL);
+    if (posix_spawn(&pid, self, NULL, NULL, plain, environ) == 0) wait3(&status, 0, NULL);
+    if (posix_spawn(&pid, self, NULL, NULL, plain, environ) == 0) wait4(pid, &status, 0, NULL);
+    siginfo_t info;
+    if (posix_spawn(&pid, self, NULL, NULL, plain, environ) == 0) {
+        waitid(P_PID, (id_t)pid, &info, WEXITED);
+        printf("waitid %d\n", info.si_status);
+    }
+    return 0;
+}
+
+static int do_exec(void) {
+    char *plain[] = {"actor", "touch", "one", NULL};
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) _exit(execv(self, plain));
+    wait_for(pid);
+    if ((pid = fork()) == 0) _exit(execl(self, "actor", "touch", "two", (char *)NULL));
+    wait_for(pid);
+    if ((pid = fork()) == 0) {
+        touch("before");
+        char *env[] = {"ONLY=1", NULL};
+        _exit(execle(self, "actor", "touch", "three", (char *)NULL, env));
+    }
+    wait_for(pid);
+    if ((pid = fork()) == 0) {
+        /* All of these fail and must leave no trace. */
+        TRY(execv("nosuch", plain));
+        TRY(execv("input.txt", plain));
+        TRY(execv("noshebang", plain));
+        TRY(execvp("no-such-program", plain));
+        fflush(stdout);
+        _exit(9);
+    }
+    wait_for(pid);
+    if ((pid = vfork()) == 0) {
+        execv(self, plain);
+        _exit(1);
+    }
+    wait_for(pid);
+    if ((pid = fork()) == 0) {
+        posix_spawnattr_t attributes;
+        posix_spawnattr_init(&attributes);
+        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETEXEC);
+        _exit(posix_spawn(NULL, self, NULL, &attributes, plain, environ));
+    }
+    wait_for(pid);
+    return 0;
+}
+
+static int do_fork(void) {
+    pid_t pid;
+    fflush(stdout);
+    if ((pid = fork()) == 0) {
+        touch("child");
+        exit(4);
+    }
+    wait_for(pid);
+    fflush(stdout);
+    if ((pid = vfork()) == 0) _exit(5);
+    wait_for(pid);
+    touch("parent");
+    return 6;
+}
+
+static int do_shell(void) {
+    char command[2000];
+    snprintf(command, sizeof command, "'%s' touch one; exit 3", self);
+    fflush(stdout);
+    int status = system(command);
+    printf("system %d\n", WEXITSTATUS(status));
+    snprintf(command, sizeof command, "'%s' touch two", self);
+    FILE *f = popen(command, "r");
+    status = pclose(f);
+    printf("popen %d\n", WEXITSTATUS(status));
+    return 0;
+}
+
+/* ---- Trouble ---- */
+
+/* If our library kept a descriptor open, its data would end up in this file. */
+static int do_close_all(void) {
+    char text[100] = "";
+    for (int fd = 0; fd < 256; fd++) close(fd);
+    for (int i = 0; i < 100; i++) touch("noise");
+    int fd = open("output", O_RDWR | O_CREAT, 0644);
+    if (fd != 0 || write(fd, "hello", 5) != 5) return 1;
+    for (int i = 0; i < 100; i++) touch("noise");
+    if (pread(fd, text, sizeof text, 0) != 5 || strcmp(text, "hello") != 0) return 2;
+    return 0;
+}
+
+#define THREADS 8
+#define STATS 4000
+
+static void *stat_a_lot(void *context) {
+    struct stat st;
+    char name[60];
+    for (int i = 0; i < STATS; i++) {
+        snprintf(name, sizeof name, "thread-%d", (int)(intptr_t)context);
+        errno = 77;
+        if (stat(name, &st) != -1 || errno != ENOENT) abort();
+    }
+    return NULL;
+}
+
+static int do_threads(void) {
+    pthread_t threads[THREADS];
+    for (int i = 0; i < THREADS; i++) {
+        pthread_create(&threads[i], NULL, stat_a_lot, (void *)(intptr_t)i);
+    }
+    /* A child of a program with threads, while they all use the library. */
+    for (int i = 0; i < 5; i++) {
+        pid_t pid = fork();
+        if (pid == 0) _exit(touch("forked"));
+        wait_for(pid);
+    }
+    for (int i = 0; i < THREADS; i++) pthread_join(threads[i], NULL);
+    return 0;
+}
+
+/* Uses up all descriptors, then does more than fits into one segment. */
+static int do_no_descriptors(void) {
+    struct rlimit limit = {64, 64};
+    setrlimit(RLIMIT_NOFILE, &limit);
+    while (open("input.txt", O_RDONLY) >= 0) continue;
+    stat_a_lot(NULL);
+    stat_a_lot(NULL);
+    stat_a_lot(NULL);
+    return 0;
+}
+
+/* The test removes the session while this waits for the file "go". */
+static int do_outlive(void) {
+    struct stat st;
+    touch("ready");
+    while (stat("go", &st) != 0) usleep(1000);
+    for (int i = 0; i < 4; i++) stat_a_lot(NULL);
+    char *plain[] = {"actor", "names", NULL};
+    spawn(self, plain, environ, NULL);
+    printf("outlived\n");
+    return 0;
+}
+
+static int do_background(void) {
+    if (fork() == 0) {
+        close(1);
+        close(2);
+        sleep(1);
+        _exit(0);
+    }
+    return 0;
+}
+
+static int do_wait_for_signal(void) {
+    touch("ready");
+    for (int i = 0; i < 1000; i++) usleep(10000);
+    return 0;
+}
+
+static int print_names(void) {
+    printf("names:");
+    for (char **e = environ; *e; e++) printf(" %.*s", (int)strcspn(*e, "="), *e);
+    printf("\n");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    const char *what = argc > 1 ? argv[1] : "";
+    char path[PATH_MAX];
+    uint32_t size = sizeof path;
+    _NSGetExecutablePath(path, &size);
+    self = path;
+    if (strcmp(what, "touch") == 0) return argc > 2 ? touch(argv[2]) : 1;
+    if (strcmp(what, "exit") == 0) return argc > 2 ? atoi(argv[2]) : 1;
+    if (strcmp(what, "die") == 0) return kill(getpid(), SIGKILL);
+    if (strcmp(what, "names") == 0) return print_names();
+    if (strcmp(what, "open") == 0) return do_open();
+    if (strcmp(what, "probe") == 0) return do_probe();
+    if (strcmp(what, "list") == 0) return do_list();
+    if (strcmp(what, "change") == 0) return do_change();
+    if (strcmp(what, "copy") == 0) return do_copy();
+    if (strcmp(what, "load") == 0) return do_load(argv[2]);
+    if (strcmp(what, "spawn") == 0) return do_spawn();
+    if (strcmp(what, "exec") == 0) return do_exec();
+    if (strcmp(what, "fork") == 0) return do_fork();
+    if (strcmp(what, "shell") == 0) return do_shell();
+    if (strcmp(what, "close-all") == 0) return do_close_all();
+    if (strcmp(what, "threads") == 0) return do_threads();
+    if (strcmp(what, "no-descriptors") == 0) return do_no_descriptors();
+    if (strcmp(what, "outlive") == 0) return do_outlive();
+    if (strcmp(what, "background") == 0) return do_background();
+    if (strcmp(what, "wait-for-signal") == 0) return do_wait_for_signal();
+    fprintf(stderr, "actor: what is %s?\n", what);
+    return 99;
+}

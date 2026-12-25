@@ -242,7 +242,7 @@ static char *export_text(planner *p) {
     char *library = rt_shell_quote(p->memory, p->session->library);
     char *directory = rt_shell_quote(p->memory, p->session->directory);
     if (!library || !directory) return NULL;
-    char *insert = join(p, "export " RT_ENV_INSERT "=", library, " ", RT_ENV_SESSION "=\"$$\":");
+    char *insert = join(p, "export " RT_ENV_INSERT "=", library, " ", RT_ENV_SESSION "=\"$$" RT_FROM_SHELL "\":");
     return insert ? join(p, insert, directory, "; ", "") : NULL;
 }
 
@@ -256,18 +256,42 @@ static bool names_can_change(planner *p, const char *shell) {
     return false;
 }
 
+/* /bin/sh starts the shell that this link names. */
+static bool is_bash(const char *shell) {
+    char target[PATH_MAX];
+    if (strcmp(shell, "sh") != 0) return strcmp(shell, "bash") == 0;
+    ssize_t n = readlink("/private/var/select/sh", target, sizeof target - 1);
+    if (n < 0) return true;
+    target[n] = '\0';
+    return strcmp(target, "/bin/bash") == 0;
+}
+
 /*
- * Puts runtell-start in front of commands that would be lost otherwise. bash runs a
- * lone command without a process in between, but not after our export; exec restores
- * that, so that signals sent to the shell still reach the command.
+ * What to put in front of a command. bash runs a lone command without a process in
+ * between, but not after our export; exec restores that, so that signals sent to the
+ * shell still reach the command. With exec bash does not set `_`, which some programs
+ * look at.
  */
+static const char *command_prefix(planner *p, const char *shell, const char *found, bool alone,
+                                  outcome next) {
+    const char *start = "";
+    if (next == OUTCOME_BLIND) {
+        const char *starter = rt_shell_quote(p->memory, p->session->starter);
+        if (!starter || !(start = join(p, starter, " ", "", ""))) return NULL;
+    }
+    if (!alone) return start;
+    if (!is_bash(shell)) return join(p, "exec ", start, "", "");
+    const char *path = rt_shell_quote(p->memory, found);
+    return path ? join(p, "_=", path, " exec ", start) : NULL;
+}
+
+/* Puts runtell-start in front of commands that would be lost otherwise. */
 static char *rewrite_text(planner *p, const char *shell, const char *text, unsigned *lost) {
     const char *before = export_text(p);
-    const char *starter = rt_shell_quote(p->memory, p->session->starter);
     rt_shell_text *parsed = rt_scratch_alloc(p->memory, sizeof *parsed);
     const char *path = rt_env_get(p->envp, "PATH");
     *lost = LOST_ALL;
-    if (!before || !starter || !parsed) return NULL;
+    if (!before || !parsed) return NULL;
     if (!rt_shell_parse(text, p->memory, parsed)) return join(p, before, text, "", "");
     if (names_can_change(p, shell)) parsed->count = 0;
     else if (path || parsed->count == 0) *lost = LOST_HERE;
@@ -294,9 +318,7 @@ static char *rewrite_text(planner *p, const char *shell, const char *text, unsig
         piece[c->at - done] = '\0';
         done = c->at;
         parts[count++] = piece;
-        const char *insert = join(p, parsed->single ? "exec " : "",
-                                  next == OUTCOME_BLIND ? starter : "",
-                                  next == OUTCOME_BLIND ? " " : "", "");
+        const char *insert = command_prefix(p, shell, found, parsed->single, next);
         if (!insert) return NULL;
         parts[count++] = insert;
     }
