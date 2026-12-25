@@ -1012,6 +1012,11 @@ static void test_signals(void) {
     expect(STARTS, "1 start 0 BIN/actor | BIN/actor wait-for-signal\n1 killed 15\n");
 }
 
+/* Scripts look like this whether they are already running. pgrep leaves out its parents. */
+static void test_alone(void) {
+    RUN("/bin/sh", "-c", "/usr/bin/pgrep -f 'only-on[c]e'; echo $?", "only-once");
+}
+
 /* Ctrl+Z, then fg. */
 static void test_stop(void) {
     char number[24];
@@ -1152,6 +1157,7 @@ static const struct {
     {"background-shell", test_background_shell},
     {"wrecked-session", test_wrecked_session},
     {"signals", test_signals},
+    {"alone", test_alone},
     {"stop", test_stop},
     {"terminal", test_terminal},
     {"npm", test_npm},

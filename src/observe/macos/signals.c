@@ -1,5 +1,6 @@
 #include "signals.h"
 
+#include <crt_externs.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdatomic.h>
@@ -41,11 +42,21 @@ static void set_handlers(void (*handler)(int)) {
     for (size_t i = 0; i < RT_SIGNALS; i++) sigaction(numbers[i], &action, NULL);
 }
 
+/*
+ * The witness has got the arguments of Runtell and with them those of the command. A script
+ * that looks with `pgrep -f` whether it is already running must not find them there.
+ */
+static void forget_arguments(void) {
+    char **argv = *_NSGetArgv();
+    for (int i = 1; i < *_NSGetArgc(); i++) memset(argv[i], 0, strlen(argv[i]));
+}
+
 /* Counts until Runtell has closed its end of the pipe, or is gone. */
 static void testify(struct rt_signal_counts *counts, int end) {
     sigset_t others;
     char byte;
     seen = counts;
+    forget_arguments();
     set_handlers(count);
     sigfillset(&others);
     for (size_t i = 0; i < RT_SIGNALS; i++) sigdelset(&others, numbers[i]);
