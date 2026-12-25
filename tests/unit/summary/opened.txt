@@ -1,0 +1,18 @@
+runtell: db
+exit code 0 after less than 1 ms, 1 process
+Changed
+  wrote    ./a.txt
+  wrote    ./b.txt
+  wrote    ./dir/x
+  wrote    ./new.db
+  wrote    ./then.db
+  deleted  ./old.db
+  renamed  ./moved.db -> ./moved.bak
+  wrote and deleted again: 1 temporary file
+Opened for writing, maybe changed
+  ./settings.json
+  ./x.db
+Other files read
+  ./moved.db
+Left out (--all shows everything)
+  1 cache file read

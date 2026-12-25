@@ -248,76 +248,111 @@ bool rt_session_remove(const char *directory) {
     return gone;
 }
 
-/* ---- Private files ---- */
+/* ---- The record ---- */
 
 static const char cannot_write[] = "cannot write the record";
 
-static void free_names(rt_private_file *f) {
-    free(f->path);
-    free(f->temporary);
-    memset(f, 0, sizeof *f);
+void rt_survive_write_errors(void) {
 }
 
-rt_status rt_private_file_open(rt_private_file *f, const char *path, rt_error *err) {
+static void forget(rt_output *o) {
+    free(o->path);
+    free(o->temporary);
+    memset(o, 0, sizeof *o);
+}
+
+/* Closes the handle if this fails. */
+static FILE *to_file(HANDLE h) {
+    int fd = _open_osfhandle((intptr_t)h, _O_BINARY);
+    FILE *file = fd >= 0 ? _fdopen(fd, "wb") : NULL;
+    if (!file && fd >= 0) _close(fd);
+    else if (!file) CloseHandle(h);
+    return file;
+}
+
+/* A pipe, the console or NUL. Returns NULL for ordinary files. */
+static FILE *open_device(const wchar_t *path) {
+    HANDLE h = CreateFileW(path, GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    if (GetFileType(h) != FILE_TYPE_DISK) return to_file(h);
+    CloseHandle(h);
+    return NULL;
+}
+
+rt_status rt_output_check(rt_output *o, const char *path, rt_error *err) {
+    memset(o, 0, sizeof *o);
+    wchar_t *target = to_wide(path);
+    if (!target) return rt_fail(err, RT_ERR_IO, 0, "%s: bad file name", cannot_write);
+    DWORD kind = GetFileAttributesW(target);
+    bool directory = kind != INVALID_FILE_ATTRIBUTES && (kind & FILE_ATTRIBUTE_DIRECTORY);
+    if (!directory) o->file = open_device(target);
+    free(target);
+    if (directory) return rt_fail(err, RT_ERR_IO, 0, "%s: it is a directory", cannot_write);
+    if (o->file) return RT_OK;
+    o->path = _strdup(path);
+    if (!o->path) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+    rt_status status = rt_output_open(o, err);
+    if (status != RT_OK) {
+        forget(o);
+        return status;
+    }
+    /* Not kept, or the command would see it. */
+    wchar_t *temporary = to_wide(o->temporary);
+    fclose(o->file);
+    o->file = NULL;
+    if (temporary) DeleteFileW(temporary);
+    free(temporary);
+    return RT_OK;
+}
+
+rt_status rt_output_open(rt_output *o, rt_error *err) {
     SECURITY_ATTRIBUTES attributes;
     wchar_t suffix[64];
     DWORD code = ERROR_NOT_ENOUGH_MEMORY;
-    memset(f, 0, sizeof *f);
-    wchar_t *target = to_wide(path);
-    DWORD kind = target ? GetFileAttributesW(target) : INVALID_FILE_ATTRIBUTES;
-    if (kind != INVALID_FILE_ATTRIBUTES && (kind & FILE_ATTRIBUTE_DIRECTORY)) {
-        free(target);
-        return rt_fail(err, RT_ERR_IO, 0, "%s: it is a directory", cannot_write);
-    }
-    if (!only_for_me(&attributes)) {
-        code = GetLastError();
-        free(target);
-        return fail_with_code(err, cannot_write, code);
-    }
+    if (!o->path) return RT_OK;
+    if (!only_for_me(&attributes)) return fail_with_code(err, cannot_write, GetLastError());
     unique_name(suffix, sizeof suffix / sizeof *suffix, L".");
+    wchar_t *target = to_wide(o->path);
     wchar_t *temporary = target ? join(target, suffix) : NULL;
-    HANDLE h = INVALID_HANDLE_VALUE;
-    if (temporary) {
-        h = CreateFileW(temporary, GENERIC_WRITE, 0, &attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
-                        NULL);
+    free(o->temporary);
+    o->temporary = temporary ? to_utf8(temporary) : NULL;
+    if (o->temporary) {
+        HANDLE h = CreateFileW(temporary, GENERIC_WRITE, 0, &attributes, CREATE_NEW,
+                               FILE_ATTRIBUTE_NORMAL, NULL);
         code = GetLastError();
-    }
-    LocalFree(attributes.lpSecurityDescriptor);
-    if (h != INVALID_HANDLE_VALUE) {
-        int fd = _open_osfhandle((intptr_t)h, _O_BINARY);
-        f->file = fd >= 0 ? _fdopen(fd, "wb") : NULL;
-        f->path = to_utf8(target);
-        f->temporary = to_utf8(temporary);
-        if (!f->file || !f->path || !f->temporary) {
-            if (f->file) fclose(f->file);
-            else if (fd >= 0) _close(fd);
-            else CloseHandle(h);
-            DeleteFileW(temporary);
-            free_names(f);
+        if (h != INVALID_HANDLE_VALUE) {
             code = ERROR_NOT_ENOUGH_MEMORY;
+            o->file = to_file(h);
+            if (!o->file) DeleteFileW(temporary);
         }
     }
+    LocalFree(attributes.lpSecurityDescriptor);
     free(temporary);
     free(target);
-    return f->file ? RT_OK : fail_with_code(err, cannot_write, code);
+    return o->file ? RT_OK : fail_with_code(err, cannot_write, code);
 }
 
-rt_status rt_private_file_close(rt_private_file *f, bool keep, rt_error *err) {
+rt_status rt_output_close(rt_output *o, bool keep, rt_error *err) {
     rt_status status = RT_OK;
-    bool kept = false;
-    wchar_t *path = to_wide(f->path);
-    wchar_t *temporary = to_wide(f->temporary);
-    if (fclose(f->file) != 0 && keep) {
+    bool opened = o->file != NULL;
+    if (opened && fclose(o->file) != 0 && keep) {
         status = rt_fail(err, RT_ERR_IO, 0, "%s: %s", cannot_write, strerror(errno));
     }
-    if (keep && status == RT_OK) {
-        kept = path && temporary && MoveFileExW(temporary, path, MOVEFILE_REPLACE_EXISTING);
-        if (!kept) status = fail_with_code(err, cannot_write, GetLastError());
+    if (opened && o->path) {
+        bool kept = false;
+        wchar_t *path = to_wide(o->path);
+        wchar_t *temporary = to_wide(o->temporary);
+        if (keep && status == RT_OK) {
+            kept = path && temporary && MoveFileExW(temporary, path, MOVEFILE_REPLACE_EXISTING);
+            if (!kept) status = fail_with_code(err, cannot_write, GetLastError());
+        }
+        if (!kept && temporary) DeleteFileW(temporary);
+        free(path);
+        free(temporary);
     }
-    if (!kept && temporary) DeleteFileW(temporary);
-    free(path);
-    free(temporary);
-    free_names(f);
+    forget(o);
     return status;
 }
 

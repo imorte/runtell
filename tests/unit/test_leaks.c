@@ -1,0 +1,154 @@
+/*
+ * Puts a secret into every string of every kind of event and looks for it in the record,
+ * in the text of the record, and in the summary.
+ */
+#include "check.h"
+#include "clean.h"
+#include "secrets.h"
+#include "summary.h"
+
+#include <stdlib.h>
+
+#define SECRET "S3CRETS3CRETS3CRETS3CRET"
+
+static const char *const forms[] = {
+    "https://user:" SECRET "@localhost:1/a/b.git",
+    "/work/https://user:" SECRET "@localhost:1/a/b.git",
+    "/work/https:/user:" SECRET "@localhost:1/a/b.git/HEAD",
+    "/work/https:/user:" SECRET, /* cut off, or the directory of the path above */
+    "\\work\\https:\\user:" SECRET "@localhost:1\\a",
+    "/work/user:" SECRET "@localhost/a",
+    "/work/https://" SECRET "@localhost/a",
+    "/work/https:/host/?access_token=" SECRET "&a=b",
+    "/work/ghp_" SECRET "/x",
+    "ghp_" SECRET,
+    "/work/bot123456:" SECRET "/sendMessage",
+};
+
+static void read_stream(FILE *f, rt_text *out) {
+    char buffer[4096];
+    size_t n;
+    rewind(f);
+    while ((n = fread(buffer, 1, sizeof buffer, f)) > 0) rt_text_add(out, buffer, n);
+    fclose(f);
+}
+
+static void look_for_secret(const char *where, const char *form, const rt_text *text) {
+    CHECK(text->length > 0);
+    const char *begin = rt_text_string(text);
+    const char *found = strstr(begin, "S3CRET");
+    if (!found) return;
+    while (found > begin && found[-1] != '\n') found--;
+    fprintf(stderr, "%s: the secret of %s got into\n%.*s\n", where, form,
+            (int)strcspn(found, "\n"), found);
+    failures++;
+}
+
+/* One event of every type, and every string in it is `form`. */
+static size_t make_events(const char *form, const char *const *argv, rt_event *out) {
+    static const rt_file_op ops[] = {RT_FILE_READ, RT_FILE_WRITE,  RT_FILE_LIST,   RT_FILE_PROBE,
+                                     RT_FILE_LOAD, RT_FILE_DELETE, RT_FILE_RENAME, RT_FILE_MKDIR};
+    size_t n = 0;
+    out[n].type = RT_EVENT_PROCESS;
+    out[n].u.process.path = form;
+    out[n++].u.process.argv = argv;
+    out[n].type = RT_EVENT_PROCESS; /* another program in the same process */
+    out[n++].u.process.path = form;
+    for (int result = RT_RESULT_OK; result <= RT_RESULT_ERROR; result++) {
+        for (size_t i = 0; i < sizeof ops / sizeof *ops; i++) {
+            out[n].type = RT_EVENT_FILE;
+            out[n].u.file.op = ops[i];
+            out[n].u.file.result = (rt_result)result;
+            out[n].u.file.path = form;
+            out[n++].u.file.to = ops[i] == RT_FILE_RENAME ? form : NULL;
+        }
+    }
+    for (int proto = RT_PROTO_TCP; proto <= RT_PROTO_OTHER; proto++) {
+        out[n].type = RT_EVENT_NET;
+        out[n].u.net.proto = (rt_net_proto)proto;
+        out[n].u.net.host = form;
+        out[n++].u.net.addr = form;
+    }
+    out[n].type = RT_EVENT_ENV;
+    out[n].u.env.name = form;
+    out[n].u.env.is_set = true;
+    out[n++].u.env.value = form;
+    for (int reason = RT_GAP_PROTECTED; reason <= RT_GAP_RUNNING; reason++) {
+        out[n].type = RT_EVENT_GAP;
+        out[n].u.gap.reason = (rt_gap_reason)reason;
+        out[n].u.gap.lost = RT_LOST_FILES;
+        out[n++].u.gap.what = form;
+    }
+    out[n].type = RT_EVENT_EXIT;
+    out[n++].u.exit.code = 1;
+    for (size_t i = 0; i < n; i++) {
+        out[i].proc = 7;
+        out[i].time_us = i;
+    }
+    return n;
+}
+
+static void check_summary(const char *where, const char *form, const rt_record *record) {
+    for (int all = 0; all < 2; all++) {
+        rt_text text = {0};
+        rt_summary_options options = {all, false, NULL};
+        FILE *f = tmpfile();
+        if (!f) abort();
+        CHECK(rt_summary_print(record, &options, f, NULL) == RT_OK);
+        read_stream(f, &text);
+        look_for_secret(where, form, &text);
+        rt_text_free(&text);
+    }
+}
+
+static void test_form(const char *form) {
+    const char *const argv[] = {form, form, "x", form, NULL};
+    rt_event events[64];
+    rt_header header = {RT_FORMAT_VERSION, "t", "linux", "arm64", "now", form, argv};
+    memset(events, 0, sizeof events);
+    size_t count = make_events(form, argv, events);
+
+    /* Through the cleaner into a file. */
+    rt_cleaner c;
+    rt_record record;
+    rt_paths paths;
+    rt_run_result result = {1, 0};
+    memset(&paths, 0, sizeof paths);
+    if (strchr(form, '\\')) paths.style = RT_PATHS_WINDOWS;
+    rt_paths_add(&paths, RT_PLACE_HOME, "/home/me");
+    CHECK(rt_cleaner_begin(&c, &record, &header, &paths, NULL, NULL, NULL) == RT_OK);
+    rt_sink sink = rt_cleaner_sink(&c);
+    for (size_t i = 0; i < count; i++) sink.event(sink.context, &events[i]);
+    CHECK(rt_cleaner_end(&c, &result, NULL) == RT_OK);
+    CHECK(record.count == count);
+    rt_writer writer;
+    rt_text text = {0};
+    FILE *f = tmpfile();
+    if (!f) abort();
+    CHECK(rt_writer_begin(&writer, f, &record.header, NULL) == RT_OK);
+    for (size_t i = 0; i < record.count; i++) {
+        CHECK(rt_writer_event(&writer, &record.events[i], NULL) == RT_OK);
+    }
+    CHECK(rt_writer_end(&writer, 1, 0, NULL) == RT_OK);
+    read_stream(f, &text);
+    look_for_secret("record", form, &text);
+    check_summary("summary", form, &record);
+    rt_text_free(&text);
+    rt_record_free(&record);
+    rt_paths_free(&paths);
+
+    /* A record from somewhere else that is not masked. */
+    rt_record raw;
+    memset(&raw, 0, sizeof raw);
+    raw.header = header;
+    raw.header.cwd = "/";
+    raw.events = events;
+    raw.count = count;
+    raw.complete = true;
+    check_summary("summary of a foreign record", form, &raw);
+}
+
+int main(void) {
+    for (size_t i = 0; i < sizeof forms / sizeof *forms; i++) test_form(forms[i]);
+    return failures ? 1 : 0;
+}

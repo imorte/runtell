@@ -1,6 +1,7 @@
 #include "platform.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
 #include <pwd.h>
@@ -200,60 +201,135 @@ bool rt_session_remove(const char *directory) {
     return false;
 }
 
-/* ---- Private files ---- */
+/* ---- The record ---- */
+
+void rt_survive_write_errors(void) {
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGXFSZ, SIG_IGN);
+}
 
 static rt_status fail_with_errno(rt_error *err) {
     int code = errno;
     return rt_fail(err, RT_ERR_IO, 0, "cannot write the record: %s", strerror(code));
 }
 
-static void free_names(rt_private_file *f) {
-    free(f->path);
-    free(f->temporary);
-    memset(f, 0, sizeof *f);
+/* The number in /dev/fd/3, or -1. */
+static int descriptor_in(const char *path) {
+    static const char *const directories[] = {"/dev/fd/", "/proc/self/fd/"};
+    if (strcmp(path, "/dev/stdout") == 0) return STDOUT_FILENO;
+    if (strcmp(path, "/dev/stderr") == 0) return STDERR_FILENO;
+    for (size_t i = 0; i < sizeof directories / sizeof *directories; i++) {
+        size_t n = strlen(directories[i]);
+        char *end;
+        if (strncmp(path, directories[i], n) != 0) continue;
+        long number = strtol(path + n, &end, 10);
+        if (end > path + n && !*end && number >= 0 && number <= INT_MAX) return (int)number;
+    }
+    return -1;
 }
 
-rt_status rt_private_file_open(rt_private_file *f, const char *path, rt_error *err) {
+/*
+ * Is it something we have open already? Opening such a path anew would, on some systems,
+ * empty the file that the command writes to. Links are followed: images for containers like
+ * to have a log file that is a link to /dev/stdout.
+ */
+static int find_descriptor(const char *path) {
+    char link[PATH_MAX], next[PATH_MAX];
+    struct stat target, open;
+    if (strlen(path) < sizeof link) {
+        strcpy(link, path);
+        for (int i = 0; i < 16; i++) {
+            int fd = descriptor_in(link);
+            if (fd >= 0) return fd;
+            ssize_t n = readlink(link, next, sizeof next - 1);
+            if (n <= 0 || next[0] != '/') break;
+            next[n] = '\0';
+            strcpy(link, next);
+        }
+    }
+    if (stat(path, &target) != 0 || !S_ISREG(target.st_mode)) return -1;
+    for (int fd = STDOUT_FILENO; fd <= STDERR_FILENO; fd++) {
+        if (fstat(fd, &open) == 0 && open.st_dev == target.st_dev && open.st_ino == target.st_ino) {
+            return fd;
+        }
+    }
+    return -1;
+}
+
+static void forget(rt_output *o) {
+    free(o->path);
+    free(o->temporary);
+    memset(o, 0, sizeof *o);
+}
+
+rt_status rt_output_check(rt_output *o, const char *path, rt_error *err) {
     static const char suffix[] = ".XXXXXX";
     struct stat info;
-    memset(f, 0, sizeof *f);
+    memset(o, 0, sizeof *o);
+    int fd = find_descriptor(path);
     bool exists = stat(path, &info) == 0;
-    if (exists && !S_ISREG(info.st_mode)) { /* /dev/stdout, a pipe */
-        f->file = fopen(path, "wb");
-        return f->file ? RT_OK : fail_with_errno(err);
+    if (fd >= 0 || (exists && !S_ISREG(info.st_mode))) {
+        /* The command must not get this one: a pipe ends when its last writer closes it. */
+        fd = fd >= 0 ? fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1)
+                     : open(path, O_WRONLY | O_NOCTTY | O_CLOEXEC);
+        if (fd >= 0 && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY) {
+            close(fd);
+            errno = EBADF;
+            fd = -1;
+        }
+        o->file = fd >= 0 ? fdopen(fd, "wb") : NULL;
+        if (o->file) return RT_OK;
+        rt_status status = fail_with_errno(err);
+        if (fd >= 0) close(fd);
+        return status;
     }
-    f->path = exists ? realpath(path, NULL) : strdup(path);
-    f->temporary = f->path ? malloc(strlen(f->path) + sizeof suffix) : NULL;
-    if (!f->temporary) {
-        free_names(f);
+    o->path = exists ? realpath(path, NULL) : strdup(path);
+    o->temporary = o->path ? malloc(strlen(o->path) + sizeof suffix) : NULL;
+    if (!o->temporary) {
+        forget(o);
         return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
     }
-    strcpy(f->temporary, f->path);
-    strcat(f->temporary, suffix);
-    int fd = mkstemp(f->temporary); /* readable only by the owner */
-    if (fd >= 0) f->file = fdopen(fd, "wb");
-    if (f->file) return RT_OK;
-    rt_status status = fail_with_errno(err);
-    if (fd >= 0) {
-        close(fd);
-        unlink(f->temporary);
+    strcpy(o->temporary, o->path);
+    strcat(o->temporary, suffix);
+    rt_status status = rt_output_open(o, err);
+    if (status == RT_OK) {
+        /* Not kept, or the command would see it. */
+        fclose(o->file);
+        o->file = NULL;
+        unlink(o->temporary);
+    } else {
+        forget(o);
     }
-    free_names(f);
     return status;
 }
 
-rt_status rt_private_file_close(rt_private_file *f, bool keep, rt_error *err) {
+rt_status rt_output_open(rt_output *o, rt_error *err) {
+    if (!o->path) return RT_OK;
+    strcpy(o->temporary + strlen(o->path), ".XXXXXX"); /* mkstemp has filled it in before */
+    int fd = mkstemp(o->temporary); /* readable only by the owner */
+    if (fd >= 0) o->file = fdopen(fd, "wb");
+    if (o->file) return RT_OK;
+    rt_status status = fail_with_errno(err);
+    if (fd >= 0) {
+        close(fd);
+        unlink(o->temporary);
+    }
+    return status;
+}
+
+rt_status rt_output_close(rt_output *o, bool keep, rt_error *err) {
     rt_status status = RT_OK;
-    if (fclose(f->file) != 0 && keep) status = fail_with_errno(err);
-    if (f->temporary) {
+    bool opened = o->file != NULL;
+    if (opened && fclose(o->file) != 0 && keep) status = fail_with_errno(err);
+    if (opened && o->path) {
         bool kept = false;
         if (keep && status == RT_OK) {
-            kept = rename(f->temporary, f->path) == 0;
+            kept = rename(o->temporary, o->path) == 0;
             if (!kept) status = fail_with_errno(err);
         }
-        if (!kept) unlink(f->temporary);
+        if (!kept) unlink(o->temporary);
     }
-    free_names(f);
+    forget(o);
     return status;
 }
 

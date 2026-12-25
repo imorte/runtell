@@ -1,5 +1,6 @@
 #include "display.h"
 
+#include "secrets.h"
 #include "utf8.h"
 
 #include <inttypes.h>
@@ -8,9 +9,16 @@
 
 /* ---- Paths ---- */
 
-void rt_show_path(rt_text *out, const char *path, bool directory) {
+/*
+ * Records are masked when they are made, but one can also come from somewhere else, and a
+ * summary is what people send to each other.
+ */
+void rt_show_path(rt_text *out, const char *raw, bool directory) {
     static const char project[] = "$PROJECT";
     size_t n = strlen(project);
+    rt_text masked = {0};
+    rt_mask_string(raw, &masked);
+    const char *path = rt_text_string(&masked);
     if (strncmp(path, project, n) == 0 && (path[n] == '/' || path[n] == '\0')) {
         rt_text_putc(out, '.');
         path += n;
@@ -19,6 +27,8 @@ void rt_show_path(rt_text *out, const char *path, bool directory) {
     }
     rt_text_escape(out, path, strlen(path));
     if (directory) rt_text_putc(out, '/');
+    if (masked.failed) out->failed = true;
+    rt_text_free(&masked);
 }
 
 /* ---- Commands ---- */
@@ -63,17 +73,23 @@ static void show_argument(rt_text *out, const char *argument) {
 
 void rt_show_command(rt_text *out, const char *name, const char *const *argv, size_t columns) {
     size_t start = out->length;
-    size_t i = 0;
+    rt_mask_state mask = {0};
+    rt_text masked = {0};
     if (name) {
-        show_argument(out, name);
-        i = argv && argv[0] ? 1 : 0;
+        rt_mask_string(name, &masked);
+        show_argument(out, rt_text_string(&masked));
     }
     /* Stops early: a linker can have megabytes of arguments. */
-    for (; argv && argv[i] && (out->length - start) / 4 <= columns; i++) {
+    for (size_t i = 0; argv && argv[i] && (out->length - start) / 4 <= columns; i++) {
+        rt_text_clear(&masked);
+        rt_mask_argument(&mask, argv[i], &masked);
+        if (name && i == 0) continue;
         if (out->length > start) rt_text_putc(out, ' ');
-        show_argument(out, argv[i]);
+        show_argument(out, rt_text_string(&masked));
     }
     limit(out, start, columns);
+    if (masked.failed) out->failed = true;
+    rt_text_free(&masked);
 }
 
 /* ---- Numbers ---- */

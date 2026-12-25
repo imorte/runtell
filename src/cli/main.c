@@ -1,5 +1,8 @@
 #include "run.h"
 
+#include "secrets.h"
+#include "text.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -17,14 +20,18 @@ static const char help[] =
     "      --version  Show the version\n"
     "\n"
     "The summary goes to stderr after the command has ended, and Runtell exits with the\n"
-    "command's own exit code. If Runtell itself fails, the exit code is 125, if the command\n"
-    "cannot be started 126, if it does not exist 127.\n"
+    "command's own exit code. If the command was not run, the code is 125, 126 if it cannot\n"
+    "be started, 127 if it does not exist.\n"
     "\n"
     "This is an early version. It shows files and programs. Network, environment variables\n"
     "and comparing two records are still to come.\n";
 
 static int complain(const char *message, const char *what) {
-    fprintf(stderr, "runtell: %s%s\n", message, what);
+    rt_mask_state state = {0};
+    rt_text masked = {0};
+    rt_mask_argument(&state, what, &masked);
+    fprintf(stderr, "runtell: %s%s\n", message, rt_text_string(&masked));
+    rt_text_free(&masked);
     fputs("Try 'runtell --help'.\n", stderr);
     return RT_EXIT_FAILED;
 }

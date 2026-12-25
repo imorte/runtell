@@ -71,10 +71,21 @@ static const char *keep_scratch(rt_cleaner *c) {
     return kept;
 }
 
-static const char *clean_path(rt_cleaner *c, const char *path) {
-    if (!path) return NULL;
-    rt_paths_clean(c->paths, path, &c->scratch);
+static const char *clean_string(rt_cleaner *c, const char *s) {
+    if (!s) return NULL;
+    rt_mask_string(s, &c->scratch);
     return keep_scratch(c);
+}
+
+/* Masks last: a secret in the name of the home directory is gone by then. */
+static const char *clean_path(rt_cleaner *c, const char *path) {
+    rt_text clean = {0};
+    if (!path) return NULL;
+    rt_paths_clean(c->paths, path, &clean);
+    if (clean.failed) c->failed = true;
+    const char *kept = clean_string(c, rt_text_string(&clean));
+    rt_text_free(&clean);
+    return kept;
 }
 
 static const char *const *clean_arguments(rt_cleaner *c, const char *const *argv) {
@@ -194,12 +205,12 @@ static void on_event(void *context, const rt_event *raw) {
         if (c->failed || is_our_own(c, &e)) return;
         break;
     case RT_EVENT_NET:
-        e.u.net.host = raw->u.net.host ? keep(c, raw->u.net.host) : NULL;
+        e.u.net.host = clean_string(c, raw->u.net.host);
         if (raw->u.net.proto == RT_PROTO_UNIX) e.u.net.addr = clean_path(c, raw->u.net.addr);
-        else e.u.net.addr = raw->u.net.addr ? keep(c, raw->u.net.addr) : NULL;
+        else e.u.net.addr = clean_string(c, raw->u.net.addr);
         break;
     case RT_EVENT_ENV:
-        e.u.env.name = keep(c, raw->u.env.name);
+        e.u.env.name = clean_string(c, raw->u.env.name);
         /* Observers are never asked for values yet, so one here is a mistake. */
         e.u.env.value = NULL;
         break;
@@ -215,8 +226,18 @@ static void on_event(void *context, const rt_event *raw) {
 
 /* ---- Interface ---- */
 
-void rt_cleaner_begin(rt_cleaner *c, rt_record *out, const rt_header *header,
-                      const rt_paths *paths, const char *session_dir, const char *library_dir) {
+static void free_helpers(rt_cleaner *c) {
+    if (c->strings) free((void *)c->strings->slots);
+    free(c->strings);
+    free(c->numbers);
+    rt_map_free(&c->processes);
+    rt_text_free(&c->scratch);
+    c->record->memory = c->arena.head;
+}
+
+rt_status rt_cleaner_begin(rt_cleaner *c, rt_record *out, const rt_header *header,
+                           const rt_paths *paths, const char *session_dir,
+                           const char *library_dir, rt_error *err) {
     memset(c, 0, sizeof *c);
     memset(out, 0, sizeof *out);
     c->record = out;
@@ -232,6 +253,10 @@ void rt_cleaner_begin(rt_cleaner *c, rt_record *out, const rt_header *header,
     out->header.started = keep(c, header->started);
     out->header.cwd = clean_path(c, header->cwd);
     out->header.argv = clean_arguments(c, header->argv);
+    if (!c->failed) return RT_OK;
+    free_helpers(c);
+    rt_record_free(out);
+    return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
 }
 
 rt_sink rt_cleaner_sink(rt_cleaner *c) {
@@ -242,17 +267,11 @@ rt_sink rt_cleaner_sink(rt_cleaner *c) {
 rt_status rt_cleaner_end(rt_cleaner *c, const rt_run_result *result, rt_error *err) {
     rt_record *record = c->record;
     bool failed = c->failed;
-    if (c->strings) free((void *)c->strings->slots);
-    free(c->strings);
-    free(c->numbers);
-    rt_map_free(&c->processes);
-    rt_text_free(&c->scratch);
-    record->memory = c->arena.head;
+    free_helpers(c);
+    memset(c, 0, sizeof *c);
+    if (failed) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory, the record is incomplete");
     record->complete = true;
     record->code = result->code;
     record->signal = result->signal;
-    memset(c, 0, sizeof *c);
-    if (!failed) return RT_OK;
-    rt_record_free(record);
-    return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+    return RT_OK;
 }

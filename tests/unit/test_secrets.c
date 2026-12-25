@@ -2,6 +2,7 @@
 #include "secrets.h"
 
 #include <stdlib.h>
+#include <time.h>
 
 #define MAX_ARGUMENTS 16
 
@@ -54,6 +55,63 @@ static void test_options(void) {
     EXPECT("--public-key | k | --monkey | m", "--public-key", "k", "--monkey", "m");
 }
 
+/* These are not secrets, although their names could mean one. */
+static void test_harmless(void) {
+    EXPECT("curl | --key | file.pem | x", "curl", "--key", "file.pem", "x");
+    EXPECT("--key | /home/me/keys/Server1.key", "--key", "/home/me/keys/Server1.key");
+    EXPECT("--key | *** | --key=***", "--key", "0123456789abcdef0123", "--key=Ab1/0123456789abcdef");
+    EXPECT("sort | --key | 2 | --key=2,3", "sort", "--key", "2", "--key=2,3");
+    EXPECT("--num-tokens | 5 | --max-tokens=100 | --tokens | ***", "--num-tokens", "5",
+           "--max-tokens=100", "--tokens", "5a");
+    EXPECT("{\"max_tokens\":100,\"token\":***}", "{\"max_tokens\":100,\"token\":1}");
+    EXPECT("docker | run | --user | node:node | -u | a:b | --user=a:b", "docker", "run", "--user",
+           "node:node", "-u", "a:b", "--user=a:b");
+    EXPECT("git | commit | -m | Fix token: handle expiry", "git", "commit", "-m",
+           "Fix token: handle expiry");
+    SAME("token: fix the refresh");
+    SAME("fix: set token expiry");
+    SAME("Rename access_token field, drop the password column");
+    SAME("npm run token:refresh");
+    EXPECT("git | add | token.c | src/auth_token.c | x", "git", "add", "token.c",
+           "src/auth_token.c", "x");
+    EXPECT("kubectl | get | secret | db | -n | x", "kubectl", "get", "secret", "db", "-n", "x");
+    EXPECT("git | config | credential.helper | store", "git", "config", "credential.helper",
+           "store");
+    EXPECT("docker | run | --rm | token-service | node", "docker", "run", "--rm", "token-service",
+           "node");
+}
+
+/* The name of the secret is an argument of its own. */
+static void test_words(void) {
+    EXPECT("aws | configure | set | aws_secret_access_key | *** | --profile | x", "aws",
+           "configure", "set", "aws_secret_access_key", "abc", "--profile", "x");
+    EXPECT("npm | config | set | //registry.npmjs.org/:_authToken | ***", "npm", "config", "set",
+           "//registry.npmjs.org/:_authToken", "abc");
+    EXPECT("npm | config | set | //r/:_authToken=***", "npm", "config", "set", "//r/:_authToken=abc");
+    EXPECT("poetry | config | pypi-token.pypi | ***", "poetry", "config", "pypi-token.pypi", "abc");
+    EXPECT("setx | API_TOKEN | ***", "setx", "API_TOKEN", "abc");
+    EXPECT("x | password | *** | y", "x", "password", "hunter2", "y");
+    EXPECT("ngrok | authtoken | ***", "ngrok", "authtoken", "abc");
+    EXPECT("sh | -c | aws configure set aws_secret_access_key *** && ls", "sh", "-c",
+           "aws configure set aws_secret_access_key abc && ls");
+    EXPECT("ssh | host | aws configure set aws_secret_access_key ***", "ssh", "host",
+           "aws configure set aws_secret_access_key abc");
+    /* Stores for secrets. */
+    EXPECT("gh | secret | set | N | --body | *** | -b | *** | --body=*** | -b***", "gh", "secret",
+           "set", "N", "--body", "a", "-b", "b", "--body=c", "-bd");
+    EXPECT("gh | pr | create | --body | text", "gh", "pr", "create", "--body", "text");
+    EXPECT("aws | ssm | put-parameter | --name | n | --value | ***", "aws", "ssm", "put-parameter",
+           "--name", "n", "--value", "abc");
+    EXPECT("fly | secrets | set | FOO=*** | BAR=***", "fly", "secrets", "set", "FOO=a b", "BAR=c");
+    EXPECT("vault | kv | put | secret/x | foo=***", "vault", "kv", "put", "secret/x", "foo=abc");
+    EXPECT("kubectl | --from-literal=foo=*** | --from-literal | bar=***", "kubectl",
+           "--from-literal=foo=a b", "--from-literal", "bar=c");
+    /* Logins without an option. */
+    EXPECT("vault | login | -no-print | ***", "vault", "login", "-no-print", "abc");
+    EXPECT("cargo | login | --registry | *** | ***", "cargo", "login", "--registry", "x", "abc");
+    EXPECT("docker | login | registry.example.com", "docker", "login", "registry.example.com");
+}
+
 static void test_tools(void) {
     EXPECT("/usr/bin/mysql | -uroot | -p*** | db", "/usr/bin/mysql", "-uroot", "-phunter2", "db");
     EXPECT("sshpass | -p | *** | ssh | host", "sshpass", "-p", "hunter2", "ssh", "host");
@@ -68,7 +126,19 @@ static void test_tools(void) {
     EXPECT("redis-cli | -a | ***", "redis-cli", "-a", "x");
     EXPECT("C:\\bin\\mysql.exe | -p***", "C:\\bin\\mysql.exe", "-pabc");
     EXPECT("openssl | -passin | pass:***", "openssl", "-passin", "pass:abc");
+    EXPECT("openssl | enc | -k | *** | -K | ***", "openssl", "enc", "-k", "a", "-K", "b");
     EXPECT("mkdir | -p | dir", "mkdir", "-p", "dir");
+    EXPECT("curl | --cert | f.pem:*** | --cert=f.pem:*** | -E | f:*** | --cert | f.pem", "curl",
+           "--cert", "f.pem:pw", "--cert=f.pem:pw", "-E", "f:pw", "--cert", "f.pem");
+    EXPECT("twine | upload | -u | me | -p | ***", "twine", "upload", "-u", "me", "-p", "pw");
+    EXPECT("security | unlock-keychain | -p | *** | x.keychain", "security", "unlock-keychain",
+           "-p", "pw", "x.keychain");
+    EXPECT("smbclient | -U | u%*** | -Uu%***", "smbclient", "-U", "u%pw", "-Uu%pw");
+    EXPECT("ssh-keygen | -N | *** | -f | x", "ssh-keygen", "-N", "pw", "-f", "x");
+    EXPECT("ssh-keygen | -N |  | -f | x", "ssh-keygen", "-N", "", "-f", "x");
+    EXPECT("mysql | -p***", "mysql", "-pwith a space");
+    EXPECT("sh | -c | docker login -p *** && mkdir -p x", "sh", "-c",
+           "docker login -p pw && mkdir -p x");
 }
 
 static void test_urls(void) {
@@ -80,6 +150,11 @@ static void test_urls(void) {
     EXPECT("https://***:***@host", "https://0123456789abcdef0123:x-oauth-basic@host");
     EXPECT("https://x/?a=1&token=***&b=2", "https://x/?a=1&token=abc&b=2");
     EXPECT("bob:***@host:21/x", "bob:pw@host:21/x");
+    EXPECT("/w/https:/bob:***@host/x", "/w/https:/bob:pw@host/x");
+    EXPECT("/w/bob:***@host/x", "/w/bob:pw@host/x");
+    EXPECT("https://bob:***", "https://bob:pw");
+    SAME("docker://alpine:latest");
+    SAME("docker.io/library/nginx:1.25@sha256:0123456789");
     SAME("https://registry.npmjs.org:443/@babel/core");
     SAME("https://registry.npmjs.org/@babel/core/-/core-7.tgz");
     SAME("ssh://git@github.com/a/b.git");
@@ -133,6 +208,12 @@ static void test_scripts(void) {
     EXPECT("concurrently | mysql --password *** db", "concurrently", "mysql --password abc db");
     EXPECT("ssh | host | bash -c \"x --secret=*** y\"", "ssh", "host",
            "bash -c \"x --secret=abc y\"");
+    EXPECT("psql | -c | ALTER USER a WITH PASSWORD ***;", "psql", "-c",
+           "ALTER USER a WITH PASSWORD 'a b';");
+    EXPECT("mysql | -e | CREATE USER a IDENTIFIED BY ***", "mysql", "-e",
+           "CREATE USER a IDENTIFIED BY 'a b'");
+    EXPECT("mysql | -e | SELECT password FROM users ORDER BY 'a'", "mysql", "-e",
+           "SELECT password FROM users ORDER BY 'a'");
     /* The end of one text says nothing about the next argument. */
     EXPECT("git | commit | -m | add --token | --amend | x", "git", "commit", "-m", "add --token",
            "--amend", "x");
@@ -146,9 +227,93 @@ static void test_known_tokens(void) {
     EXPECT("AKIA*** eyJ***", "AKIA0123456789ABCDEF eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc-_1");
     EXPECT("https://hooks.slack.com/services/***", "https://hooks.slack.com/services/T0/B0/abcdef0");
     EXPECT("-----BEGIN PRIVATE KEY-----***", "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END");
+    EXPECT("https://api.telegram.org/bot123456:***/sendMessage",
+           "https://api.telegram.org/bot123456:AAE-x_y/sendMessage");
+    EXPECT("123456789:***", "123456789:AAE0123456789abcdefghij0123456789ab");
+    SAME("robot123456:80");
+    SAME("1234567:80");
     SAME("npm_config_cache=/tmp/a-very-long-directory-name-for-a-cache");
     SAME("sk-learn");
     SAME("0123456789abcdef0123456789abcdef01234567"); /* a commit */
+}
+
+static void expect_string(int line, const char *text, const char *expected) {
+    rt_text once = {0}, twice = {0};
+    rt_mask_string(text, &once);
+    check_text(line, text, rt_text_string(&once), expected);
+    /* What is shown was masked before it was saved. */
+    rt_mask_string(rt_text_string(&once), &twice);
+    check_text(line, "a second time", rt_text_string(&twice), expected);
+    rt_text_free(&twice);
+    rt_text_free(&once);
+}
+
+#define STRING(text, expected) expect_string(__LINE__, text, expected)
+#define SAME_STRING(text) STRING(text, text)
+
+/* Paths and messages. */
+static void test_strings(void) {
+    STRING("$PROJECT/https:/user:pw@localhost:1/a/b.git/HEAD",
+           "$PROJECT/https:/user:***@localhost:1/a/b.git/HEAD");
+    STRING("/w/https://user:pw@localhost:1/a", "/w/https://user:***@localhost:1/a");
+    STRING("C:\\w\\https:\\user:pw@host\\a", "C:\\w\\https:\\user:***@host\\a");
+    STRING("/w/https:/user:p/w@host/a", "/w/https:/user:***@host/a");
+    STRING("/w/https:/pw0@host/a", "/w/https:/***@host/a");
+    STRING("/w/user:pw@host:21/a", "/w/user:***@host:21/a");
+    STRING("/w/https:/x/?token=pw&a=1", "/w/https:/x/?token=***&a=1");
+    STRING("/w/ghp_0123456789abcdefghij/x", "/w/ghp_***/x");
+    STRING("/w/https:/api.telegram.org/bot123456:abc/x", "/w/https:/api.telegram.org/bot123456:***/x");
+    STRING("cannot start 'https://user:pw@host/x y': no such file",
+           "cannot start 'https://user:***@host/x y': no such file");
+    STRING("DB_PASSWORD=pw: command not found", "DB_PASSWORD=*** command not found");
+    SAME_STRING("");
+    SAME_STRING("/usr/lib/x86_64-linux-gnu/libssl.so.3");
+    SAME_STRING("C:/Users/me/x");
+    SAME_STRING("/w/node_modules/@babel/core@7.1/index.js");
+    SAME_STRING("/w/data/key=1/token_type=x/a.parquet");
+    SAME_STRING("/w/password: x/y");
+    SAME_STRING("/w/it's/\"a\"");
+    SAME_STRING("/go/pkg/mod/cache/download/golang.org/x/sys/@v/v0.1.0.mod");
+    SAME_STRING("ssh:/git@github.com/a/b.git");
+}
+
+/*
+ * Every piece must go through in about the time it takes to copy it. Reading ahead to the
+ * end again and again would take minutes.
+ */
+static void test_speed(void) {
+    static const char *const pieces[] = {
+        "a://",  "a://b:c/", "a://b:c@", "https:/", "sk-",  "npm_",    "npm_=",  "\"",
+        "'",     "\"'",      "\\\"",    "a=",      "a:",   "a: ",     "a ",     "-",
+        "-u ",   "password ", "token: ", "token:",  "key=", "\"key\":", "{\"a\":", "-----BEGIN ",
+        "eyJ",   "bot123:",  "123456:",  "@",       "a@",   "a:b@c ",  "PASSWORD '", "set ",
+        "bearer ", "login ", "BY '",     "password  ", "?token=", "--password=", "hooks.slack.com/",
+    };
+    enum { SIZE = 300000 };
+    char *text = malloc(SIZE + 1);
+    rt_text out = {0};
+    clock_t start = clock();
+    if (!text) abort();
+    for (size_t i = 0; i < sizeof pieces / sizeof *pieces; i++) {
+        size_t n = strlen(pieces[i]);
+        clock_t begin = clock();
+        for (size_t at = 0; at < SIZE; at++) text[at] = pieces[i][at % n];
+        text[SIZE] = '\0';
+        for (int kind = 0; kind < 3; kind++) {
+            rt_mask_state state = {0};
+            state.next_is_script = kind == 1;
+            rt_text_clear(&out);
+            if (kind < 2) rt_mask_argument(&state, text, &out);
+            else rt_mask_string(text, &out);
+        }
+        if (clock() - begin > CLOCKS_PER_SEC) {
+            fprintf(stderr, "very slow: %s\n", pieces[i]);
+            failures++;
+        }
+    }
+    CHECK(clock() - start < 20 * CLOCKS_PER_SEC);
+    rt_text_free(&out);
+    free(text);
 }
 
 /* Nothing here has a right answer, but it must end and stay within the text. */
@@ -169,6 +334,7 @@ static void test_garbage(void) {
             }
             argument[length] = '\0';
             rt_mask_argument(&state, argument, &out);
+            rt_mask_string(argument, &out);
             free(argument);
         }
         CHECK(!out.failed);
@@ -178,12 +344,16 @@ static void test_garbage(void) {
 
 int main(void) {
     test_options();
+    test_harmless();
+    test_words();
     test_tools();
     test_urls();
     test_headers();
     test_assignments();
     test_scripts();
     test_known_tokens();
+    test_strings();
+    test_speed();
     test_garbage();
     return failures ? 1 : 0;
 }

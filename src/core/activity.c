@@ -12,13 +12,6 @@ static void mark(rt_activity *a, const char *path, unsigned flags) {
 
 /* ---- Changes ---- */
 
-static void on_create(rt_activity *a, const char *path, rt_change change) {
-    rt_node *node = rt_tree_add(&a->changes, path);
-    if (!node || node->state == RT_CHANGE_RENAMED) return; /* still the renamed file */
-    if (node->state == RT_CHANGE_DELETED) node->flags |= EXISTED;
-    node->state = change;
-}
-
 /*
  * Where the file was at the start of the run: inside a directory that has been renamed
  * since, it had another path. Returns NULL if the path did not change.
@@ -49,6 +42,23 @@ static bool is_in_new_directory(const rt_node *node) {
     return false;
 }
 
+static void on_create(rt_activity *a, const char *path, rt_change change) {
+    rt_node *node = rt_tree_add(&a->changes, path);
+    const rt_node *used = rt_tree_find(&a->used, path);
+    unsigned before = used ? used->flags : 0; /* what is known from before this event */
+    if (!node || node->state == RT_CHANGE_RENAMED) return; /* still the renamed file */
+    bool known = node->state != RT_CHANGE_NONE || before & RT_USED_WRITTEN;
+    if (node->state == RT_CHANGE_DELETED || (!known && before & RT_USED_OK)) node->flags |= EXISTED;
+    if (change == RT_CHANGE_OPENED) {
+        /* If it was not there before, opening has made it. */
+        bool made = node->state == RT_CHANGE_DELETED || before & RT_USED_MISSING ||
+                    is_in_new_directory(node);
+        if (made) change = RT_CHANGE_WRITTEN;
+        else if (node->state != RT_CHANGE_NONE) return;
+    }
+    node->state = change;
+}
+
 /* A file that was there before the run is gone, unless something new took its place. */
 static void old_file_is_gone(rt_activity *a, const char *path) {
     rt_node *node = rt_tree_add(&a->changes, path);
@@ -62,10 +72,11 @@ static void on_delete(rt_activity *a, const char *path) {
     unsigned state = node->state;
     if (state == RT_CHANGE_NONE && is_in_new_directory(node)) return;
     switch (state) {
+    case RT_CHANGE_OPENED:
     case RT_CHANGE_WRITTEN:
     case RT_CHANGE_MADE:
         node->state = node->flags & EXISTED ? RT_CHANGE_DELETED : RT_CHANGE_NONE;
-        if (state == RT_CHANGE_WRITTEN && node->state == RT_CHANGE_NONE) {
+        if (state != RT_CHANGE_MADE && node->state == RT_CHANGE_NONE) {
             mark(a, path, RT_USED_TEMPORARY);
         }
         break;
@@ -86,6 +97,10 @@ static void on_rename(rt_activity *a, const char *path, const char *to) {
     if (target->state == RT_CHANGE_RENAMED) on_delete(a, to);
     unsigned replaced = target->state == RT_CHANGE_DELETED ? EXISTED : target->flags & EXISTED;
     if (from->state == RT_CHANGE_NONE && is_in_new_directory(from)) from->state = RT_CHANGE_WRITTEN;
+    /* Usually a new file under a temporary name, as mkstemp makes it. */
+    if (from->state == RT_CHANGE_OPENED) {
+        from->state = from->flags & EXISTED ? RT_CHANGE_NONE : RT_CHANGE_WRITTEN;
+    }
     bool is_new = from->state == RT_CHANGE_WRITTEN || from->state == RT_CHANGE_MADE;
     bool was_there = from->flags & EXISTED;
     const char *before = NULL;
@@ -138,19 +153,42 @@ static unsigned flags_of(rt_file_op op, rt_result result) {
     return 0;
 }
 
-static void on_file(rt_activity *a, const rt_event *e) {
+/*
+ * Opening a file for reading and writing is reported as two events with the same time.
+ * That is all there is to see: later writes to an open file are not reported.
+ */
+static bool is_open_for_both(const rt_record *record, size_t i) {
+    const rt_event *e = &record->events[i];
+    if (e->u.file.op != RT_FILE_WRITE) return false;
+    for (size_t j = i + 1; j < record->count && j - i <= 16; j++) {
+        const rt_event *other = &record->events[j];
+        if (other->time_us != e->time_us) return false;
+        if (other->proc != e->proc || other->type != RT_EVENT_FILE) continue;
+        return other->u.file.op == RT_FILE_READ && other->u.file.result == RT_RESULT_OK &&
+               strcmp(other->u.file.path, e->u.file.path) == 0;
+    }
+    return false;
+}
+
+static void on_file(rt_activity *a, const rt_record *record, size_t i) {
+    const rt_event *e = &record->events[i];
     const char *path = e->u.file.path;
     rt_file_op op = e->u.file.op;
     unsigned flags = flags_of(op, e->u.file.result);
     if (flags == RT_USED_READ) {
         const rt_node *change = rt_tree_find(&a->changes, path);
-        if (change && change->state == RT_CHANGE_WRITTEN) flags = RT_USED_READ_OWN;
+        if (change && (change->state == RT_CHANGE_WRITTEN || change->state == RT_CHANGE_OPENED)) {
+            flags = RT_USED_READ_OWN;
+        }
+    }
+    if (flags == RT_USED_WRITTEN && op == RT_FILE_WRITE) {
+        on_create(a, path, is_open_for_both(record, i) ? RT_CHANGE_OPENED : RT_CHANGE_WRITTEN);
+    } else if (flags == RT_USED_WRITTEN && op == RT_FILE_MKDIR) {
+        on_create(a, path, RT_CHANGE_MADE);
     }
     mark(a, path, flags);
     if (e->u.file.result != RT_RESULT_OK) return;
-    if (op == RT_FILE_WRITE) on_create(a, path, RT_CHANGE_WRITTEN);
-    else if (op == RT_FILE_MKDIR) on_create(a, path, RT_CHANGE_MADE);
-    else if (op == RT_FILE_DELETE) on_delete(a, path);
+    if (op == RT_FILE_DELETE) on_delete(a, path);
     else if (op == RT_FILE_RENAME) {
         mark(a, e->u.file.to, RT_USED_WRITTEN);
         on_rename(a, path, e->u.file.to);
@@ -161,7 +199,7 @@ rt_status rt_activity_collect(rt_activity *a, const rt_record *record, rt_error 
     rt_tree_init(&a->used);
     rt_tree_init(&a->changes);
     for (size_t i = 0; i < record->count && !a->used.failed && !a->changes.failed; i++) {
-        if (record->events[i].type == RT_EVENT_FILE) on_file(a, &record->events[i]);
+        if (record->events[i].type == RT_EVENT_FILE) on_file(a, record, i);
     }
     if (a->used.failed || a->changes.failed) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
     return RT_OK;

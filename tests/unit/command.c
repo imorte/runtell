@@ -1,7 +1,8 @@
 /*
  * A command for the tests of the command line.
  *
- * usage: command exit <code> | echo | crash | wait <file> | rmdir <directory>
+ * usage: command exit <code> | echo | crash | wait <file> | rmdir <directory> |
+ *                wait-for-reader <code>
  */
 #include <signal.h>
 #include <stdio.h>
@@ -20,6 +21,10 @@
 
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "exit") == 0) return atoi(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "wait-for-reader") == 0) {
+        pause_ms(200); /* until the reader of our output is gone */
+        return atoi(argv[2]);
+    }
     if (argc == 2 && strcmp(argv[1], "echo") == 0) {
         int c;
         while ((c = getchar()) != EOF) putchar(c);

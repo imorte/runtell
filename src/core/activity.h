@@ -38,6 +38,7 @@ enum {
 /* `state` of a node in `changes`. */
 typedef enum rt_change {
     RT_CHANGE_NONE,
+    RT_CHANGE_OPENED,  /* for reading and writing; nobody knows if it was written to */
     RT_CHANGE_WRITTEN,
     RT_CHANGE_MADE,    /* a new directory */
     RT_CHANGE_DELETED,

@@ -41,7 +41,7 @@ static bool read_file(const char *directory, const char *name, const char *exten
 static void summarize(const char *record, size_t length, bool all, rt_text *out) {
     rt_record r;
     rt_error err = {RT_OK, 0, ""};
-    rt_summary_options options = {all, false};
+    rt_summary_options options = {all, false, NULL};
     if (rt_record_parse(record, length, &r, &err) != RT_OK) return;
     FILE *f = tmpfile();
     if (!f) {
@@ -214,10 +214,30 @@ static void test_deep(void) {
     rt_text_free(&record);
 }
 
+/* Cut short, but the caller knows how the command ended. */
+static void test_known_result(void) {
+    rt_record r;
+    rt_text got = {0};
+    rt_run_result result = {3, 0};
+    rt_summary_options options = {false, false, &result};
+    FILE *f = tmpfile();
+    if (!f) exit(1);
+    CHECK(rt_record_parse(HEADER, strlen(HEADER), &r, NULL) == RT_OK);
+    CHECK(rt_summary_print(&r, &options, f, NULL) == RT_OK);
+    rewind(f);
+    read_stream(f, &got);
+    fclose(f);
+    CHECK(strstr(rt_text_string(&got), "\nexit code 3 after ") != NULL);
+    CHECK(strstr(rt_text_string(&got), "\nINCOMPLETE: ") != NULL);
+    CHECK(strstr(rt_text_string(&got), "unknown") == NULL);
+    rt_record_free(&r);
+    rt_text_free(&got);
+}
+
 static void test_color(const char *fixtures) {
     rt_text record = {0}, got = {0};
     rt_record r;
-    rt_summary_options options = {false, true};
+    rt_summary_options options = {false, true, NULL};
     FILE *f = tmpfile();
     if (!f || !read_file(fixtures, "ok", ".rec", &record)) exit(1);
     CHECK(rt_record_parse(record.data, record.length, &r, NULL) == RT_OK);
@@ -233,7 +253,7 @@ static void test_color(const char *fixtures) {
 
 int main(int argc, char **argv) {
     static const char *const fixtures[] = {"ok", "fail", "gaps", "newer"};
-    static const char *const own[] = {"changes", "failures", "programs", "hostile"};
+    static const char *const own[] = {"changes", "opened", "failures", "programs", "hostile"};
     if (argc < 3) {
         fprintf(stderr, "usage: test_summary <fixtures> <summary directory> [--update]\n");
         return 2;
@@ -244,6 +264,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof own / sizeof *own; i++) test_file(argv[2], own[i]);
     test_large();
     test_deep();
+    test_known_result();
     test_color(argv[1]);
     return failures ? 1 : 0;
 }

@@ -32,17 +32,20 @@ typedef struct rt_cleaner {
 /*
  * Starts filling `out`. `header` is raw as well: its cwd and argv are cleaned here.
  * Runtell's own files, those in `session_dir` and `library_dir`, are left out of the
- * record. Both may be NULL. `paths` must live until rt_cleaner_end.
+ * record. Both may be NULL. `paths` must live until rt_cleaner_end, which has to be called
+ * only if this succeeds.
  */
-void rt_cleaner_begin(rt_cleaner *c, rt_record *out, const rt_header *header,
-                      const rt_paths *paths, const char *session_dir, const char *library_dir);
+rt_status rt_cleaner_begin(rt_cleaner *c, rt_record *out, const rt_header *header,
+                           const rt_paths *paths, const char *session_dir,
+                           const char *library_dir, rt_error *err);
 
 /* Pass this to rt_observer.run. */
 rt_sink rt_cleaner_sink(rt_cleaner *c);
 
 /*
- * Must be called after rt_cleaner_begin, whatever happened in between. With RT_OK the
- * caller frees the record with rt_record_free, otherwise it is already empty.
+ * The caller frees the record with rt_record_free in any case. An error means that it ran
+ * out of memory on the way: the record has the events up to there and is marked as cut
+ * short.
  */
 rt_status rt_cleaner_end(rt_cleaner *c, const rt_run_result *result, rt_error *err);
 

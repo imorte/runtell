@@ -1,0 +1,31 @@
+runtell: db
+recorded 2026-12-25T09:00:00Z on linux x86_64 with Runtell 0.1.0
+exit code 0 after less than 1 ms, 1 process
+Changed
+  wrote    ./new.db
+  wrote    ./then.db
+  wrote    ./a.txt
+  wrote    ./b.txt
+  wrote    ./dir/x
+  created  ./dir/
+  deleted  ./old.db
+  renamed  ./moved.db -> ./moved.bak
+  wrote and deleted again  $TMP/t1
+Opened for writing, maybe changed
+  ./x.db
+  ./settings.json
+  ~/.cache/x.db
+Programs started
+  db  [/usr/bin/db]
+Other files read
+  ./x.db
+  ./settings.json
+  ./new.db
+  ./then.db
+  ./a.txt
+  ./.tmp1
+  ./old.db
+  ./dir/x
+  ./moved.db
+  $TMP/t1
+  ~/.cache/x.db

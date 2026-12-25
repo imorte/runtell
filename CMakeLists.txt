@@ -49,6 +49,7 @@ add_library(runtell_core STATIC
   src/core/paths.c
   src/core/programs.c
   src/core/record.c
+  src/core/secret_names.c
   src/core/secrets.c
   src/core/summary.c
   src/core/text.c
@@ -87,7 +88,7 @@ endif()
 # Everything of the program except the observer, so that tests can bring their own.
 add_library(runtell_cli STATIC src/cli/run.c
   $<IF:$<BOOL:${WIN32}>,src/cli/platform_windows.c,src/cli/platform_unix.c>)
-target_include_directories(runtell_cli PUBLIC src/cli PRIVATE src/core)
+target_include_directories(runtell_cli PUBLIC src/cli src/core)
 target_link_libraries(runtell_cli PUBLIC runtell_core)
 target_compile_definitions(runtell_cli PUBLIC RUNTELL_VERSION="${PROJECT_VERSION}")
 if(WIN32)

@@ -4,8 +4,8 @@
 #include <stdbool.h>
 
 /*
- * The command's own exit code is passed through, so Runtell's failures use the
- * same codes as env, timeout and docker run.
+ * Once the command has run, Runtell exits with its code, whatever goes wrong afterwards.
+ * If it was not run, the codes are the same as those of env, timeout and docker run.
  */
 #define RT_EXIT_FAILED 125
 #define RT_EXIT_NOT_RUNNABLE 126

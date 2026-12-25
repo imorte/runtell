@@ -2,7 +2,9 @@
 
 #include "clean.h"
 #include "platform.h"
+#include "secrets.h"
 #include "summary.h"
+#include "text.h"
 
 #include "runtell/observer.h"
 #include "runtell/record.h"
@@ -12,18 +14,26 @@
 #include <string.h>
 #include <time.h>
 
+/* What we print can end up in the log of a build server, like everything else. */
 static int complain(const char *message) {
-    fprintf(stderr, "runtell: %s\n", message);
+    rt_text masked = {0};
+    rt_mask_string(message, &masked);
+    fprintf(stderr, "runtell: %s\n", masked.failed ? "out of memory" : rt_text_string(&masked));
+    rt_text_free(&masked);
     return RT_EXIT_FAILED;
 }
 
 static int complain_about_file(const char *file, const char *message) {
-    fprintf(stderr, "runtell: %s: %s\n", file, message);
+    rt_text text = {0};
+    rt_text_format(&text, "%s: %s", file, message);
+    complain(text.failed ? message : rt_text_string(&text));
+    rt_text_free(&text);
     return RT_EXIT_FAILED;
 }
 
-static rt_status show_summary(const rt_record *record, bool all, FILE *out, rt_error *err) {
-    rt_summary_options options = {all, rt_terminal_begin(out)};
+static rt_status show_summary(const rt_record *record, bool all, const rt_run_result *result,
+                              FILE *out, rt_error *err) {
+    rt_summary_options options = {all, rt_terminal_begin(out), result};
     rt_status status = rt_summary_print(record, &options, out, err);
     rt_terminal_end();
     return status;
@@ -37,100 +47,98 @@ static rt_status write_record(FILE *out, const rt_record *record, rt_error *err)
     for (size_t i = 0; status == RT_OK && i < record->count; i++) {
         status = rt_writer_event(&writer, &record->events[i], err);
     }
-    if (status == RT_OK) status = rt_writer_end(&writer, record->code, record->signal, err);
+    if (status != RT_OK) return status;
+    /* Without the last line the record says itself that it was cut short. */
+    if (record->complete) return rt_writer_end(&writer, record->code, record->signal, err);
+    if (fflush(out) == 0) return RT_OK;
+    return rt_fail(err, RT_ERR_IO, 0, "cannot write the record: %s", strerror(errno));
+}
+
+static rt_status save(rt_output *output, const rt_record *record, rt_error *err) {
+    rt_status status = rt_output_open(output, err);
+    if (status == RT_OK) status = write_record(output->file, record, err);
+    if (status == RT_OK) return rt_output_close(output, true, err);
+    rt_output_close(output, false, NULL);
     return status;
 }
 
-static rt_status save(const char *path, const rt_record *record, rt_error *err) {
-    rt_private_file file;
-    rt_status status = rt_private_file_open(&file, path, err);
-    if (status != RT_OK) return status;
-    status = write_record(file.file, record, err);
-    if (status != RT_OK) {
-        rt_private_file_close(&file, false, NULL);
-        return status;
-    }
-    return rt_private_file_close(&file, true, err);
-}
-
-/* A command can take an hour. Better to learn now that its record has nowhere to go. */
-static rt_status check_output(const char *path, rt_error *err) {
-    rt_private_file file;
-    rt_status status = rt_private_file_open(&file, path, err);
-    return status == RT_OK ? rt_private_file_close(&file, false, err) : status;
-}
-
-/* Runs the command with everything it needs around it. */
+/*
+ * Runs the command with everything it needs around it. An error means that the command was
+ * not started; what goes wrong later is only reported.
+ */
 static rt_status record_command(const rt_observer *observer, const char *const *argv,
-                                const rt_paths *paths, rt_record *record, rt_error *err) {
+                                rt_record *record, rt_run_result *result, rt_error *err) {
     char started[32] = "";
     char *session = NULL;
     char *cwd = rt_current_directory();
     char *library = rt_library_directory();
+    rt_paths paths;
+    rt_cleaner cleaner;
     time_t now = time(NULL);
     const struct tm *utc = gmtime(&now);
     if (utc) strftime(started, sizeof started, "%Y-%m-%dT%H:%M:%SZ", utc);
+    memset(&paths, 0, sizeof paths);
+    rt_find_places(&paths);
 
     rt_status status = RT_OK;
     if (!library) status = rt_fail(err, RT_ERR_IO, 0, "cannot find Runtell's own directory");
     else status = rt_session_create(&session, err);
-
     if (status == RT_OK) {
         rt_header header = {RT_FORMAT_VERSION, RUNTELL_VERSION, rt_os_name(), rt_arch_name(),
                             started, cwd ? cwd : ".", argv}; /* it may have been deleted */
-        rt_run_options options = {argv, session, library, false};
-        rt_run_result result = {0, 0};
-        rt_cleaner cleaner;
-        rt_cleaner_begin(&cleaner, record, &header, paths, session, library);
-        status = observer->run(&options, rt_cleaner_sink(&cleaner), &result, err);
-        rt_status cleaned = rt_cleaner_end(&cleaner, &result, status == RT_OK ? err : NULL);
-        if (status != RT_OK && cleaned == RT_OK) rt_record_free(record);
-        if (status == RT_OK) status = cleaned;
-        if (!rt_session_remove(session)) {
-            fprintf(stderr, "runtell: cannot delete the temporary directory %s\n", session);
-        }
+        status = rt_cleaner_begin(&cleaner, record, &header, &paths, session, library, err);
     }
+    if (status == RT_OK) {
+        rt_run_options options = {argv, session, library, false};
+        rt_error late = {RT_OK, 0, ""};
+        status = observer->run(&options, rt_cleaner_sink(&cleaner), result, err);
+        if (status == RT_OK) rt_survive_write_errors();
+        if (rt_cleaner_end(&cleaner, result, &late) != RT_OK && status == RT_OK) {
+            complain(late.message);
+        }
+        if (status != RT_OK) rt_record_free(record);
+    }
+    if (session && !rt_session_remove(session)) {
+        complain_about_file(session, "cannot delete the temporary directory");
+    }
+    rt_paths_free(&paths);
     free(session);
     free(library);
     free(cwd);
     return status;
 }
 
-int rt_run(const char *const *argv, const char *output, bool all) {
+int rt_run(const char *const *argv, const char *output_path, bool all) {
     rt_error err = {RT_OK, 0, ""};
+    rt_output output;
     rt_record record;
-    rt_paths paths;
+    rt_run_result result = {0, 0};
     const rt_observer *observer = rt_observer_native();
     if (!observer) return complain("running commands on this system does not work yet");
-    if (output && check_output(output, &err) != RT_OK) {
-        return complain_about_file(output, err.message);
+    /* A command can take an hour. Better to learn now that its record has nowhere to go. */
+    if (output_path && rt_output_check(&output, output_path, &err) != RT_OK) {
+        return complain_about_file(output_path, err.message);
     }
 
     rt_hold_signals();
-    memset(&paths, 0, sizeof paths);
-    rt_find_places(&paths);
-    rt_status status = record_command(observer, argv, &paths, &record, &err);
-    rt_paths_free(&paths);
+    rt_status status = record_command(observer, argv, &record, &result, &err);
     if (status != RT_OK) {
+        if (output_path) rt_output_close(&output, false, NULL);
         complain(err.message[0] ? err.message : "cannot run the command");
         return status == RT_ERR_NOT_FOUND      ? RT_EXIT_NOT_FOUND
                : status == RT_ERR_NOT_RUNNABLE ? RT_EXIT_NOT_RUNNABLE
                                                : RT_EXIT_FAILED;
     }
 
-    /*
-     * From here on the command has run, so its code is what we return: tests that passed
-     * must not fail because there was no room for the record.
-     */
-    int code = record.signal ? RT_EXIT_SIGNAL + record.signal : (int)record.code;
-    rt_status saved = output ? save(output, &record, &err) : RT_OK;
-    fputc('\n', stderr);
+    /* The command has run. Whatever fails now, its exit code is what counts. */
+    rt_status saved = output_path ? save(&output, &record, &err) : RT_OK;
     rt_error summary_err = {RT_OK, 0, ""};
-    status = show_summary(&record, all, stderr, &summary_err);
+    fputc('\n', stderr);
+    status = show_summary(&record, all, &result, stderr, &summary_err);
     if (status != RT_OK) complain(summary_err.message);
-    if (saved != RT_OK) complain_about_file(output, err.message);
+    if (saved != RT_OK) complain_about_file(output_path, err.message);
     rt_record_free(&record);
-    return code;
+    return result.signal ? RT_EXIT_SIGNAL + result.signal : (int)result.code;
 }
 
 /* ---- Showing ---- */
@@ -144,10 +152,13 @@ int rt_show(const char *path, bool all) {
     fclose(in);
     if (status != RT_OK) {
         if (!err.line) return complain_about_file(path, err.message);
-        fprintf(stderr, "runtell: %s:%zu: %s\n", path, err.line, err.message);
+        rt_text message = {0};
+        rt_text_format(&message, "%s:%zu", path, err.line);
+        complain_about_file(message.failed ? path : rt_text_string(&message), err.message);
+        rt_text_free(&message);
         return RT_EXIT_FAILED;
     }
-    status = show_summary(&record, all, stdout, &err);
+    status = show_summary(&record, all, NULL, stdout, &err);
     rt_record_free(&record);
     return status == RT_OK ? 0 : complain(err.message);
 }

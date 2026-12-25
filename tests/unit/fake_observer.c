@@ -1,7 +1,10 @@
 /*
  * Stands in for the real observers in tests of the command line. It runs the command,
- * reports a few made-up events, and checks what it is given.
+ * reports a few made-up events, and checks what it is given. With FAKE_OUT_OF_MEMORY in
+ * the environment it pretends that there was no memory for the last event.
  */
+#include "clean.h"
+
 #include "runtell/observer.h"
 
 #include <errno.h>
@@ -114,6 +117,7 @@ static void report(const rt_run_options *o, const rt_run_result *result, rt_sink
     snprintf(path, sizeof path, "%s\\written", getenv("USERPROFILE"));
     sink.event(sink.context, &e);
 #endif
+    if (getenv("FAKE_OUT_OF_MEMORY")) ((rt_cleaner *)sink.context)->failed = true;
     memset(&e.u, 0, sizeof e.u);
     e.type = RT_EVENT_EXIT;
     e.time_us = 6000;

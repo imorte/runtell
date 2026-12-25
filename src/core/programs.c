@@ -1,6 +1,7 @@
 #include "programs.h"
 
 #include "display.h"
+#include "secrets.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -122,18 +123,31 @@ static const char *base_name(const char *path) {
 }
 
 /* The name the user knows it by: `sh`, even if that is a link to dash. */
-static const char *name_of(const rt_event *e) {
+static const char *path_of(const rt_event *e) {
     const char *const *argv = e->u.process.argv;
-    return base_name(argv && argv[0] && argv[0][0] ? argv[0] : e->u.process.path);
+    return argv && argv[0] && argv[0][0] ? argv[0] : e->u.process.path;
+}
+
+static const char *name_of(const rt_event *e) {
+    return base_name(path_of(e));
+}
+
+/* Hides secrets in the whole path: without what is before it, `user:x` looks harmless. */
+static void show_name(rt_text *out, const rt_event *e, const char *const *argv) {
+    rt_text masked = {0};
+    rt_mask_string(path_of(e), &masked);
+    rt_show_command(out, base_name(rt_text_string(&masked)), argv, MAX_COLUMNS);
+    if (masked.failed) out->failed = true;
+    rt_text_free(&masked);
 }
 
 static bool has_failed(const rt_process *process) {
     return process->exit && (process->exit->u.exit.signal || process->exit->u.exit.code);
 }
 
-static void show_program(rt_text *out, const rt_event *e, size_t columns) {
-    rt_show_command(out, columns == RT_NO_LIMIT ? NULL : name_of(e), e->u.process.argv, columns);
-    if (columns != RT_NO_LIMIT) return;
+/* With the full path. */
+static void show_everything(rt_text *out, const rt_event *e) {
+    rt_show_command(out, NULL, e->u.process.argv, RT_NO_LIMIT);
     if (!e->u.process.argv) rt_show_path(out, e->u.process.path, false);
     else {
         rt_text_put(out, "  [");
@@ -146,14 +160,14 @@ static void show_process(rt_text *out, const rt_process *process, bool all) {
     if (all) {
         for (const rt_program *q = process->first; q; q = q->next) {
             if (q != process->first) rt_text_put(out, "  then  ");
-            show_program(out, q->event, RT_NO_LIMIT);
+            show_everything(out, q->event);
         }
         if (!process->first) rt_text_put(out, "(a program whose start was not seen)");
     } else {
-        show_program(out, process->last->event, MAX_COLUMNS);
+        show_name(out, process->last->event, process->last->event->u.process.argv);
         if (process->first != process->last) {
             rt_text_put(out, "  (via ");
-            rt_show_command(out, name_of(process->first->event), NULL, MAX_COLUMNS);
+            show_name(out, process->first->event, NULL);
             rt_text_putc(out, ')');
         }
     }
@@ -293,8 +307,8 @@ static void show_groups(rt_text *out, const group *first, leftover *rest) {
             if (it->count == 1) {
                 show_process(out, it->process, false);
             } else {
-                if (it->identical) show_program(out, it->process->last->event, MAX_COLUMNS);
-                else rt_show_command(out, it->name, NULL, MAX_COLUMNS);
+                const rt_event *e = it->process->last->event;
+                show_name(out, e, it->identical ? e->u.process.argv : NULL);
                 rt_text_format(out, "  x%zu%s", it->count, it->failed ? "  -> failed" : "");
             }
             rt_text_putc(out, '\n');

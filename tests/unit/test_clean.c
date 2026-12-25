@@ -51,7 +51,8 @@ static void begin(rt_cleaner *c, rt_record *r, rt_paths *paths, const char *cons
     rt_paths_add(paths, RT_PLACE_HOME, "/home/me");
     rt_paths_add(paths, RT_PLACE_PROJECT, "/home/me/app");
     rt_paths_add(paths, RT_PLACE_TMP, "/tmp");
-    rt_cleaner_begin(c, r, &header, paths, "/tmp/runtell-1", "/opt/runtell/lib/runtell");
+    CHECK(rt_cleaner_begin(c, r, &header, paths, "/tmp/runtell-1", "/opt/runtell/lib/runtell",
+                           NULL) == RT_OK);
 }
 
 static void end(rt_cleaner *c, rt_paths *paths, int64_t code, int signal) {
@@ -182,10 +183,29 @@ static void test_own_files(void) {
     rt_record_free(&r);
 }
 
+/* When memory runs out in the middle, what is there already stays. */
+static void test_out_of_memory(void) {
+    rt_cleaner c;
+    rt_record r;
+    rt_paths paths;
+    rt_run_result result = {3, 0};
+    begin(&c, &r, &paths, no_argv);
+    start(&c, 9, 0, "/bin/a", NULL);
+    c.failed = true;
+    file(&c, 9, RT_FILE_READ, "/x", NULL);
+    CHECK(rt_cleaner_end(&c, &result, NULL) == RT_ERR_NOMEM);
+    CHECK(r.count == 1 && !r.complete);
+    CHECK_TEXT(r.events[0].u.process.path, "/bin/a");
+    CHECK_TEXT(r.header.cwd, "$PROJECT");
+    rt_record_free(&r);
+    rt_paths_free(&paths);
+}
+
 int main(void) {
     test_numbers();
     test_many_processes();
     test_contents();
     test_own_files();
+    test_out_of_memory();
     return failures ? 1 : 0;
 }

@@ -50,7 +50,10 @@ typedef struct rt_observer {
      * - Ctrl+C goes to the command; Runtell stays alive to report.
      * - Anything that could not be seen is reported as RT_EVENT_GAP. A silent
      *   gap is a bug.
-     * - RT_OK means the command was started, whatever its exit code was.
+     * - An error means that the command was not started. Once it was, the return
+     *   value is RT_OK and `result` is filled in, whatever else goes wrong: Runtell
+     *   exits with the command's code. What is missing because of it is reported as
+     *   a gap, RT_GAP_DROPPED if events were lost.
      */
     rt_status (*run)(const rt_run_options *options, rt_sink sink, rt_run_result *result,
                      rt_error *err);

@@ -13,6 +13,7 @@
 /* Files that are shown as one list. */
 typedef enum list_id {
     LIST_WRITTEN,
+    LIST_OPENED,
     LIST_MADE,
     LIST_DELETED,
     LIST_TEMPORARY,
@@ -32,6 +33,7 @@ typedef enum list_id {
 /* Lines each list may take on one screen. With 0 it is shown only with --all. */
 static const size_t list_lines[LIST_COUNT] = {
     [LIST_WRITTEN] = 8,      [LIST_MADE] = 3,        [LIST_DELETED] = 4,
+    [LIST_OPENED] = 4,
     [LIST_CONFIG] = 7,       [LIST_OTHER] = 5,       [LIST_MISSING] = 6,
     [LIST_READ_DENIED] = 4,  [LIST_WRITE_DENIED] = 4, [LIST_READ_FAILED] = 3,
     [LIST_WRITE_FAILED] = 3,
@@ -91,10 +93,14 @@ static void sort_change(void *context, rt_node *node, const char *path) {
     rt_class class = rt_classify(path);
     if (class == RT_CLASS_DEVICE) return;
     if (class == RT_CLASS_CACHE && !all) {
-        if (node->state != RT_CHANGE_MADE) s->cache_written++;
+        if (node->state == RT_CHANGE_OPENED) s->cache_read++;
+        else if (node->state != RT_CHANGE_MADE) s->cache_written++;
         return;
     }
     switch (node->state) {
+    case RT_CHANGE_OPENED:
+        add_to(s, LIST_OPENED, path, false);
+        break;
     case RT_CHANGE_WRITTEN:
         add_to(s, LIST_WRITTEN, path, false);
         break;
@@ -248,17 +254,19 @@ static void show_title(summary *s) {
         rt_text_escape(&s->out, r->header.tool, strlen(r->header.tool));
         rt_text_putc(&s->out, '\n');
     }
-    if (r->complete) {
-        rt_show_exit(&s->out, r->code, r->signal);
+    const rt_run_result *result = s->options->result;
+    if (r->complete || result) {
+        rt_show_exit(&s->out, result ? result->code : r->code, result ? result->signal : r->signal);
         rt_text_put(&s->out, " after ");
         rt_show_duration(&s->out, end);
         rt_text_put(&s->out, ", ");
         rt_show_count(&s->out, processes, "process", "processes");
         rt_text_putc(&s->out, '\n');
-    } else {
+    }
+    if (!r->complete) {
         rt_text_put(&s->out, "INCOMPLETE: the record was cut short after ");
         rt_show_duration(&s->out, end);
-        rt_text_put(&s->out, ". How the command ended is unknown.\n");
+        rt_text_put(&s->out, result ? ".\n" : ". How the command ended is unknown.\n");
     }
     if (r->skipped) {
         rt_show_count(&s->out, r->skipped, "event was", "events were");
@@ -283,7 +291,9 @@ static void show_changes(summary *s) {
     if (nothing) {
         bool blind = !s->record->complete || s->record->skipped ||
                      (s->lost & (RT_LOST_FILES | RT_LOST_CHILDREN));
-        rt_text_put(&s->out, blind ? "  nothing that could be seen\n" : "  nothing\n");
+        rt_text_put(&s->out, blind                        ? "  nothing that could be seen\n"
+                             : is_empty(s, LIST_OPENED) ? "  nothing\n"
+                                                        : "  nothing for certain\n");
     }
     if (s->options->all) {
         show_list(s, LIST_TEMPORARY, "  wrote and deleted again  ");
@@ -463,6 +473,7 @@ static void compose(summary *s) {
 
     show_title(s);
     show_changes(s);
+    show_section(s, "Opened for writing, maybe changed", LIST_OPENED);
     show_section(s, "Configuration read", LIST_CONFIG);
     show_programs(s);
     show_failures(s);

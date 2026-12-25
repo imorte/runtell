@@ -3,12 +3,13 @@ target_link_libraries(test_record PRIVATE runtell_core)
 target_include_directories(test_record PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 add_test(NAME record COMMAND test_record ${CMAKE_CURRENT_SOURCE_DIR}/fixtures)
 
-foreach(name secrets paths clean classify tree summary)
+foreach(name secrets leaks paths clean classify tree summary)
   add_executable(test_${name} unit/test_${name}.c)
   target_link_libraries(test_${name} PRIVATE runtell_core)
   target_include_directories(test_${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 endforeach()
 add_test(NAME secrets COMMAND test_secrets)
+add_test(NAME leaks COMMAND test_leaks)
 add_test(NAME paths COMMAND test_paths)
 add_test(NAME clean COMMAND test_clean)
 add_test(NAME classify COMMAND test_classify)
@@ -33,6 +34,15 @@ add_test(NAME run COMMAND ${CMAKE_COMMAND}
   -DRUNTELL=$<TARGET_FILE:runtell_fake> -DCOMMAND=$<TARGET_FILE:command>
   -DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/run
   -P ${CMAKE_CURRENT_SOURCE_DIR}/unit/run.cmake)
+find_program(RUNTELL_GIT git)
+mark_as_advanced(RUNTELL_GIT)
+if(RUNTELL_GIT)
+  add_test(NAME git COMMAND ${CMAKE_COMMAND}
+    -DRUNTELL=$<TARGET_FILE:runtell> -DGIT=${RUNTELL_GIT}
+    -DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/git
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/unit/git.cmake)
+  set_tests_properties(git PROPERTIES SKIP_REGULAR_EXPRESSION RUNTELL-TEST-SKIPPED TIMEOUT 60)
+endif()
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/interrupt/tmp)
 add_test(NAME interrupt COMMAND test_interrupt
   $<TARGET_FILE:runtell_fake> $<TARGET_FILE:command> ${CMAKE_CURRENT_BINARY_DIR}/interrupt)

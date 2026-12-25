@@ -48,10 +48,10 @@ Put `--` before the command if its name is `show` or starts with a dash.
 ## Records and secrets
 
 A record says which files a person has and which programs they run, so only you can read
-the file that `-o` creates. Passwords and tokens in command lines are replaced by `***`,
-the home, project and temporary directories by `~`, `$PROJECT` and `$TMP`. Recognising a
-secret is guesswork, though: look through a record before you give it to somebody. File
-contents are never recorded.
+the file that `-o` creates. Passwords and tokens in command lines and paths are replaced by
+`***`, the home, project and temporary directories by `~`, `$PROJECT` and `$TMP`.
+Recognising a secret is guesswork, though: look through a record before you give it to
+somebody. File contents are never recorded.
 
 ## Exit codes
 
@@ -59,12 +59,15 @@ Runtell exits with the code of the command, or 128 plus the signal that killed i
 command could not be run, the code is 126 if it cannot be started, 127 if it does not exist
 and 125 for any other reason.
 
-If the command ran but its record could not be saved, Runtell says so and still exits with
-the code of the command.
+Once the command has run, its code is what counts. If its record cannot be saved or is
+incomplete, Runtell says so on stderr and still exits with the code of the command.
 
 ## Limits
 
 The goal is to work without root or administrator rights.
+
+Runtell sees that a file was opened, not what was done with it afterwards. A file that was
+opened for reading and writing, as databases do, is listed as "maybe changed".
 
 Runtell is not a sandbox and does not protect you from malware: it forbids nothing, and
 a program that wants to hide can.

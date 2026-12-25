@@ -38,19 +38,33 @@ rt_status rt_session_create(char **directory, rt_error *err);
 bool rt_session_remove(const char *directory);
 
 /*
- * A file that only the user can read. It is written under another name and appears under
- * its own only once it is complete.
+ * The command has ended. From now on a closed pipe or a file size limit must not kill us:
+ * they give an error that can be reported. Must not be called earlier, because the command
+ * would inherit it.
  */
-typedef struct rt_private_file {
-    FILE *file;
-    char *path;
-    char *temporary; /* NULL when writing straight to something like /dev/stdout */
-} rt_private_file;
+void rt_survive_write_errors(void);
 
-rt_status rt_private_file_open(rt_private_file *f, const char *path, rt_error *err);
+/*
+ * Where a record goes. An ordinary file can be read only by the user, is written under
+ * another name and appears under its own only once it is complete. A pipe, a terminal or
+ * something like /dev/stdout stays open from the check on: opening it again could block for
+ * ever or erase what the command has written.
+ */
+typedef struct rt_output {
+    FILE *file;      /* open for writing after rt_output_open */
+    char *path;      /* NULL if it is not an ordinary file */
+    char *temporary;
+} rt_output;
 
-/* Must follow a successful open. If `keep` is false, no trace of the file remains. */
-rt_status rt_private_file_close(rt_private_file *f, bool keep, rt_error *err);
+/* Finds out before the command runs whether its record can be written. */
+rt_status rt_output_check(rt_output *o, const char *path, rt_error *err);
+rt_status rt_output_open(rt_output *o, rt_error *err);
+
+/*
+ * Must follow a successful check. If `keep` is false, no trace of the file remains, and
+ * rt_output_open need not have been called.
+ */
+rt_status rt_output_close(rt_output *o, bool keep, rt_error *err);
 
 /*
  * Prepares a stream for the summary and says whether to use colours. Call
