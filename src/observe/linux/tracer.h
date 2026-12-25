@@ -1,0 +1,61 @@
+/*
+ * The tracer is a process of its own between Runtell and the command. The filter
+ * cannot be taken off again, and without a tracer every call it stops at fails. So
+ * the tracer must live as long as anything it observes, even if Runtell is killed or
+ * the command leaves something running in the background.
+ */
+#ifndef RUNTELL_LINUX_TRACER_H
+#define RUNTELL_LINUX_TRACER_H
+
+#include "queue.h"
+#include "tasks.h"
+
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdnoreturn.h>
+
+#define RT_LOST_ALL (RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN)
+
+/* Memory that Runtell, the tracer and the command share until the command starts. */
+typedef struct rt_shared {
+    uint64_t start_us; /* on the monotonic clock */
+    pid_t runtell;
+    atomic_bool traced;        /* the tracer is attached and works */
+    atomic_bool unfiltered;    /* the filter could not be installed */
+    atomic_bool no_privileges; /* we had to forbid gaining privileges */
+
+    /* When the command last received each signal, 0 for never. */
+    _Atomic uint64_t signal_us[NSIG];
+} rt_shared;
+
+/* Microseconds since the run started, at least 1. */
+uint64_t rt_shared_now(const rt_shared *shared);
+
+typedef struct rt_tracer {
+    rt_shared *shared;
+    rt_queue queue;
+    rt_tasks tasks;
+    pid_t command;
+} rt_tracer;
+
+/*
+ * Runs in the new process and never returns. Events go to the pipe `events`. The
+ * command sends its process id over the socket `command` and waits for one byte: 1 if
+ * it is traced.
+ */
+noreturn void rt_tracer_run(rt_shared *shared, int events, int command);
+
+/* ---- What the observed programs do, in follow.c ---- */
+
+/* A thread is about to make a call. False if the result does not matter. */
+bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uint64_t *args);
+void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t result);
+
+/* The process now runs a new program. */
+void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign);
+void rt_follow_exit(rt_tracer *t, rt_process *process, int64_t code, int signal);
+
+/* The command has ended and this process has not. */
+void rt_follow_abandon(rt_tracer *t, rt_process *process);
+
+#endif

@@ -1,0 +1,166 @@
+#include "remote.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <linux/ptrace.h>
+#include <sys/fsuid.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#include <unistd.h>
+
+/* The smallest page. A read must not fail because of what follows the string. */
+#define PAGE 4096
+
+/* Reads up to the end of the page at most. */
+static ssize_t read_some(pid_t tid, uint64_t address, void *to, size_t size) {
+    size_t in_page = PAGE - (size_t)(address % PAGE);
+    if (size > in_page) size = in_page;
+    struct iovec local = {to, size};
+    struct iovec remote = {(void *)(uintptr_t)address, size};
+    ssize_t n = process_vm_readv(tid, &local, 1, &remote, 1, 0);
+    if (n >= 0 || errno == EFAULT || errno == ESRCH) return n;
+
+    /* A program of another user. This way is slow, but open to whoever traces it. */
+    long word;
+    size_t skip = (size_t)(address % sizeof word);
+    if (syscall(SYS_ptrace, PTRACE_PEEKDATA, (long)tid, address - skip, &word) != 0) {
+        if (errno == EIO) errno = EPERM;
+        return -1;
+    }
+    if (size > sizeof word - skip) size = sizeof word - skip;
+    memcpy(to, (char *)&word + skip, size);
+    return (ssize_t)size;
+}
+
+bool rt_remote_read(pid_t tid, uint64_t address, void *to, size_t size) {
+    char *p = to;
+    while (size > 0) {
+        ssize_t n = read_some(tid, address, p, size);
+        if (n <= 0) return false;
+        p += n;
+        address += (uint64_t)n;
+        size -= (size_t)n;
+    }
+    return true;
+}
+
+bool rt_remote_path(pid_t tid, uint64_t address, char *to) {
+    size_t size = 0;
+    while (size < PATH_MAX - 1) {
+        ssize_t n = read_some(tid, address + size, to + size, PATH_MAX - 1 - size);
+        if (n <= 0) return false;
+        if (memchr(to + size, '\0', (size_t)n)) return true;
+        size += (size_t)n;
+    }
+    to[size] = '\0';
+    return true;
+}
+
+/*
+ * The system marks files that no longer have a name, but a real name can look the
+ * same.
+ */
+static void remove_mark(const char *link, char *path, size_t length) {
+    static const char mark[] = " (deleted)";
+    size_t mark_length = sizeof mark - 1;
+    if (length <= mark_length || strcmp(path + length - mark_length, mark) != 0) return;
+    struct stat file, named;
+    if (stat(link, &file) == 0 && lstat(path, &named) == 0 && file.st_dev == named.st_dev &&
+        file.st_ino == named.st_ino) {
+        return;
+    }
+    path[length - mark_length] = '\0';
+}
+
+/*
+ * In a container even root may not look at processes of other users, but it may act
+ * as one of them. Called after a failure; true if it is worth trying again.
+ */
+static bool act_as_owner(pid_t tid) {
+    char name[32];
+    struct stat st;
+    if (errno != EACCES || geteuid() != 0) return false;
+    snprintf(name, sizeof name, "/proc/%d", (int)tid);
+    if (stat(name, &st) != 0) return false;
+    setfsgid(st.st_gid);
+    setfsuid(st.st_uid);
+    return true;
+}
+
+static void act_as_myself(void) {
+    int error = errno;
+    setfsuid(geteuid());
+    setfsgid(getegid());
+    errno = error;
+}
+
+static bool read_link(const char *link, char *to) {
+    ssize_t n = readlink(link, to, RT_LINK_SIZE - 1);
+    if (n <= 0) return false;
+    to[n] = '\0';
+    if (to[0] != '/') { /* "socket:[1]" */
+        errno = EINVAL;
+        return false;
+    }
+    remove_mark(link, to, (size_t)n);
+    return true;
+}
+
+bool rt_remote_link(pid_t tid, const char *name, char *to) {
+    char link[64];
+    snprintf(link, sizeof link, "/proc/%d/%s", (int)tid, name);
+    bool ok = read_link(link, to);
+    if (!ok && act_as_owner(tid)) {
+        ok = read_link(link, to);
+        act_as_myself();
+    }
+    return ok;
+}
+
+bool rt_remote_stat(pid_t tid, const char *name, struct stat *st) {
+    char link[64];
+    snprintf(link, sizeof link, "/proc/%d/%s", (int)tid, name);
+    bool ok = stat(link, st) == 0;
+    if (!ok && act_as_owner(tid)) {
+        ok = stat(link, st) == 0;
+        act_as_myself();
+    }
+    return ok;
+}
+
+bool rt_remote_descriptor(pid_t tid, int fd, char *to) {
+    char name[24];
+    snprintf(name, sizeof name, "fd/%d", fd);
+    return rt_remote_link(tid, name, to);
+}
+
+bool rt_remote_is_directory(pid_t tid, int fd) {
+    char name[24];
+    struct stat st;
+    snprintf(name, sizeof name, "fd/%d", fd);
+    return rt_remote_stat(tid, name, &st) && S_ISDIR(st.st_mode);
+}
+
+static bool find_number(const char *text, const char *field, pid_t *out) {
+    const char *p = strstr(text, field);
+    if (!p) return false;
+    *out = (pid_t)strtol(p + strlen(field), NULL, 10);
+    return *out > 0;
+}
+
+bool rt_remote_family(pid_t tid, pid_t *process, pid_t *parent) {
+    char name[32], text[1024];
+    snprintf(name, sizeof name, "/proc/%d/status", (int)tid);
+    int fd = open(name, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    ssize_t n = read(fd, text, sizeof text - 1);
+    close(fd);
+    if (n <= 0) return false;
+    text[n] = '\0';
+    /* The program chooses its own name in the first line, but not a line break. */
+    return find_number(text, "\nTgid:", process) && find_number(text, "\nPPid:", parent);
+}

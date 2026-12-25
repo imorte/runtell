@@ -1,0 +1,69 @@
+# The actors are ordinary programs: no sanitizers, no project options.
+include(CheckCSourceCompiles)
+find_package(Threads REQUIRED)
+
+set(actors ${CMAKE_CURRENT_BINARY_DIR}/actors)
+function(add_actor name)
+  set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${actors})
+  target_compile_options(${name} PRIVATE -Wall -Wextra)
+endfunction()
+
+add_executable(actor actor.c)
+target_compile_definitions(actor PRIVATE _GNU_SOURCE)
+target_link_libraries(actor PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+add_actor(actor)
+
+set(CMAKE_REQUIRED_LINK_OPTIONS -static)
+check_c_source_compiles("int main(void) { return 0; }" RUNTELL_CAN_LINK_STATIC)
+unset(CMAKE_REQUIRED_LINK_OPTIONS)
+if(RUNTELL_CAN_LINK_STATIC)
+  add_executable(actor_static actor.c)
+  target_compile_definitions(actor_static PRIVATE _GNU_SOURCE STATIC)
+  target_link_libraries(actor_static PRIVATE Threads::Threads)
+  target_link_options(actor_static PRIVATE -static)
+  add_actor(actor_static)
+endif()
+
+set(raw_flags -ffreestanding -fno-stack-protector -fno-pie)
+set(raw_link_flags -nostdlib -static)
+add_executable(raw raw.c)
+target_compile_options(raw PRIVATE ${raw_flags})
+target_link_options(raw PRIVATE ${raw_link_flags})
+add_actor(raw)
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
+  set(CMAKE_REQUIRED_FLAGS "-m32 -ffreestanding -fno-pie")
+  set(CMAKE_REQUIRED_LINK_OPTIONS -m32 ${raw_link_flags})
+  check_c_source_compiles("void _start(void) {} int main(void) { return 0; }" RUNTELL_CAN_BUILD_32)
+  unset(CMAKE_REQUIRED_FLAGS)
+  unset(CMAKE_REQUIRED_LINK_OPTIONS)
+  if(RUNTELL_CAN_BUILD_32)
+    add_executable(raw_32 raw.c)
+    target_compile_options(raw_32 PRIVATE -m32 ${raw_flags})
+    target_link_options(raw_32 PRIVATE -m32 ${raw_link_flags})
+    add_actor(raw_32)
+  endif()
+endif()
+
+add_library(plugin MODULE plugin.c)
+set_target_properties(plugin PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${actors})
+
+# By default it would get the same name as the build directory of tests/observe.
+set_target_properties(observe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
+add_executable(test_observer test_observer.c)
+target_link_libraries(test_observer PRIVATE runtell_core)
+
+foreach(name files static descriptors addresses denied library interrupted no-descriptors
+        raw raw-32 forks executes signaled threads many untraced leaves-behind
+        killed-observer starting signals terminal traces ring forbidden nested other-user
+        unreadable privileges)
+  add_test(NAME linux-${name} COMMAND test_observer $<TARGET_FILE:observe> ${actors} ${name})
+  set_tests_properties(linux-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
+endforeach()
+
+foreach(name shell npm git python go busybox strace gdb sudo)
+  add_test(NAME linux-command-${name} COMMAND
+    sh ${CMAKE_CURRENT_SOURCE_DIR}/commands.sh $<TARGET_FILE:observe> ${name})
+  set_tests_properties(linux-command-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endforeach()

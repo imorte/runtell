@@ -1,0 +1,482 @@
+/*
+ * Does things that the observer must see. usage: actor <scene> <empty directory>
+ * [more]. Every scene starts in that directory. What it does is written down again,
+ * as the expected events, in test_observer.c.
+ */
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <linux/ptrace.h>
+#include <linux/sched.h>
+#include <pthread.h>
+#include <sched.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#ifndef SYS_openat2
+#define SYS_openat2 437
+#endif
+#ifndef SYS_faccessat2
+#define SYS_faccessat2 439
+#endif
+
+extern char **environ;
+static char **args;
+static char self[4096];
+
+/* A scene that cannot do what it is supposed to do ends with this code. */
+static void check(int ok, const char *what) {
+    if (ok) return;
+    fprintf(stderr, "actor: %s: %s\n", what, strerror(errno));
+    _exit(99);
+}
+
+static int touch(const char *path) {
+    int fd = open(path, O_WRONLY | O_CREAT, 0644);
+    if (fd >= 0) close(fd);
+    return fd >= 0;
+}
+
+static void pause_ms(int ms) {
+    struct timespec t = {ms / 1000, ms % 1000 * 1000000L};
+    while (nanosleep(&t, &t) != 0 && errno == EINTR) {
+    }
+}
+
+static int ended(pid_t pid) {
+    int status;
+    check(waitpid(pid, &status, 0) == pid, "waitpid");
+    return status;
+}
+
+/* ---- Files ---- */
+
+static int files(void) {
+    struct stat st;
+    char buffer[16];
+    check(touch("a"), "touch");
+    close(open("a", O_RDWR));
+    close(open("./a", O_RDONLY));
+    check(open("none", O_RDONLY) < 0, "open none");
+    check(open("a/b", O_RDONLY) < 0, "open a/b");
+    check(open("a", O_WRONLY | O_CREAT | O_EXCL, 0644) < 0, "open a again");
+    close(open("a", O_RDONLY | O_CREAT, 0644));
+    close(creat("b", 0644));
+    check(truncate("b", 10) == 0, "truncate");
+    check(mkdir("d", 0755) == 0, "mkdir");
+    check(mkdir("d", 0755) < 0, "mkdir again");
+    DIR *d = opendir("d");
+    check(d != NULL, "opendir");
+    while (readdir(d)) {
+    }
+    closedir(d);
+    close(open("d", O_RDONLY));
+    check(!opendir("nodir"), "opendir nodir");
+    check(open("a", O_RDONLY | O_DIRECTORY) < 0, "open a as directory");
+    check(stat("a", &st) == 0, "stat");
+    check(lstat("a", &st) == 0, "lstat");
+    check(access("a", R_OK) == 0, "access");
+    check(access("none", R_OK) < 0, "access none");
+    check(readlink("a", buffer, sizeof buffer) < 0, "readlink a");
+    check(symlink("a", "s") == 0, "symlink");
+    check(readlink("s", buffer, sizeof buffer) == 1, "readlink s");
+    check(link("a", "h") == 0, "link");
+    check(link("none", "h2") < 0, "link none");
+    check(rename("b", "c") == 0, "rename");
+    check(rename("none", "x") < 0, "rename none");
+    check(chmod("a", 0600) == 0, "chmod");
+    check(utimes("a", NULL) == 0, "utimes");
+    check(unlink("c") == 0, "unlink");
+    check(unlink("none") < 0, "unlink none");
+    check(rmdir("d") == 0, "rmdir");
+    check(chdir("nodir") < 0, "chdir");
+    check(open("", O_RDONLY) < 0, "open nothing");
+    return 0;
+}
+
+static int descriptors(void) {
+    struct stat st;
+    struct {
+        unsigned long long flags, mode, resolve;
+    } how = {O_RDONLY, 0, 0x10 /* RESOLVE_IN_ROOT */};
+    check(mkdir("d", 0755) == 0 && mkdir("d (deleted)", 0755) == 0 && mkdir("gone", 0755) == 0,
+          "mkdir");
+    int d = open("d", O_RDONLY | O_DIRECTORY), marked = open("d (deleted)", O_PATH);
+    int gone = open("gone", O_PATH);
+    check(d >= 0 && marked >= 0 && gone >= 0, "open directories");
+    check(rmdir("gone") == 0, "rmdir");
+
+    close(openat(d, "f", O_WRONLY | O_CREAT, 0644));
+    close(openat(marked, "f", O_WRONLY | O_CREAT, 0644));
+    check(openat(gone, "f", O_RDONLY) < 0, "open in a deleted directory");
+    check(openat(999, "f", O_RDONLY) < 0, "open in no directory");
+    check(fstatat(d, "f", &st, AT_SYMLINK_NOFOLLOW) == 0, "fstatat");
+    check(fstatat(d, "", &st, AT_EMPTY_PATH) == 0, "fstatat itself");
+    close(openat(d, "../d/f", O_RDONLY));
+    check(syscall(SYS_faccessat2, d, "f", R_OK, AT_EACCESS) == 0 || errno == ENOSYS || errno == EPERM,
+          "faccessat2");
+    int fd = (int)syscall(SYS_openat2, d, "/f", &how, sizeof how);
+    check(fd >= 0, "openat2");
+    close(fd);
+    check(renameat(d, "f", AT_FDCWD, "g") == 0, "renameat");
+    check(touch("x"), "touch");
+    check(syscall(SYS_renameat2, AT_FDCWD, "g", d, "../x", RENAME_EXCHANGE) == 0, "renameat2");
+    check(mkdirat(d, "e", 0755) == 0 && unlinkat(d, "e", AT_REMOVEDIR) == 0, "mkdirat");
+    fd = open(".", O_TMPFILE | O_RDWR, 0644);
+    check(fd >= 0, "open without a name");
+    char link[64];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    check(linkat(AT_FDCWD, link, d, "named", AT_SYMLINK_FOLLOW) == 0, "linkat");
+    return 0;
+}
+
+/* Paths that cannot be read in full, or at all. */
+static int addresses(void) {
+    long page = sysconf(_SC_PAGESIZE);
+    char *area = mmap(NULL, (size_t)page * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
+                      -1, 0);
+    check(area != MAP_FAILED && munmap(area + page, (size_t)page) == 0, "mmap");
+    char *end = area + page;
+    memcpy(end - 5, "last", 5);
+    check(open(end - 5, O_RDONLY) < 0 && errno == ENOENT, "open at the end");
+    memcpy(end - 4, "cut!", 4);
+    check(syscall(SYS_openat, AT_FDCWD, end - 4, O_RDONLY) < 0 && errno == EFAULT, "open beyond");
+    check(syscall(SYS_openat, AT_FDCWD, (void *)8, O_RDONLY) < 0 && errno == EFAULT, "open 8");
+    check(syscall(SYS_openat, AT_FDCWD, (void *)-4096L, O_RDONLY) < 0 && errno == EFAULT,
+          "open -4096");
+    char *longest = malloc(100000);
+    check(longest != NULL, "malloc");
+    memset(longest, 'x', 99999);
+    longest[99999] = '\0';
+    check(open(longest, O_RDONLY) < 0 && errno == ENAMETOOLONG, "open a long name");
+    longest[250] = '\0';
+    check(open(longest, O_RDONLY) < 0 && errno == ENOENT, "open a shorter one");
+    return 0;
+}
+
+static int denied(void) {
+    check(touch("locked") && chmod("locked", 0) == 0, "chmod");
+    check(open("locked", O_RDWR) < 0 && errno == EACCES, "open locked");
+    return 0;
+}
+
+#ifndef STATIC
+static int library(void) {
+    void *l = dlopen(args[0], RTLD_NOW);
+    check(l != NULL, "dlopen");
+    close(open(args[0], O_RDONLY)); /* reading it later is not loading */
+    return 0;
+}
+#endif
+
+/* A signal arrives while the call waits. It must work, and count once. */
+static void ignore_alarm(int signal) {
+    (void)signal;
+}
+
+static int interrupted(void) {
+    struct sigaction action = {.sa_handler = ignore_alarm, .sa_flags = SA_RESTART};
+    sigaction(SIGALRM, &action, NULL);
+    check(mkfifo("pipe", 0644) == 0, "mkfifo");
+    pid_t writer = fork();
+    if (writer == 0) {
+        pause_ms(100);
+        int fd = open("pipe", O_WRONLY);
+        _exit(fd < 0);
+    }
+    struct itimerval timer = {{0, 10000}, {0, 10000}};
+    setitimer(ITIMER_REAL, &timer, NULL);
+    int fd = open("pipe", O_RDONLY);
+    check(fd >= 0, "open pipe");
+    return ended(writer);
+}
+
+static int no_descriptors(void) {
+    for (int fd = 0; fd < 1024; fd++) close(fd);
+    return !touch("still here");
+}
+
+/* ---- Processes ---- */
+
+static int forks(void) {
+    pid_t child = fork();
+    if (child == 0) {
+        pid_t silent = fork();
+        if (silent == 0) _exit(6);
+        ended(silent);
+        _exit(touch("child") ? 5 : 1);
+    }
+    check(WEXITSTATUS(ended(child)) == 5, "child");
+    return 0;
+}
+
+static int executes(void) {
+    char *argv[] = {"by path", "exit", ".", "", "two words", NULL};
+    pid_t child = vfork();
+    if (child == 0) {
+        execv("none", argv);
+        execv(self, argv);
+        _exit(1);
+    }
+    ended(child);
+    argv[0] = "spawned";
+    check(posix_spawn(&child, self, NULL, NULL, argv, environ) == 0, "posix_spawn");
+    ended(child);
+    argv[0] = "by descriptor";
+    child = fork();
+    if (child == 0) {
+        fexecve(open(self, O_PATH | O_CLOEXEC), argv, environ);
+        _exit(1);
+    }
+    ended(child);
+    argv[0] = "last";
+    execv(self, argv);
+    return 1;
+}
+
+static int exits(void) {
+    return 3;
+}
+
+static int killed(void) {
+    raise(SIGKILL);
+    return 1;
+}
+
+static int crashes(void) {
+    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+    raise(SIGSEGV);
+    return 1;
+}
+
+static void *open_files(void *context) {
+    char name[32];
+    int n = (int)(long)context;
+    for (int i = 0; i < 20; i++) {
+        snprintf(name, sizeof name, "t%d-%d", n, i);
+        check(touch(name), "touch");
+    }
+    return NULL;
+}
+
+static int threads(void) {
+    pthread_t list[40];
+    for (long round = 0; round < 5; round++) {
+        for (long i = 0; i < 8; i++) {
+            check(pthread_create(&list[i], NULL, open_files, (void *)(round * 8 + i)) == 0,
+                  "pthread_create");
+        }
+        for (int i = 0; i < 8; i++) pthread_join(list[i], NULL);
+    }
+    return 0;
+}
+
+static void *exec_now(void *context) {
+    char *argv[] = {"from thread", "exit", ".", NULL};
+    (void)context;
+    check(touch("before"), "touch");
+    execv(self, argv);
+    return NULL;
+}
+
+static void *wait_forever(void *context) {
+    for (;;) pause();
+    return context;
+}
+
+static int exec_thread(void) {
+    pthread_t thread;
+    for (int i = 0; i < 8; i++) pthread_create(&thread, NULL, wait_forever, NULL);
+    pthread_create(&thread, NULL, exec_now, NULL);
+    pthread_exit(NULL); /* the first thread is already gone */
+}
+
+static void *late(void *context) {
+    pause_ms(50);
+    check(touch("late"), "touch");
+    exit(4);
+    return context;
+}
+
+static int first_thread_ends(void) {
+    pthread_t thread;
+    pthread_create(&thread, NULL, late, NULL);
+    pthread_exit(NULL);
+}
+
+static int many(void) {
+    for (int round = 0; round < 10; round++) {
+        for (int i = 0; i < 20; i++) {
+            if (fork() == 0) {
+                pthread_t a, b;
+                pthread_create(&a, NULL, open_files, (void *)(long)(1000 + round * 40 + i * 2));
+                pthread_create(&b, NULL, open_files, (void *)(long)(1001 + round * 40 + i * 2));
+                if (i % 4 == 0) { /* ends while the threads are busy */
+                    pause_ms(1);
+                    if (i % 8 == 0) kill(getpid(), SIGKILL);
+                    _exit(0);
+                }
+                pthread_join(a, NULL);
+                pthread_join(b, NULL);
+                _exit(0);
+            }
+        }
+        while (wait(NULL) > 0) {
+        }
+    }
+    return 0;
+}
+
+/* Goes on after the command has ended. */
+static int leaves_behind(void) {
+    if (fork() == 0) {
+        close(0);
+        close(1);
+        close(2);
+        pause_ms(600);
+        _exit(!touch("late"));
+    }
+    return 0;
+}
+
+static int untraced(void) {
+    pid_t child = (pid_t)syscall(SYS_clone, CLONE_UNTRACED | SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) _exit(touch("escaped") ? 0 : 1);
+    check(child > 0, "clone");
+    return WEXITSTATUS(ended(child));
+}
+
+static int other_user(void) {
+    char *argv[] = {"other", "files", args[0], NULL};
+    check(chown(args[0], 65534, 65534) == 0, "chown");
+    check(setresgid(65534, 65534, 65534) == 0 && setresuid(65534, 65534, 65534) == 0, "setresuid");
+    execv(self, argv);
+    return 1;
+}
+
+static int effective_user(void) {
+    return geteuid() == 0 ? 0 : 1;
+}
+
+/* execs what it is told to */
+static int runs(void) {
+    if (fork() == 0) {
+        execv(args[0], args + 1);
+        _exit(98);
+    }
+    int status;
+    wait(&status);
+    return WIFSIGNALED(status) ? 97 : WEXITSTATUS(status);
+}
+
+/* ---- Special ---- */
+
+static int traces(void) {
+    pid_t child = fork();
+    if (child == 0) {
+        long result = syscall(SYS_ptrace, PTRACE_TRACEME, 0, 0, 0);
+        _exit(result == 0 ? 0 : errno);
+    }
+    int status = ended(child);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+
+static int ring(void) {
+    char params[120];
+    memset(params, 0, sizeof params);
+    long fd = syscall(425 /* io_uring_setup */, 4, params);
+    return fd >= 0 ? 0 : 77;
+}
+
+static volatile sig_atomic_t counts[65];
+
+static void count(int signal) {
+    counts[signal]++;
+}
+
+/* Counts the signals it gets until SIGTERM or SIGINT. */
+static int signals(void) {
+    static const int list[] = {SIGINT, SIGTERM, SIGCONT, SIGUSR1, SIGTSTP};
+    struct sigaction action = {.sa_handler = count, .sa_flags = SA_RESTART};
+    int handled = args[0] ? 5 : 4; /* the last one only if asked to */
+    for (int i = 0; i < handled; i++) sigaction(list[i], &action, NULL);
+    check(touch("ready"), "touch");
+    for (int i = 0; i < 1000 && !counts[SIGINT] && !counts[SIGTERM]; i++) pause_ms(10);
+    pause_ms(200); /* for one too many */
+    printf("INT %d TERM %d CONT %d USR1 %d TSTP %d\n", counts[SIGINT], counts[SIGTERM],
+           counts[SIGCONT], counts[SIGUSR1], counts[SIGTSTP]);
+    return 0;
+}
+
+/* Stops itself once. */
+static int suspends(void) {
+    check(touch("ready"), "touch");
+    raise(SIGSTOP);
+    return !touch("continued");
+}
+
+static int slow(void) {
+    check(touch("ready"), "touch");
+    for (int i = 0; i < 20; i++) {
+        pause_ms(20);
+        check(touch("working"), "touch");
+    }
+    return !touch("done");
+}
+
+static const struct {
+    const char *name;
+    int (*play)(void);
+} scenes[] = {
+    {"files", files},
+    {"descriptors", descriptors},
+    {"addresses", addresses},
+    {"denied", denied},
+#ifndef STATIC
+    {"library", library},
+#endif
+    {"interrupted", interrupted},
+    {"no-descriptors", no_descriptors},
+    {"forks", forks},
+    {"executes", executes},
+    {"exit", exits},
+    {"killed", killed},
+    {"crashes", crashes},
+    {"threads", threads},
+    {"exec-thread", exec_thread},
+    {"first-thread-ends", first_thread_ends},
+    {"many", many},
+    {"leaves-behind", leaves_behind},
+    {"untraced", untraced},
+    {"other-user", other_user},
+    {"effective-user", effective_user},
+    {"runs", runs},
+    {"traces", traces},
+    {"ring", ring},
+    {"signals", signals},
+    {"suspends", suspends},
+    {"slow", slow},
+};
+
+int main(int argc, char **argv) {
+    if (argc < 3 || chdir(argv[2]) != 0) return 98;
+    args = argv + 3;
+    ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (n > 0) self[n] = '\0';
+    for (size_t i = 0; i < sizeof scenes / sizeof *scenes; i++) {
+        if (strcmp(argv[1], scenes[i].name) == 0) return scenes[i].play();
+    }
+    return 98;
+}

@@ -1,0 +1,55 @@
+/*
+ * Events on their way from the tracer to Runtell. They wait here for a moment:
+ * whether a file is read or loaded as a library shows only after it was opened.
+ */
+#ifndef RUNTELL_LINUX_QUEUE_H
+#define RUNTELL_LINUX_QUEUE_H
+
+#include "runtell/observer.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct rt_queue {
+    int fd; /* a pipe */
+    char *data;
+    size_t start;
+    size_t end;
+    size_t capacity;
+    size_t torn;    /* bytes at the start that belong to a partly written event */
+    uint64_t taken; /* bytes that have left the queue so far */
+    bool broken;    /* nobody reads any more */
+    bool dropped;   /* an event was lost, memory ran out */
+} rt_queue;
+
+/* Returns the position of the event in the stream, for rt_queue_make_load. */
+uint64_t rt_queue_event(rt_queue *q, const rt_event *event);
+
+/* Turns a `read` into a `load`. False if the event has already left. */
+bool rt_queue_make_load(rt_queue *q, uint64_t position);
+
+/*
+ * Passes on the events that happened before `time_us`. If the pipe is full they stay
+ * in the queue, unless `wait` is set.
+ */
+void rt_queue_flush(rt_queue *q, uint64_t time_us, bool wait);
+
+/* The last thing in the stream: the tracer has nothing more to say. */
+void rt_queue_finish(rt_queue *q);
+
+/* ---- The other end ---- */
+
+typedef struct rt_stream {
+    char *data;
+    size_t size;
+    size_t capacity;
+    bool finished; /* rt_queue_finish was called at the other end */
+} rt_stream;
+
+typedef enum rt_stream_state { RT_STREAM_OPEN, RT_STREAM_CLOSED, RT_STREAM_NOMEM } rt_stream_state;
+
+/* Reads once and passes on every event that is complete. */
+rt_stream_state rt_stream_read(rt_stream *s, int fd, rt_sink sink);
+
+#endif
