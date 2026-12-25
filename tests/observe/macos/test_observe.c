@@ -171,7 +171,7 @@ static void compare_files(const char *a, const char *b) {
 static void run_both(const char *const *command) {
     prepare_directory();
     int plain = finish(start(command, "plain.out", "plain.err"));
-    if (WIFEXITED(plain) && WEXITSTATUS(plain) == NOT_STARTED) skip("the command does not run here");
+    if (WIFEXITED(plain) && WEXITSTATUS(plain) == NOT_STARTED) skip("this cannot be run here");
     prepare_directory();
     int observed = finish(start_observed(command));
     if (observed != 0) {
@@ -302,8 +302,8 @@ static void test_open(void) {
                          "1 read missing input.txt/below\n"
                          "1 write ok new.txt\n"
                          "1 write error new.txt\n"
-                         "1 read ok new.txt\n"
                          "1 write ok new.txt\n"
+                         "1 read ok new.txt\n"
                          "1 read denied new.txt\n"
                          "1 probe ok dir\n"
                          "1 read ok dir/inner.txt\n"
@@ -311,8 +311,8 @@ static void test_open(void) {
                          "1 probe ok dir/made.txt\n"
                          "1 read ok input.txt\n"
                          "1 write ok new2.txt\n"
-                         "1 read ok new2.txt\n"
                          "1 write ok new2.txt\n"
+                         "1 read ok new2.txt\n"
                          "1 read missing nodir/x\n"
                          "1 write ok new2.txt\n"
                          "1 read ok dir/inner.txt\n"
@@ -373,12 +373,10 @@ static void test_change(void) {
 static void test_copy(void) {
     RUN(actor, "copy");
     expect_count(1, "1 write ok clone.txt");
-    expect_count(1, "1 read missing missing.txt");
-    expect_count(0, "1 write missing clone2.txt");
+    expect_count(1, "1 write missing clone2.txt");
     expect_count(1, "1 write missing nodir/clone3.txt");
     expect_count(1, "1 write ok copy.txt");
     expect_count(1, "1 write ok copy2.txt");
-    if (count_events("1 read ok input.txt") < 3) fail("not every copy has a source");
 }
 
 static void test_load(void) {
@@ -514,7 +512,8 @@ static void test_sh(void) {
 
     /* A program that does not exist yet could be anything later. */
     RUN("/bin/sh", "-c", "cat input.txt > found; ./missing; exit 4");
-    expect(STARTS | GAPS, "1 start 0 /bin/sh | /bin/sh -c cat input.txt > found; ./missing; exit 4\n"
+    expect(STARTS | GAPS, "1 start 0 /bin/sh | "
+                          "/bin/sh -c cat input.txt > found; ./missing; exit 4\n"
                           "1 gap protected files,net,env,children /bin/sh\n"
                           "2 start 1 /bin/cat | cat input.txt\n"
                           "2 gap protected files,net,env,children /bin/cat\n"
@@ -553,6 +552,9 @@ static void test_sh_same(void) {
         "cat <<END\n$HOME\nEND",
         "echo '$DYLD' \"it's\"",
         "/usr/bin/printenv _",
+        "A=1 /usr/bin/printenv A",
+        "A=1 B=\"$1\" /usr/bin/printenv B 2>/dev/null",
+        ">out /bin/echo x; /bin/cat out",
         "/usr/bin/env | /usr/bin/grep -c -e DYLD -e RUNTELL",
         "set | /usr/bin/grep -c RUNTELL_",
         "dir/inner.sh x; echo $?",
@@ -614,7 +616,7 @@ static void test_scripts(void) {
                           "1 exit 1\n");
 
     /* These notice when they are read with `.`, so they are left alone. */
-    script("tool", "#!/bin/bash\nif (return 0 2>/dev/null); then echo sourced; else echo run; fi\n");
+    script("tool", "#!/bin/bash\nif (return 0 2>/dev/null); then echo sourced; fi\n");
     RUN("./tool");
     script("tool", "#!/bin/bash\nset -x\necho a\n");
     RUN("./tool");

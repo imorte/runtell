@@ -240,7 +240,8 @@ static char *export_text(planner *p) {
     char *library = rt_shell_quote(p->memory, p->session->library);
     char *directory = rt_shell_quote(p->memory, p->session->directory);
     if (!library || !directory) return NULL;
-    char *insert = join(p, "export " RT_ENV_INSERT "=", library, " ", RT_ENV_SESSION "=\"$$" RT_FROM_SHELL "\":");
+    char *insert = join(p, "export " RT_ENV_INSERT "=", library,
+                        " " RT_ENV_SESSION "=\"$$" RT_FROM_SHELL "\":", "");
     return insert ? join(p, insert, directory, "; ", "") : NULL;
 }
 

@@ -115,7 +115,8 @@ static rt_status copy_environment(run *r, rt_error *err) {
 
 /* ---- Signals ---- */
 
-static volatile sig_atomic_t signal_target;
+static volatile sig_atomic_t signal_target; /* the command, 0 before it has started */
+static volatile sig_atomic_t early_signal;  /* came before that */
 
 /*
  * A key like Ctrl+C reaches the whole process group, so the command has it already.
@@ -124,8 +125,17 @@ static volatile sig_atomic_t signal_target;
 static void on_signal(int number, siginfo_t *info, void *context) {
     int saved = errno;
     (void)context;
-    if (info && info->si_pid > 0 && signal_target > 0) kill(signal_target, number);
+    if (info && info->si_pid > 0) {
+        if (signal_target > 0) kill(signal_target, number);
+        else early_signal = number;
+    }
     errno = saved;
+}
+
+static void pass_signals_to(pid_t child) {
+    signal_target = child;
+    int early = early_signal;
+    if (early) kill(child, early);
 }
 
 static const int handled[] = {SIGINT, SIGQUIT, SIGTERM, SIGHUP};
@@ -319,7 +329,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
         free(r);
         return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
     }
-    signal_target = 0;
+    signal_target = early_signal = 0;
     take_signals(before);
     rt_status status = find_libraries(r, options, err);
     if (status == RT_OK) status = find_command(r, options->argv[0], err);
@@ -328,13 +338,12 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
     if (opened) r->watching = rt_watch_open(&r->watch, r->directory);
     if (status == RT_OK) status = start_command(r, options, err);
     if (status == RT_OK) {
-        signal_target = r->child;
+        pass_signals_to(r->child);
         status = wait_for_command(r, result, err);
-        signal_target = 0;
     }
+    give_back_signals(before);
     if (status == RT_OK) status = report(r, options, result, sink, err);
     if (opened) rt_watch_close(&r->watch);
-    give_back_signals(before);
     rt_scratch_close(&r->memory);
     free(r);
     return status;

@@ -218,7 +218,7 @@ static void hide_variables(char **env, char **behind) {
     while (to < from) *++to = behind[0];
 }
 
-/* The library was started with "<process id>:<directory>". */
+/* Takes the session out of our variable, see channel.h, and finds our own files. */
 static bool read_session(char *const *env) {
     const char *value = rt_env_get(env, RT_ENV_SESSION);
     char *end;

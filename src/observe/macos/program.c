@@ -122,8 +122,9 @@ static void read_image(int fd, uint64_t base, rt_scratch *memory, image *out) {
             if (strncmp(s.segname, "__RESTRICT", sizeof s.segname) == 0) {
                 out->restricted_segment = true;
             }
-        } else if (c.cmd == LC_CODE_SIGNATURE && c.cmdsize >= sizeof(struct linkedit_data_command)) {
+        } else if (c.cmd == LC_CODE_SIGNATURE) {
             struct linkedit_data_command s;
+            if (c.cmdsize < sizeof s) return;
             memcpy(&s, commands + at, sizeof s);
             read_signature(fd, base + s.dataoff, memory, out);
         }

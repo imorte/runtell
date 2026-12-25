@@ -45,18 +45,23 @@ static bool worth_reporting(const char *path, int error) {
     return rt_observing() && !rt_is_starter() && error != EFAULT && path && *path;
 }
 
-static void report(rt_file_op op, int fd, const char *path, int error) {
+static void report_at(rt_file_op op, int fd, const char *path, int error, uint64_t time_us) {
     if (!worth_reporting(path, error)) return;
     int saved = errno;
     char buffer[RT_PATH_SIZE];
     rt_event e;
     memset(&e, 0, sizeof e);
     e.type = RT_EVENT_FILE;
+    e.time_us = time_us;
     e.u.file.op = op;
     e.u.file.result = result_of(error);
     e.u.file.path = rt_locate(fd, path, buffer);
     if (e.u.file.path) rt_emit(&e);
     errno = saved;
+}
+
+static void report(rt_file_op op, int fd, const char *path, int error) {
+    report_at(op, fd, path, error, rt_clock_us());
 }
 
 /* For functions that return -1 and set errno. */
@@ -148,7 +153,8 @@ static int opened(int fd, int dir, const char *path, int flags, bool by_libc) {
     if (!writes) {
         struct stat st;
         int saved = errno;
-        bool directory = fd == -1 ? flags & O_DIRECTORY : fstat(fd, &st) == 0 && S_ISDIR(st.st_mode);
+        bool directory = flags & O_DIRECTORY;
+        if (fd != -1) directory = fstat(fd, &st) == 0 && S_ISDIR(st.st_mode);
         errno = saved;
         if (directory) {
             if (fd != -1) set_listed(fd, by_libc);
@@ -156,8 +162,9 @@ static int opened(int fd, int dir, const char *path, int flags, bool by_libc) {
             return fd;
         }
     }
-    if (access_mode != O_WRONLY) report(RT_FILE_READ, dir, path, error);
-    if (writes) report(RT_FILE_WRITE, dir, path, error);
+    uint64_t now = rt_clock_us(); /* one call: both events have the same time */
+    if (writes) report_at(RT_FILE_WRITE, dir, path, error, now);
+    if (access_mode != O_WRONLY) report_at(RT_FILE_READ, dir, path, error, now);
     return fd;
 }
 
@@ -408,33 +415,25 @@ RT_INTERPOSE(hook_mkfifo, mkfifo);
 
 /* ---- Cloning ---- */
 
-/* `from` is NULL if the source was given as an open file. */
-static int cloned(int from_dir, const char *from, int to_dir, const char *to, int rc) {
-    int saved = errno, error = rc == -1 ? errno : 0;
+/* Like a hard link, a clone is a write on the new path. */
+static int cloned(int to_dir, const char *to, int rc) {
     /* copyfile tries to clone first and copies if that is not possible. */
-    if (error == ENOTSUP || error == EXDEV || error == EEXIST) return rc;
-    if (error == ENOENT && from && faccessat(from_dir, from, F_OK, 0) != 0) {
-        report(RT_FILE_READ, from_dir, from, ENOENT);
-    } else {
-        if (from) report(RT_FILE_READ, from_dir, from, error == ENOENT ? 0 : error);
-        report(RT_FILE_WRITE, to_dir, to, error);
-    }
-    errno = saved;
-    return rc;
+    if (rc == -1 && (errno == ENOTSUP || errno == EXDEV || errno == EEXIST)) return rc;
+    return reported(RT_FILE_WRITE, to_dir, to, rc);
 }
 
 static int hook_clonefile(const char *from, const char *to, uint32_t flags) {
-    return cloned(AT_FDCWD, from, AT_FDCWD, to, clonefile(from, to, flags));
+    return cloned(AT_FDCWD, to, clonefile(from, to, flags));
 }
 RT_INTERPOSE(hook_clonefile, clonefile);
 
 static int hook_clonefileat(int from_dir, const char *from, int to_dir, const char *to,
                             uint32_t flags) {
-    return cloned(from_dir, from, to_dir, to, clonefileat(from_dir, from, to_dir, to, flags));
+    return cloned(to_dir, to, clonefileat(from_dir, from, to_dir, to, flags));
 }
 RT_INTERPOSE(hook_clonefileat, clonefileat);
 
 static int hook_fclonefileat(int from, int to_dir, const char *to, uint32_t flags) {
-    return cloned(AT_FDCWD, NULL, to_dir, to, fclonefileat(from, to_dir, to, flags));
+    return cloned(to_dir, to, fclonefileat(from, to_dir, to, flags));
 }
 RT_INTERPOSE(hook_fclonefileat, fclonefileat);
