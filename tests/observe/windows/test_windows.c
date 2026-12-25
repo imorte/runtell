@@ -161,7 +161,30 @@ typedef struct outcome {
     rt_record record;
     double ms;
     int left; /* files that could not be deleted afterwards */
+    unsigned long long disk; /* bytes that the session directory took in the end */
 } outcome;
+
+static unsigned long long disk_space(const wchar_t *path) {
+    wchar_t directory[MAX_PATH];
+    WIN32_FIND_DATAW found;
+    unsigned long long sum = 0;
+    wcscpy(directory, path);
+    HANDLE search = FindFirstFileW(join(directory, L"*"), &found);
+    if (search == INVALID_HANDLE_VALUE) return 0;
+    do {
+        FILE_STANDARD_INFO info;
+        HANDLE file = CreateFileW(join(directory, found.cFileName), FILE_READ_ATTRIBUTES,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                  OPEN_EXISTING, 0, NULL);
+        if (file == INVALID_HANDLE_VALUE) continue; /* a directory */
+        if (GetFileInformationByHandleEx(file, FileStandardInfo, &info, sizeof info)) {
+            sum += (unsigned long long)info.AllocationSize.QuadPart;
+        }
+        CloseHandle(file);
+    } while (FindNextFileW(search, &found));
+    FindClose(search);
+    return sum;
+}
 
 static outcome run_as(HANDLE token, const wchar_t *const *argv) {
     static wchar_t line[40000];
@@ -187,6 +210,7 @@ static outcome run_as(HANDLE token, const wchar_t *const *argv) {
         failures++;
     }
     if (f) fclose(f);
+    o.disk = disk_space(join(base, L"session"));
     o.left = remove_tree(join(base, L"session"));
     return o;
 }
@@ -802,6 +826,77 @@ static void test_lookup(void) {
 
 /* ---- Processes that stay behind, and Ctrl+C ---- */
 
+/* Something in the session directory cannot be read: the rest and the exit code stay. */
+static void test_damaged(void) {
+    int before = failures;
+    CreateDirectoryW(join(base, L"session"), NULL);
+    CreateDirectoryW(join(base, L"session\\unreadable.ev"), NULL);
+    outcome o = RUN(probe64, L"spawn", probe64, L"crash", L"terminate");
+    CHECK(o.tool_code == 0 && o.record.code == 0 && o.left == 0);
+    CHECK(strcmp(o.output, "ended with 77\r\n") == 0);
+    check_tree(&o, "probe64.exe spawn probe64.exe crash terminate = 0\n"
+                   "  probe64.exe crash terminate = 77\n"
+                   "gap dropped 15\n");
+    check_files(&o, "write ok before.txt\n");
+    if (failures != before) dump(&o, 100);
+    release(&o);
+}
+
+/* What a process does not need of its segment is given back when it ends. */
+static void test_disk(void) {
+    int before = failures;
+    outcome o = RUN(probe64, L"spawn-many", L"60");
+    CHECK(o.tool_code == 0 && o.record.code == 0 && o.left == 0);
+    CHECK(count_type(&o, RT_EVENT_PROCESS) == 61 && count_type(&o, RT_EVENT_EXIT) == 61 &&
+          count_type(&o, RT_EVENT_GAP) == 0);
+    printf("60 processes took %llu KiB\n", o.disk / 1024);
+    CHECK(o.disk < 10u << 20);
+    if (failures != before) dump(&o, 0);
+    release(&o);
+}
+
+static bool appears(const wchar_t *path) {
+    for (int i = 0; i < 1000; i++) {
+        if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return true;
+        Sleep(10);
+    }
+    return false;
+}
+
+/*
+ * Runtell is killed. The command goes on and can start programs, and its session
+ * directory can be deleted at once and does not come back.
+ */
+static void test_killed(void) {
+    STARTUPINFOW startup = {sizeof startup};
+    PROCESS_INFORMATION info;
+    static wchar_t line[4000];
+    wchar_t session[MAX_PATH], mark[MAX_PATH];
+    wcscpy(session, join(base, L"session"));
+    wcscpy(mark, in_home(L"linger.txt"));
+    CreateDirectoryW(session, NULL);
+    swprintf(line, 4000,
+             L"\"%ls\" \"%ls\" \"%ls\" \"%ls\" cmd.exe /c \"\"%ls\" linger 100 & "
+             L"\"%ls\" create after.txt\"",
+             observe, library_dir, session, join(base, L"out.rec"), probe64, probe64);
+    if (!CreateProcessW(NULL, line, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, home, &startup,
+                        &info)) {
+        die("cannot start");
+    }
+    CHECK(appears(mark));
+    CHECK(GetFileAttributesW(join(session, L"live")) != INVALID_FILE_ATTRIBUTES);
+    TerminateProcess(info.hProcess, 1);
+    WaitForSingleObject(info.hProcess, INFINITE);
+    CloseHandle(info.hProcess);
+    CloseHandle(info.hThread);
+    CHECK(GetFileAttributesW(join(session, L"live")) == INVALID_FILE_ATTRIBUTES);
+    CHECK(remove_tree(session) == 0);
+    DeleteFileW(mark);
+    CHECK(appears(mark)); /* so the command was still running */
+    CHECK(appears(in_home(L"after.txt")));
+    CHECK(GetFileAttributesW(session) == INVALID_FILE_ATTRIBUTES);
+}
+
 static void test_leave(void) {
     int before = failures;
     outcome o = RUN(probe64, L"leave", L"1000");
@@ -1274,7 +1369,10 @@ int wmain(int argc, wchar_t **argv) {
         {L"arguments", test_arguments},
         {L"control", test_control},
         {L"crash", test_crash},
+        {L"damaged", test_damaged},
+        {L"disk", test_disk},
         {L"files", test_files},
+        {L"killed", test_killed},
         {L"leave", test_leave},
         {L"libraries", test_libraries},
         {L"library", test_library},

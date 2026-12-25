@@ -336,6 +336,14 @@ static int spawn_signed(void) {
                   &info);
 }
 
+/* Many short processes, one after the other. */
+static int spawn_many(wchar_t *self, int count) {
+    for (int i = 0; i < count; i++) {
+        if (_wspawnl(_P_WAIT, self, self, L"exit", L"0", NULL) != 0) return 1;
+    }
+    return 0;
+}
+
 /* Leaves a process behind, as something that starts a daemon does. */
 static int leave(wchar_t *self, const wchar_t *rounds) {
     STARTUPINFOW startup = {sizeof startup};
@@ -449,6 +457,7 @@ int wmain(int argc, wchar_t **argv) {
     if (wcscmp(action, L"spawn-limited") == 0) return spawn_limited(argv[0]);
     if (wcscmp(action, L"spawn-native") == 0) return spawn_native(argv[0]);
     if (wcscmp(action, L"spawn-signed") == 0) return spawn_signed();
+    if (wcscmp(action, L"spawn-many") == 0 && argc > 2) return spawn_many(argv[0], _wtoi(argv[2]));
     if (wcscmp(action, L"leave") == 0 && argc > 2) return leave(argv[0], argv[2]);
     if (wcscmp(action, L"linger") == 0 && argc > 2) return linger(_wtoi(argv[2]));
     if (wcscmp(action, L"threads") == 0) return threads();

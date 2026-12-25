@@ -6,7 +6,8 @@ endif()
 target_sources(observe PRIVATE ${PROJECT_SOURCE_DIR}/src/cli/runtell.manifest)
 
 set(tests
-  arguments control crash files leave libraries lookup names processes real relative signed split
+  arguments control crash damaged disk files killed leave libraries lookup names processes real
+  relative signed split
   threads)
 
 # The program that is observed, for this architecture and for the other one.

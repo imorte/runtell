@@ -287,18 +287,65 @@ static void report_exit(const process *p, uint64_t time) {
     rt_log_event(&e);
 }
 
+static void shrink(const wchar_t *path) {
+    uint32_t used = 0;
+    DWORD n = 0;
+    HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    if (ReadFile(file, &used, sizeof used, &n, NULL) && n == sizeof used &&
+        used < RT_SEGMENT_SIZE) {
+        FILE_END_OF_FILE_INFO end;
+        end.EndOfFile.QuadPart = used ? used : sizeof used; /* report_unseen looks at it */
+        SetFileInformationByHandle(file, FileEndOfFileInfo, &end, sizeof end);
+    }
+    CloseHandle(file);
+}
+
+/*
+ * Gives back the disk space that a process took but did not use. While it runs, each of
+ * its segments takes RT_SEGMENT_SIZE. They are not sparse files: if the disk was full,
+ * writing to one could crash the program or lose events without a word.
+ *
+ * Windows refuses to shrink a file that some process, such as a clone, still has mapped.
+ */
+static void shrink_segments(const run *r, DWORD pid) {
+    static const wchar_t kinds[] = {RT_SEGMENT_FIRST, RT_SEGMENT_MORE};
+    for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+        wchar_t name[MAX_PATH + 1];
+        WIN32_FIND_DATAW found;
+        swprintf(name, MAX_PATH, L"\\%lc%lx-*.ev", kinds[i], pid);
+        wchar_t *path = join(r->session, name);
+        HANDLE search = path ? FindFirstFileW(path, &found) : INVALID_HANDLE_VALUE;
+        free(path);
+        if (search == INVALID_HANDLE_VALUE) continue;
+        do {
+            wcscpy(name + 1, found.cFileName);
+            path = join(r->session, name);
+            if (path) shrink(path);
+            free(path);
+        } while (FindNextFileW(search, &found));
+        FindClose(search);
+    }
+}
+
 static void on_job_message(run *r, DWORD message, DWORD pid) {
     uint64_t time = rt_log_now();
     if (pid == r->root.pid) return;
     if (message == JOB_OBJECT_MSG_NEW_PROCESS) {
         HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
-        if (handle && !add_process(&r->running, pid, handle)) CloseHandle(handle);
+        if (handle && !add_process(&r->running, pid, handle)) {
+            CloseHandle(handle);
+            rt_log_gap(RT_GAP_DROPPED, RT_LOST_CHILDREN);
+        }
     } else if (message == JOB_OBJECT_MSG_EXIT_PROCESS ||
                message == JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS) {
         size_t i = find_process(&r->running, pid);
         if (i == r->running.count) return;
         WaitForSingleObject(r->running.items[i].handle, 1000); /* it is about to end */
         report_exit(&r->running.items[i], time);
+        shrink_segments(r, pid); /* before another process can get this id */
         remove_process(&r->running, i);
     }
 }
@@ -401,13 +448,20 @@ static void report_unseen(const run *r) {
 typedef struct filter {
     rt_sink sink;
     process_list known;
+    uint64_t root;
     uint64_t until;
 } filter;
 
 static void pass(void *context, const rt_event *event) {
     filter *f = context;
     bool lost = event->type == RT_EVENT_GAP && event->u.gap.reason == RT_GAP_DROPPED;
+    rt_event own;
     if (event->time_us > f->until && !lost) return;
+    if (event->proc == GetCurrentProcessId()) {
+        own = *event; /* a gap that Runtell noticed itself */
+        own.proc = f->root;
+        event = &own;
+    }
     if (event->type == RT_EVENT_GAP && event->u.gap.reason == RT_GAP_RUNNING &&
         find_process(&f->known, (DWORD)event->proc) == f->known.count) {
         return;
@@ -416,7 +470,16 @@ static void pass(void *context, const rt_event *event) {
         DWORD pid = (DWORD)event->proc;
         size_t i = find_process(&f->known, pid);
         bool known = i < f->known.count;
-        if (event->type == RT_EVENT_PROCESS && !known) add_process(&f->known, pid, NULL);
+        if (event->type == RT_EVENT_PROCESS && !known && !add_process(&f->known, pid, NULL)) {
+            rt_event gap; /* its end will be missing */
+            memset(&gap, 0, sizeof gap);
+            gap.type = RT_EVENT_GAP;
+            gap.proc = f->root;
+            gap.time_us = event->time_us;
+            gap.u.gap.reason = RT_GAP_DROPPED;
+            gap.u.gap.lost = RT_LOST_CHILDREN;
+            f->sink.event(f->sink.context, &gap);
+        }
         if (event->type == RT_EVENT_EXIT && !known) return;
         if (event->type == RT_EVENT_EXIT) remove_process(&f->known, i);
     }
@@ -453,8 +516,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
     rt_command_free(&command);
     if (status == RT_OK) {
         DWORD code = 0;
-        uint64_t root = r.root.pid;
-        filter f = {sink, {NULL, 0, 0}, 0};
+        filter f = {sink, {NULL, 0, 0}, r.root.pid, 0};
         rt_sink through = {pass, &f};
         uint64_t until = wait_for_command(&r);
         f.until = until - start_us;
@@ -467,7 +529,8 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
         report_unseen(&r);
         report_running(&r, until);
         rt_log_stop();
-        status = rt_segments_replay(options->session_dir, start_us, root, through, err);
+        /* The command has run, so its exit code counts. What is lost becomes a gap. */
+        rt_segments_replay(options->session_dir, start_us, f.root, through, NULL);
         free(f.known.items);
     }
     finish(&r);
