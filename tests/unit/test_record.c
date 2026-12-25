@@ -231,7 +231,7 @@ static void test_names(void) {
     CHECK(strcmp(rt_result_name(RT_RESULT_ERROR), "error") == 0);
     CHECK(strcmp(rt_net_op_name(RT_NET_LISTEN), "listen") == 0);
     CHECK(strcmp(rt_net_proto_name(RT_PROTO_OTHER), "other") == 0);
-    CHECK(strcmp(rt_gap_reason_name(RT_GAP_DROPPED), "dropped") == 0);
+    CHECK(strcmp(rt_gap_reason_name(RT_GAP_RUNNING), "running") == 0);
     CHECK(rt_lost_from_name("children", &lost) && lost == RT_LOST_CHILDREN);
     CHECK(rt_file_op_name((rt_file_op)99) == NULL);
     CHECK(!rt_file_op_from_name("chmod", &op));

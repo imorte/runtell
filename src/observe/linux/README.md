@@ -47,7 +47,7 @@ program has ended, even if Runtell is killed.
 
 ## Processes that outlive the command
 
-Runtell waits up to 0.2 seconds for them. Then it reports a `dropped` gap for each one
+Runtell waits up to 0.2 seconds for them. Then it reports a `running` gap for each one
 and returns. They keep running, with the tracer in the background.
 
 ## Gaps
@@ -57,7 +57,8 @@ and returns. They keep running, with the tracer in the background.
 | `trace` | `ptrace` or seccomp is not available; io_uring is used to open files; the program wanted to trace another one |
 | `arch` | A 32-bit program. Its files are not seen, the programs it starts are |
 | `protected` | A program with special rights, see below, or one whose memory may not be read |
-| `dropped` | The process outlived the command, or memory ran out |
+| `running` | The process outlived the command |
+| `dropped` | Memory ran out |
 
 ## What is different for the command
 

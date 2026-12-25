@@ -462,5 +462,5 @@ void rt_follow_exit(rt_tracer *t, rt_process *process, int64_t code, int signal)
 
 void rt_follow_abandon(rt_tracer *t, rt_process *process) {
     announce(t, process);
-    send_gap(t, process, RT_GAP_DROPPED, RT_LOST_ALL);
+    send_gap(t, process, RT_GAP_RUNNING, RT_LOST_ALL);
 }

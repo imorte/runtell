@@ -328,6 +328,7 @@ static const char *const gap_reasons[] = {
     [RT_GAP_TRACE] = "Tracing system calls is not available for",
     [RT_GAP_ENV_BULK] = "Read all environment variables at once",
     [RT_GAP_DROPPED] = "Events were lost on the way from",
+    [RT_GAP_RUNNING] = "Still running, so what it does from now on is unknown",
 };
 
 static void show_lost(rt_text *out, unsigned lost) {
@@ -403,7 +404,7 @@ static void show_gaps_of(summary *s, rt_gap_reason reason) {
 static void show_gaps(summary *s) {
     if (!s->lost && !s->programs.unseen) return;
     heading(s, "Not seen");
-    for (int i = RT_GAP_PROTECTED; i <= RT_GAP_DROPPED; i++) show_gaps_of(s, (rt_gap_reason)i);
+    for (int i = RT_GAP_PROTECTED; i <= RT_GAP_RUNNING; i++) show_gaps_of(s, (rt_gap_reason)i);
     if (s->programs.unseen) {
         rt_text_put(&s->out, "  How ");
         rt_show_count(&s->out, s->programs.unseen, "process", "processes");

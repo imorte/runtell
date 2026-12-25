@@ -68,6 +68,7 @@ user asked for values.
 | `trace` | System call tracing is not available |
 | `env-bulk` | The program read the whole environment at once |
 | `dropped` | Events were lost on the way |
+| `running` | The program was still running when the command had ended |
 
 `result`, used by `file` and `net`, is `ok`, `missing`, `denied` or `error`.
 

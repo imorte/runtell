@@ -49,6 +49,9 @@ add_test(NAME segment COMMAND test_segment ${CMAKE_CURRENT_BINARY_DIR}/segments)
 
 add_executable(observe tools/observe.c)
 target_link_libraries(observe PRIVATE runtell_core runtell_observe)
+# Not next to this file's other programs: there it would clash with the directory observe.
+set_target_properties(observe PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tools$<1:>)
 
 # Each part adds its tests in its own directory.
 if(APPLE)

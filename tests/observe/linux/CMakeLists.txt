@@ -48,9 +48,6 @@ endif()
 add_library(plugin MODULE plugin.c)
 set_target_properties(plugin PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${actors})
 
-# By default it would get the same name as the build directory of tests/observe.
-set_target_properties(observe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-
 add_executable(test_observer test_observer.c)
 target_link_libraries(test_observer PRIVATE runtell_core)
 

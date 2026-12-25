@@ -51,7 +51,8 @@ typedef enum rt_gap_reason {
     RT_GAP_INJECT,    /* our library should have loaded but did not */
     RT_GAP_TRACE,     /* system call tracing is not available */
     RT_GAP_ENV_BULK,  /* the whole environment was read at once */
-    RT_GAP_DROPPED    /* events were lost on the way */
+    RT_GAP_DROPPED,   /* events were lost on the way */
+    RT_GAP_RUNNING    /* the program was still running when the command had ended */
 } rt_gap_reason;
 
 /* What a gap hides. Combined as a bit mask in rt_event.u.gap.lost. */

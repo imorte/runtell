@@ -27,7 +27,8 @@ DEFINE_NAMES(rt_result, "ok", "missing", "denied", "error")
 DEFINE_NAMES(rt_file_op, "read", "write", "list", "probe", "load", "mkdir", "delete", "rename")
 DEFINE_NAMES(rt_net_op, "resolve", "connect", "listen")
 DEFINE_NAMES(rt_net_proto, "tcp", "udp", "unix", "other")
-DEFINE_NAMES(rt_gap_reason, "protected", "static", "arch", "inject", "trace", "env-bulk", "dropped")
+DEFINE_NAMES(rt_gap_reason, "protected", "static", "arch", "inject", "trace", "env-bulk", "dropped",
+             "running")
 
 static const struct {
     rt_lost bit;

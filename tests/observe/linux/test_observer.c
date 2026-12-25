@@ -562,7 +562,7 @@ static void test_leaves_behind(void) {
     expect("1 start actor by 0: actor leaves-behind @\n"
            "1 exit 0\n"
            "2 start actor by 1: actor leaves-behind @\n"
-           "2 gap dropped files net env children actor\n");
+           "2 gap running files net env children actor\n");
     await("late");
 }
 
