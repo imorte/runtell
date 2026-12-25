@@ -76,7 +76,8 @@ static const rt_call calls[] = {
     PATH(execve, EXEC, 0),
     AT(execveat, EXEC, 0, 1),
     OTHER(mmap, MAP),
-    OTHER(io_uring_setup, IO_URING),
+    OTHER(io_uring_setup, RING),
+    OTHER(io_uring_enter, SUBMIT),
     OTHER(ptrace, PTRACE),
     OTHER(clone, CLONE),
 #ifdef __x86_64__
@@ -171,6 +172,12 @@ const struct sock_fprog *rt_call_filter(void) {
             add(BPF_JMP | BPF_JSET | BPF_K, PROT_EXEC, 0, 3);
             load_argument(3);
             add(BPF_JMP | BPF_JSET | BPF_K, MAP_ANONYMOUS, 1, 0);
+            leave(SECCOMP_RET_TRACE | id);
+            leave(SECCOMP_RET_ALLOW);
+        } else if (calls[id].kind == RT_CALL_SUBMIT) { /* not if it only waits */
+            add(BPF_JMP | BPF_JEQ | BPF_K, number, 0, 4);
+            load_argument(1);
+            add(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0);
             leave(SECCOMP_RET_TRACE | id);
             leave(SECCOMP_RET_ALLOW);
         } else if (calls[id].kind == RT_CALL_CLONE) {

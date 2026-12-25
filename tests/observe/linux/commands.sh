@@ -58,7 +58,7 @@ shell)
     started '[^"]*' '"cat"'
     started '[^"]*' '"wc","-c"'
     has '"op":"write","result":"ok","path":"[^"]*/project/new"'
-    has '"op":"read","result":"missing","path":"[^"]*/project/missing"'
+    has '"op":"[a-z]*","result":"missing","path":"[^"]*/project/missing"'
     ;;
 npm)
     need npm

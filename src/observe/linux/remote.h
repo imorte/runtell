@@ -34,6 +34,12 @@ bool rt_remote_stat(pid_t tid, const char *name, struct stat *st);
 bool rt_remote_descriptor(pid_t tid, int fd, char *to);
 bool rt_remote_is_directory(pid_t tid, int fd);
 
+/*
+ * True if the io_uring `fd` has only requests waiting that use files the program
+ * has already opened. False if there are others or it is not known.
+ */
+bool rt_remote_ring_is_harmless(pid_t tid, int fd);
+
 /* Finds the process a thread belongs to and the parent of that process. */
 bool rt_remote_family(pid_t tid, pid_t *process, pid_t *parent);
 

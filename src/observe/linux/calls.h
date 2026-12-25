@@ -30,7 +30,8 @@ typedef enum rt_call_kind {
     RT_CALL_CHROOT,
     RT_CALL_EXEC,
     RT_CALL_MAP,      /* mmap of a file as executable code */
-    RT_CALL_IO_URING, /* opens files without system calls */
+    RT_CALL_RING,     /* io_uring: requests that are no system calls */
+    RT_CALL_SUBMIT,
     RT_CALL_PTRACE,
     RT_CALL_CLONE,  /* asks not to be traced */
     RT_CALL_FOREIGN /* a call by the rules of another architecture */

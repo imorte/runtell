@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fs.h>
+#include <linux/io_uring.h>
 #include <linux/ptrace.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -196,6 +197,16 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
     case RT_CALL_MAP:
         task->fd = (int)args[4];
         break;
+    case RT_CALL_RING:
+        task->flags = args[1];
+        break;
+    case RT_CALL_SUBMIT:
+        if (process->gaps & 1u << RT_GAP_TRACE) return false;
+        if (args[3] & IORING_ENTER_REGISTERED_RING ||
+            !rt_remote_ring_is_harmless(task->tid, (int)args[0])) {
+            gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
+        }
+        return false;
     case RT_CALL_PTRACE:
         if (args[0] != PTRACE_TRACEME && args[0] != PTRACE_ATTACH && args[0] != PTRACE_SEIZE) {
             return false;
@@ -334,15 +345,24 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
     case RT_CALL_MAP:
         mapped(t, task, result);
         break;
-    case RT_CALL_IO_URING:
-        if (result == RT_RESULT_OK) gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
+    case RT_CALL_RING: {
+        /* The system can also fetch the requests by itself, without any call. */
+        struct io_uring_params params;
+        size_t size = offsetof(struct io_uring_params, flags) + sizeof params.flags;
+        if (result != RT_RESULT_OK) break;
+        if (!rt_remote_read(task->tid, task->flags, &params, size) ||
+            params.flags & IORING_SETUP_SQPOLL) {
+            gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
+        }
         break;
+    }
     case RT_CALL_PTRACE: /* a process can have only one tracer, and that is us */
         if (value == -EPERM) gap(t, process, RT_GAP_TRACE, RT_LOST_CHILDREN);
         break;
     case RT_CALL_FOREIGN:
         gap(t, process, RT_GAP_ARCH, RT_LOST_FILES);
         break;
+    case RT_CALL_SUBMIT:
     case RT_CALL_CLONE:
         break;
     }

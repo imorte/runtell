@@ -69,7 +69,9 @@ static void set_up(void) {
     snprintf(scene, sizeof scene, "%s/scene", work);
     snprintf(session, sizeof session, "%s/session", work);
     snprintf(record_path, sizeof record_path, "%s/out.rec", work);
+    umask(0);
     check(chmod(work, 0777) == 0 && mkdir(scene, 0777) == 0 && mkdir(session, 0777) == 0, "mkdir");
+    umask(022);
     snprintf(actor, sizeof actor, "%s/actor", actors);
 }
 
@@ -744,7 +746,10 @@ static void test_ring(void) {
     show();
     if (record.code == 77) skip("io_uring is not available");
     expect("1 start actor by 0: actor ring @\n"
+           "1 write ok @/after nothing\n"
            "1 gap trace files net actor\n"
+           "1 write ok @/after open\n"
+           "1 probe ok @/by ring\n"
            "1 exit 0\n");
 }
 

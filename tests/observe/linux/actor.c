@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fs.h>
+#include <linux/io_uring.h>
 #include <linux/ptrace.h>
 #include <linux/sched.h>
 #include <pthread.h>
@@ -393,11 +394,33 @@ static int traces(void) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
+/* Opens a file without a system call for it. The first request only does nothing. */
 static int ring(void) {
-    char params[120];
-    memset(params, 0, sizeof params);
-    long fd = syscall(425 /* io_uring_setup */, 4, params);
-    return fd >= 0 ? 0 : 77;
+    struct io_uring_params p;
+    memset(&p, 0, sizeof p);
+    int fd = (int)syscall(SYS_io_uring_setup, 4, &p);
+    if (fd < 0) return 77;
+    char *queue = mmap(NULL, p.sq_off.array + p.sq_entries * sizeof(unsigned),
+                       PROT_READ | PROT_WRITE, MAP_SHARED, fd, IORING_OFF_SQ_RING);
+    struct io_uring_sqe *requests = mmap(NULL, p.sq_entries * sizeof *requests,
+                                         PROT_READ | PROT_WRITE, MAP_SHARED, fd, IORING_OFF_SQES);
+    check(queue != MAP_FAILED && requests != MAP_FAILED, "mmap");
+    memset(requests, 0, 2 * sizeof *requests);
+    requests[0].opcode = IORING_OP_NOP;
+    requests[1].opcode = IORING_OP_OPENAT;
+    requests[1].fd = AT_FDCWD;
+    requests[1].addr = (unsigned long)"by ring";
+    requests[1].len = 0644;
+    requests[1].open_flags = O_CREAT | O_WRONLY;
+    for (unsigned i = 0; i < 2; i++) {
+        ((unsigned *)(void *)(queue + p.sq_off.array))[i] = i;
+        __atomic_store_n((unsigned *)(void *)(queue + p.sq_off.tail), i + 1, __ATOMIC_RELEASE);
+        /* Waits until as many are done as were made, the first one stays in the list. */
+        check(syscall(SYS_io_uring_enter, fd, 1, i + 1, IORING_ENTER_GETEVENTS, NULL, 0) == 1,
+              "io_uring_enter");
+        check(touch(i == 0 ? "after nothing" : "after open"), "touch");
+    }
+    return access("by ring", F_OK) != 0;
 }
 
 static volatile sig_atomic_t counts[65];

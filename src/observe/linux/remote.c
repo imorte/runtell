@@ -145,6 +145,44 @@ bool rt_remote_is_directory(pid_t tid, int fd) {
     return rt_remote_stat(tid, name, &st) && S_ISDIR(st.st_mode);
 }
 
+/*
+ * Requests without a path or an address, by the names the system gives them. Anything
+ * new counts as interesting.
+ */
+static bool is_harmless(const char *name, size_t length) {
+    static const char *const list[] = {
+        "NOP", "READ", "READV", "READ_FIXED", "READV_FIXED", "READ_MULTISHOT", "WRITE", "WRITEV",
+        "WRITE_FIXED", "WRITEV_FIXED", "FSYNC", "SYNC_FILE_RANGE", "FALLOCATE", "FTRUNCATE",
+        "FADVISE", "MADVISE", "CLOSE", "SPLICE", "TEE", "PIPE", "POLL_ADD", "POLL_REMOVE",
+        "EPOLL", "EPOLL_WAIT", "TIMEOUT", "TIMEOUT_REMOVE", "LINK_TIMEOUT", "ASYNC_CANCEL",
+        "PROVIDE_BUFFERS", "REMOVE_BUFFERS", "FILES_UPDATE", "FIXED_FD_INSTALL", "MSG_RING",
+        "ACCEPT", "SEND", "RECV", "RECVMSG", "SHUTDOWN", "FUTEX_WAIT", "FUTEX_WAKE",
+        "FUTEX_WAITV", "WAITID"};
+    for (size_t i = 0; i < sizeof list / sizeof *list; i++) {
+        if (strlen(list[i]) == length && memcmp(list[i], name, length) == 0) return true;
+    }
+    return false;
+}
+
+/* The system lists the waiting requests: "    0: opcode:EPOLL, fd:7, ..." */
+bool rt_remote_ring_is_harmless(pid_t tid, int fd) {
+    static const char start[] = "opcode:";
+    char name[48], line[512];
+    bool listed = false, harmless = true;
+    snprintf(name, sizeof name, "/proc/%d/fdinfo/%d", (int)tid, fd);
+    FILE *f = fopen(name, "re");
+    if (!f) return false;
+    while (harmless && fgets(line, sizeof line, f)) {
+        const char *request = strstr(line, start);
+        if (strncmp(line, "SQEs:", 5) == 0) listed = true;
+        if (!request) continue;
+        request += sizeof start - 1;
+        harmless = is_harmless(request, strcspn(request, ","));
+    }
+    fclose(f);
+    return listed && harmless;
+}
+
 static bool find_number(const char *text, const char *field, pid_t *out) {
     const char *p = strstr(text, field);
     if (!p) return false;
