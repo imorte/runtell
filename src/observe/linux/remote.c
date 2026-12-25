@@ -226,22 +226,24 @@ bool rt_remote_ring_is_harmless(pid_t tid, int fd) {
     return listed && harmless;
 }
 
-static bool find_number(const char *text, const char *field, pid_t *out) {
+static pid_t find_number(const char *text, const char *field) {
     const char *p = strstr(text, field);
-    if (!p) return false;
-    *out = (pid_t)strtol(p + strlen(field), NULL, 10);
-    return *out > 0;
+    return p ? (pid_t)strtol(p + strlen(field), NULL, 10) : 0;
 }
 
-bool rt_remote_family(pid_t tid, pid_t *process, pid_t *parent) {
+bool rt_remote_family(pid_t tid, rt_family *family) {
     char name[32], text[1024];
     snprintf(name, sizeof name, "/proc/%d/status", (int)tid);
     int fd = open(name, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     ssize_t n = read(fd, text, sizeof text - 1);
+    int error = errno;
     close(fd);
-    if (n <= 0) return false;
-    text[n] = '\0';
+    text[n > 0 ? n : 0] = '\0';
     /* The program chooses its own name in the first line, but not a line break. */
-    return find_number(text, "\nTgid:", process) && find_number(text, "\nPPid:", parent);
+    family->process = find_number(text, "\nTgid:");
+    family->parent = find_number(text, "\nPPid:");
+    family->tracer = find_number(text, "\nTracerPid:");
+    errno = n < 0 ? error : ESRCH;
+    return family->process > 0;
 }

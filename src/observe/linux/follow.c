@@ -473,13 +473,16 @@ static bool lost_privileges(const rt_tracer *t, pid_t pid) {
            (capable && process.st_uid != 0);
 }
 
-void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
-    rt_process *process = task->process;
+/*
+ * Finds out what the process runs. `asked` is what was asked for, or NULL. Returns why the
+ * path is not certain, as an errno, or 0.
+ */
+static int read_program(rt_tracer *t, rt_process *process, const char *asked) {
     char found[RT_LINK_SIZE];
-    const char *path = task->path ? task->path : "/unknown";
+    const char *path = asked ? asked : "/unknown";
     int hidden = 0;
     if (!rt_remote_link(process->pid, "exe", found)) {
-        if (!task->path) hidden = errno == ENOENT ? EXDEV : errno;
+        if (!asked) hidden = errno == ENOENT ? EXDEV : errno;
     } else {
         path = found;
         if (process->own_view && !rt_remote_same_file(process->pid, "exe", found, "")) {
@@ -488,12 +491,17 @@ void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
     }
     size_t size = 0;
     char *text = read_argv(process->pid, &size);
-    rt_program *program = rt_program_new(path, text, size);
-    free(text);
-    if (!program) t->queue.dropped = true;
     rt_program_release(process->program);
-    process->program = program;
-    if (program) program->foreign = foreign;
+    process->program = rt_program_new(path, text, size);
+    if (!process->program) t->queue.dropped = true;
+    free(text);
+    return hidden;
+}
+
+void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
+    rt_process *process = task->process;
+    int hidden = read_program(t, process, task->path);
+    if (process->program) process->program->foreign = foreign;
     for (size_t i = 0; i < RT_OPENED; i++) process->opened[i].fd = -1;
     memset(process->gaps, 0, sizeof process->gaps);
     process->starting = false;
@@ -503,6 +511,11 @@ void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
     if (atomic_load(&t->shared->unfiltered)) gap(t, process, RT_GAP_TRACE, RT_LOST_FILES);
     if (lost_privileges(t, process->pid)) gap(t, process, RT_GAP_PROTECTED, RT_LOST_ALL);
     rt_task_forget_call(task);
+}
+
+void rt_follow_orphan(rt_tracer *t, rt_process *process) {
+    process->parent = t->command;
+    if (read_program(t, process, NULL)) t->queue.dropped = true;
 }
 
 void rt_follow_exit(rt_tracer *t, rt_process *process, int64_t code, int signal) {

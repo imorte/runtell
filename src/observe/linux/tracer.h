@@ -51,6 +51,9 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t result);
 void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign);
 void rt_follow_exit(rt_tracer *t, rt_process *process, int64_t code, int signal);
 
+/* Finds out the program of a process whose parent we do not know. */
+void rt_follow_orphan(rt_tracer *t, rt_process *process);
+
 /* The command has ended and this process has not. */
 void rt_follow_abandon(rt_tracer *t, rt_process *process);
 

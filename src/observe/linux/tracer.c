@@ -26,12 +26,17 @@
 
 #define TICK_US 100000
 
-/* Threads whose start was reported after their end. There are never many. */
-#define GONE 64
-
 #define OPTIONS                                                                                 \
     (PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK | PTRACE_O_TRACECLONE |  \
      PTRACE_O_TRACEEXEC | PTRACE_O_TRACESECCOMP)
+
+/* A thread that ended before its parent has told us about it. */
+typedef struct gone {
+    pid_t tid;
+    int status;
+    bool reported; /* there is nothing left to say about it */
+    struct gone *next;
+} gone;
 
 /* Everything about one run of this process. */
 typedef struct session {
@@ -41,8 +46,7 @@ typedef struct session {
     bool quiet;       /* nobody listens any more, only keep the programs running */
     uint64_t end_us;  /* when to stop listening, 0 while the command runs */
     bool interrupted; /* Runtell was stopped together with the command */
-    pid_t gone[GONE];
-    unsigned next_gone;
+    gone *gone;
 } session;
 
 uint64_t rt_shared_now(const rt_shared *shared) {
@@ -79,6 +83,37 @@ static void set_timer(session *s, bool on) {
     setitimer(ITIMER_REAL, &timer, NULL);
 }
 
+/* ---- Threads that ended early ---- */
+
+/*
+ * Nobody will tell us any more what this was. A thread that ends together with its process
+ * leaves nothing to report. But it can also have been a process that was killed.
+ */
+static void give_up(session *s, const gone *g) {
+    if (!g->reported && WIFSIGNALED(g->status)) s->t.queue.dropped = true;
+}
+
+static bool take_gone(session *s, pid_t tid, gone *out) {
+    gone **p = &s->gone;
+    while (*p && (*p)->tid != tid) p = &(*p)->next;
+    gone *g = *p;
+    if (!g) return false;
+    *p = g->next;
+    *out = *g;
+    free(g);
+    return true;
+}
+
+static void add_gone(session *s, pid_t tid, int status, bool reported) {
+    gone *g = malloc(sizeof *g);
+    if (!g) {
+        s->t.queue.dropped = true;
+        return;
+    }
+    *g = (gone){tid, status, reported, s->gone};
+    s->gone = g;
+}
+
 /* ---- The end ---- */
 
 static void finish(session *s) {
@@ -92,6 +127,7 @@ static void finish(session *s) {
             stays = true;
         }
     }
+    for (const gone *g = s->gone; g; g = g->next) give_up(s, g);
     rt_queue_finish(&t->queue, stays);
     close(t->queue.fd);
     set_timer(s, false);
@@ -134,18 +170,78 @@ static bool is_thread_of(pid_t tid, pid_t process) {
     return syscall(SYS_tgkill, (long)process, (long)tid, 0L) == 0 || errno == EPERM;
 }
 
+/*
+ * A new thread and its parent stop independently, and we can hear about them in any order.
+ * The new one may already have been here and even have ended when its parent tells us about
+ * it. If the parent is killed at that moment, it never does.
+ */
+
+static void report_end(session *s, rt_process *process, int status) {
+    if (WIFSIGNALED(status)) {
+        rt_follow_exit(&s->t, process, 0, WTERMSIG(status));
+    } else {
+        rt_follow_exit(&s->t, process, WEXITSTATUS(status), 0);
+    }
+}
+
+static rt_task *find_task(session *s, pid_t tid) {
+    rt_tasks *tasks = &s->t.tasks;
+    rt_task *task = rt_tasks_find(tasks, tid);
+    rt_family family;
+    unsigned long message;
+    gone old;
+    if (task) return task;
+    if (!rt_remote_family(tid, &family)) {
+        /* Normal for a thread that has ended, but not for one that waits for us. */
+        if (trace(PTRACE_GETEVENTMSG, tid, 0, &message) == 0) s->t.queue.dropped = true;
+        return NULL;
+    }
+    if (take_gone(s, tid, &old)) give_up(s, &old); /* the number is used again */
+    rt_process *process = rt_tasks_process(tasks, family.process);
+    if (!process) {
+        const rt_process *parent = rt_tasks_process(tasks, family.parent);
+        process = rt_tasks_add_process(tasks, family.process, parent);
+        if (process && !parent) rt_follow_orphan(&s->t, process);
+    }
+    task = add_task(s, tid, process);
+    if (task) task->early = true;
+    return task;
+}
+
+/* `parent` has told us about its child in this event. */
 static void born(session *s, const rt_task *parent, pid_t tid) {
     rt_tasks *tasks = &s->t.tasks;
     rt_task *task = rt_tasks_find(tasks, tid);
-    if (task) task->early = false;
-    if (task || !parent) return;
-    for (size_t i = 0; i < GONE; i++) {
-        if (s->gone[i] == tid) {
-            s->gone[i] = 0;
-            return;
+    rt_family family;
+    gone old;
+    if (!parent) return;
+    if (task) {
+        /* The system calls another one the parent if the first has ended or wants it so. */
+        rt_process *child = task->process;
+        if (task->early && child->pid == tid && !child->announced) {
+            rt_process_copy(child, parent->process);
         }
+        task->early = false;
+        return;
+    }
+    bool ended_before = take_gone(s, tid, &old);
+    if (ended_before && rt_remote_family(tid, &family) && family.tracer == getpid()) {
+        give_up(s, &old); /* that was another one with the same number */
+        ended_before = false;
     }
     rt_process *process = parent->process;
+    if (ended_before) {
+        /*
+         * It was killed before it could do anything. It was not a thread of the parent: they
+         * die together, and then the parent could not have told us.
+         */
+        if (old.reported) return;
+        process = rt_tasks_add_process(tasks, tid, process);
+        if (process) report_end(s, process, old.status);
+        else s->t.queue.dropped = true;
+        rt_tasks_remove_process(tasks, tid);
+        return;
+    }
     if (!is_thread_of(tid, process->pid)) {
         /* One of its own threads may have been quicker. */
         rt_process *known = rt_tasks_process(tasks, tid);
@@ -154,40 +250,16 @@ static void born(session *s, const rt_task *parent, pid_t tid) {
     add_task(s, tid, process);
 }
 
-/* A new thread can stop, and even end, before its parent has told us about it. */
-static rt_task *find_task(session *s, pid_t tid) {
-    rt_tasks *tasks = &s->t.tasks;
-    rt_task *task = rt_tasks_find(tasks, tid);
-    pid_t pid, parent_pid;
-    if (task) return task;
-    if (!rt_remote_family(tid, &pid, &parent_pid)) {
-        if (errno != ENOENT && errno != ESRCH) s->t.queue.dropped = true;
-        return NULL; /* it was killed */
-    }
-    rt_process *process = rt_tasks_process(tasks, pid);
-    if (!process) {
-        rt_process *parent = rt_tasks_process(tasks, parent_pid);
-        if (!parent) parent = rt_tasks_process(tasks, s->t.command);
-        process = rt_tasks_add_process(tasks, pid, parent);
-    }
-    task = add_task(s, tid, process);
-    if (task) task->early = true;
-    return task;
-}
-
 static void ended(session *s, pid_t tid, int status) {
     rt_tracer *t = &s->t;
+    /* If this is all we ever hear of it, its parent may still keep it as a zombie. */
+    const rt_task *task = find_task(s, tid);
     rt_process *process = rt_tasks_process(&t->tasks, tid);
-    const rt_task *task = rt_tasks_find(&t->tasks, tid);
-    if (!task || task->early) s->gone[s->next_gone++ % GONE] = tid;
+    if (!task || task->early) add_gone(s, tid, status, task != NULL);
     rt_tasks_remove(&t->tasks, tid);
     if (!process) return;
     /* The first thread is reported last, with the result of the whole process. */
-    if (WIFSIGNALED(status)) {
-        rt_follow_exit(t, process, 0, WTERMSIG(status));
-    } else {
-        rt_follow_exit(t, process, WEXITSTATUS(status), 0);
-    }
+    report_end(s, process, status);
     rt_tasks_remove_process(&t->tasks, tid);
     if (tid == t->command) {
         if (s->interrupted) signal_runtell(s, SIGCONT);
@@ -329,6 +401,8 @@ static void stopped(session *s, pid_t tid, int status) {
                 return;
             }
         }
+        /* The first stop of a new thread. It waits for us, so now we can look at it. */
+        if (!s->quiet) find_task(s, tid);
         mirror(s, tid, is_stop_signal(signal));
         if (is_stop_signal(signal)) {
             trace(PTRACE_LISTEN, tid, 0, NULL); /* stays stopped until SIGCONT */

@@ -276,6 +276,15 @@ static int forks(void) {
     return 0;
 }
 
+/* Children of such a process are gone as soon as they have ended. */
+static int ignores_children(void) {
+    signal(SIGCHLD, SIG_IGN);
+    if (fork() == 0) _exit(6);
+    while (wait(NULL) > 0) {
+    }
+    return 0;
+}
+
 static int executes(void) {
     char *argv[] = {"by path", "exit", ".", "", "two words", NULL};
     pid_t child = vfork();
@@ -591,6 +600,7 @@ static const struct {
     {"interrupted", interrupted},
     {"no-descriptors", no_descriptors},
     {"forks", forks},
+    {"ignores-children", ignores_children},
     {"executes", executes},
     {"exit", exits},
     {"killed", killed},

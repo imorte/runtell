@@ -69,9 +69,12 @@ rt_task *rt_tasks_add(rt_tasks *t, pid_t tid, rt_process *process);
 void rt_tasks_remove(rt_tasks *t, pid_t tid);
 
 rt_process *rt_tasks_process(rt_tasks *t, pid_t pid);
-/* A copy of `parent`, or the command if that is NULL. */
-rt_process *rt_tasks_add_process(rt_tasks *t, pid_t pid, rt_process *parent);
+/* A copy of `parent`, or without a program if that is NULL. */
+rt_process *rt_tasks_add_process(rt_tasks *t, pid_t pid, const rt_process *parent);
 void rt_tasks_remove_process(rt_tasks *t, pid_t pid);
+
+/* Makes the process a copy of `parent`, which it was forked from. */
+void rt_process_copy(rt_process *process, const rt_process *parent);
 
 /* The thread is no longer inside a call. */
 void rt_task_forget_call(rt_task *task);

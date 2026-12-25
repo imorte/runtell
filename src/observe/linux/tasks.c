@@ -48,17 +48,20 @@ rt_process *rt_tasks_process(rt_tasks *t, pid_t pid) {
     return process;
 }
 
-rt_process *rt_tasks_add_process(rt_tasks *t, pid_t pid, rt_process *parent) {
+void rt_process_copy(rt_process *process, const rt_process *parent) {
+    if (parent->program) parent->program->users++;
+    rt_program_release(process->program);
+    process->program = parent->program;
+    process->parent = parent->pid;
+    process->own_view |= parent->own_view;
+}
+
+rt_process *rt_tasks_add_process(rt_tasks *t, pid_t pid, const rt_process *parent) {
     rt_process *process = calloc(1, sizeof *process);
     if (!process) return NULL;
     process->pid = pid;
     for (size_t i = 0; i < RT_OPENED; i++) process->opened[i].fd = -1;
-    if (parent) {
-        process->parent = parent->pid;
-        process->program = parent->program;
-        process->own_view = parent->own_view;
-        if (process->program) process->program->users++;
-    }
+    if (parent) rt_process_copy(process, parent);
     process->next = t->processes[bucket(pid)];
     t->processes[bucket(pid)] = process;
     return process;

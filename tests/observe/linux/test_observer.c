@@ -538,6 +538,52 @@ static void test_forks(void) {
                   "1 exit 0\n");
 }
 
+static void test_ignores_children(void) {
+    play("ignores-children", "1 start actor by 0: actor ignores-children @\n"
+                             "2 start actor by 1: actor ignores-children @\n"
+                             "2 exit 6\n"
+                             "1 exit 0\n");
+}
+
+/* The next three need the other `observe`, see order.c. */
+static void test_killed_children(void) {
+    setenv("RUNTELL_TEST_KILL", "child", 1);
+    run(NULL, COMMAND(actor, "ignores-children", scene));
+    expect("1 start actor by 0: actor ignores-children @\n"
+           "2 start actor by 1: actor ignores-children @\n"
+           "2 exit 0 signal 9\n"
+           "1 exit 0\n");
+    run(NULL, COMMAND(actor, "forks", scene));
+    expect("1 start actor by 0: actor forks @\n"
+           "2 start actor by 1: actor forks @\n"
+           "2 exit 0 signal 9\n"
+           "1 exit 99\n");
+}
+
+/* Two processes are killed while they start another one. Those are orphans. */
+static void test_killed_parents(void) {
+    setenv("RUNTELL_TEST_KILL", "parent", 1);
+    run(NULL, COMMAND(actor, "forks", scene));
+    show();
+    expect_code(0, SIGKILL);
+    if (count_lines(" start actor by ") != 3 || count_lines(": actor forks @\n") != 3 ||
+        count_lines(" exit 0 signal 9\n") != 2 || count_lines(" exit 6\n") != 1 ||
+        count_lines("gap") != 0) {
+        fail("got:\n%s", out);
+    }
+}
+
+/* Nobody is left who could tell what the child was. That has to be said. */
+static void test_killed_family(void) {
+    setenv("RUNTELL_TEST_KILL", "both", 1);
+    run(NULL, COMMAND(actor, "ignores-children", scene));
+    show();
+    expect_code(0, SIGKILL);
+    if (count_lines(" start ") != 2 && count_lines("1 gap dropped files net env children\n") != 1) {
+        fail("got:\n%s", out);
+    }
+}
+
 static void test_executes(void) {
     play("executes", "1 start actor by 0: actor executes @\n"
                      "2 start actor by 1: actor executes @\n"
@@ -1046,6 +1092,10 @@ static const struct {
     {"raw", test_raw},
     {"raw-32", test_raw_32},
     {"forks", test_forks},
+    {"ignores-children", test_ignores_children},
+    {"killed-children", test_killed_children},
+    {"killed-parents", test_killed_parents},
+    {"killed-family", test_killed_family},
     {"executes", test_executes},
     {"signaled", test_signaled},
     {"threads", test_threads},

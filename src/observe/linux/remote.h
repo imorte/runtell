@@ -44,10 +44,14 @@ bool rt_remote_is_directory(pid_t tid, int fd);
  */
 bool rt_remote_ring_is_harmless(pid_t tid, int fd);
 
-/*
- * Finds the process a thread belongs to and the parent of that process. False if that is
- * not possible; errno tells why.
- */
-bool rt_remote_family(pid_t tid, pid_t *process, pid_t *parent);
+/* Works until the thread is gone for good, so also after it has ended. */
+typedef struct rt_family {
+    pid_t process; /* that the thread belongs to */
+    pid_t parent;  /* of that process, 0 if it is not known */
+    pid_t tracer;  /* of the thread, 0 if there is none */
+} rt_family;
+
+/* False if it cannot be found out; errno tells why. */
+bool rt_remote_family(pid_t tid, rt_family *family);
 
 #endif
