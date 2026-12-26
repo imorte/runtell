@@ -330,7 +330,8 @@ static void test_unsafe(void) {
 
     /* The same for the directory above it. */
     CHECK(chmod(base, 0700) == 0);
-    snprintf(temporary, sizeof temporary, "%s/inner", base);
+    CHECK(strlen(base) + strlen("/inner") < sizeof temporary);
+    strcat(temporary, "/inner");
     make_directory(temporary);
     set_temporary();
     make_session(LEFT, LOCK_TEXT END_OF_LINE);
