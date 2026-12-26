@@ -150,6 +150,9 @@ static void test_contents(void) {
     e.u.env.name = "TOKEN";
     e.u.env.is_set = true;
     e.u.env.value = "must not get into the record";
+    rt_event no_name = e;
+    no_name.u.env.name = "SETTING=must not get into the record either";
+    send(&c, &no_name);
     send(&c, &e);
     e = event(RT_EVENT_NET, 9);
     e.u.net.proto = RT_PROTO_UNIX;

@@ -185,7 +185,8 @@ static void test_events(const char *form, const char *const *argv) {
     rt_sink sink = rt_cleaner_sink(&c);
     for (size_t i = 0; i < count; i++) sink.event(sink.context, &events[i]);
     CHECK(rt_cleaner_end(&c, &result, NULL) == RT_OK);
-    CHECK(record.count == count);
+    /* A variable with such a name does not exist, so its event is left out. */
+    CHECK(record.count == count - (strchr(form, '=') ? 1 : 0));
     rt_writer writer;
     rt_text text = {0};
     FILE *f = tmpfile();

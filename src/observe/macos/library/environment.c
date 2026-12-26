@@ -25,6 +25,8 @@ static __attribute__((noinline)) void report_lookup(const char *name, const char
 static char *hook_getenv(const char *name) {
     char *value = getenv(name);
     if (!name || !*name || !rt_observing()) return value;
+    /* macOS also accepts "NAME=value" and ignores the value. That is none of our business. */
+    if (strchr(name, '=')) return value;
     size_t length = strlen(name);
     uint64_t key = rt_seen_mix(RT_SEEN_START, name, length);
     key = rt_seen_mix(key, value ? "=" : "", 1);

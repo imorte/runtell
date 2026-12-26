@@ -302,6 +302,8 @@ static void on_event(void *context, const rt_event *raw) {
         e.u.net.addrs = clean_strings(c, raw->u.net.addrs);
         break;
     case RT_EVENT_ENV:
+        /* No variable has such a name, and what follows the = can be a value. */
+        if (strchr(raw->u.env.name, '=')) return;
         e.u.env.name = clean_string(c, raw->u.env.name);
         e.u.env.value = rt_env_value_is_harmless(raw->u.env.name, strlen(raw->u.env.name))
                             ? clean_string(c, raw->u.env.value)

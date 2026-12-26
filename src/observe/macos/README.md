@@ -95,7 +95,7 @@ and returns. They keep running, without being recorded.
 | `arch` | A program for an architecture that the library was not built for |
 | `static` | A program that does not use dyld |
 | `inject` | The library should have loaded but did not report, for example because a sandbox keeps the program away from the session directory |
-| `dropped` | An event could not be written or read, for one because `ulimit -f` does not allow files of 1 MB; the program is in a directory whose path is longer than 1024 bytes; it used a rare call through `syscall()`; it was in the middle of a call that changes files, or of looking up a host name, when it ended; a framework of Apple used the network without sockets or looked up a name in its own way; a program sent datagrams to more than about 4000 addresses; it could not load a library whose name starts with `@`; it was killed and nobody was there to see it |
+| `dropped` | An event could not be written or read, for one because `ulimit -f` does not allow files of 1 MB; the program is in a directory whose path is longer than 1024 bytes; it used a rare call through `syscall()`; it was in the middle of a call that changes files, or of looking up a host name, when it ended; a framework of Apple used the network without sockets or looked up a name in its own way; a program sent datagrams to more than about 2500 addresses; it could not load a library whose name starts with `@`; it was killed and nobody was there to see it |
 | `running` | The process outlived the command |
 
 ## Limits
@@ -118,6 +118,8 @@ and returns. They keep running, without being recorded.
 - Network.framework and URLSession can use the network without sockets. If they do, there is a
   gap for the network and nothing else. Not tried so far: it does not happen on the same
   computer, where these connections are recorded like any other.
+- If a program copies the descriptor of a connection that is `pending` with `dup`, closes the first
+  one and asks the copy for the outcome, the connection stays `pending`.
 - If a program cannot be observed but passes our variables on, we see that it started an
   interpreter, but not that it was for a script.
 - Of a relative path of a unix socket we assume that the program has not changed its directory

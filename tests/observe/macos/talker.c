@@ -514,6 +514,7 @@ static int do_getenv(void) {
     setenv("NODE_ENV", "production", 1);
     getenv("NODE_ENV");
     getenv("NODE_ENV_NOT"); /* no exception for this one */
+    if (!getenv("NODE_ENV=hidden-value")) return 1; /* macOS looks for NODE_ENV */
     signal(SIGUSR1, on_signal);
     raise(SIGUSR1);
     fflush(stdout);

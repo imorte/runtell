@@ -296,6 +296,7 @@ static void test_getenv(void) {
     expect_count(1, "1 env NODE_ENV=test");
     expect_count(1, "1 env NODE_ENV=production");
     expect_count(1, "1 env NODE_ENV_NOT missing");
+    expect_count(0, "1 env NODE_ENV=hidden-value");
     expect_count(1, "1 env IN_HANDLER missing");
     /* The first child does nothing else. The second becomes another program. */
     expect_count(0, "2 env NEVER_SET missing");
