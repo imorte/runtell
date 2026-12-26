@@ -48,6 +48,9 @@ static inline bool rt_quiet(void) {
 LONG rt_files_attach(void);
 LONG rt_processes_attach(void);
 
+/* Finds out where a program of Cygwin that is about to start another one has its variables. */
+void rt_cygwin_look(const STARTUPINFOW *startup, rt_start *start);
+
 /* Reports the libraries that are loaded already and, from now on, every other one. */
 void rt_modules_start(HINSTANCE self);
 

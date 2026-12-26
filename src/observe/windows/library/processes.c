@@ -99,14 +99,16 @@ static rt_paths *take_script(void) {
     return script;
 }
 
-/* `old` is from begin. */
-static BOOL finish(BOOL ok, void *old, bool held, const PROCESS_INFORMATION *info) {
+/* `old` is from begin. `startup` is NULL if a service creates the process. */
+static BOOL finish(BOOL ok, void *old, bool held, const STARTUPINFOW *startup,
+                   const PROCESS_INFORMATION *info) {
     DWORD error = GetLastError();
     rt_paths *script = take_script();
     rt_thread_leave(old);
     if (ok) {
         rt_start start = {held, script ? script->wide : NULL, RT_OWN_VARIABLES, NULL};
         InterlockedIncrement(&rt_processes_created);
+        if (startup) rt_cygwin_look(startup, &start);
         adopt(info->hProcess, &start);
         if (!held) ResumeThread(info->hThread);
     }
@@ -136,7 +138,7 @@ static BOOL WINAPI on_create_process(HANDLE token, const wchar_t *program, wchar
     BOOL ok = create_process(token, program, line, process_security, thread_security, inherit,
                              flags | CREATE_SUSPENDED, environment, directory, startup, info,
                              new_token);
-    return finish(ok, old, held, info);
+    return finish(ok, old, held, startup, info);
 }
 
 /* These two ask a service to create the process, so the function above is not called. */
@@ -152,7 +154,7 @@ static BOOL WINAPI on_create_with_token(HANDLE token, DWORD logon, const wchar_t
     void *old = begin(held);
     BOOL ok = create_with_token(token, logon, program, line, flags | CREATE_SUSPENDED, environment,
                                 directory, startup, info);
-    return finish(ok, old, held, info);
+    return finish(ok, old, held, NULL, info);
 }
 
 static BOOL WINAPI on_create_with_logon(const wchar_t *user, const wchar_t *domain,
@@ -168,7 +170,7 @@ static BOOL WINAPI on_create_with_logon(const wchar_t *user, const wchar_t *doma
     void *old = begin(held);
     BOOL ok = create_with_logon(user, domain, password, logon, program, line,
                                 flags | CREATE_SUSPENDED, environment, directory, startup, info);
-    return finish(ok, old, held, info);
+    return finish(ok, old, held, NULL, info);
 }
 
 /*

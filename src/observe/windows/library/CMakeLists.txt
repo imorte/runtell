@@ -29,6 +29,7 @@ target_include_directories(detours SYSTEM INTERFACE ${root}/third_party/detours)
 target_compile_definitions(detours PRIVATE WIN32_LEAN_AND_MEAN)
 
 add_library(${name} SHARED
+  cygwin.c
   exports.def
   files.c
   import32.c
