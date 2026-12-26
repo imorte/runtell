@@ -80,10 +80,11 @@ static char *const *with_variables(planner *p) {
     char *session = session_variable(p);
     list env;
     if (!insert || !session || !list_open(p, &env, length_of(p->envp) + 2)) return NULL;
-    add(&env, insert);
     add(&env, session);
+    if (!theirs) add(&env, insert);
+    /* In the same place, because the program sees what is left when ours is gone again. */
     for (char *const *e = p->envp; e && *e; e++) {
-        if (!is_variable(*e, RT_ENV_INSERT)) add(&env, *e);
+        add(&env, is_variable(*e, RT_ENV_INSERT) ? insert : *e);
     }
     return env.items;
 }
