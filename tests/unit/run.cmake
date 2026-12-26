@@ -216,6 +216,13 @@ macro(shell expected script)
   endif()
 endmacro()
 
+# Nobody sees the arguments of Runtell in the list of processes. The command gets them all.
+find_program(PS ps)
+if(PS)
+  shell(0 "\"$1\" sh -c '${PS} -o args= -p $PPID; echo \"<$1>\"' x 'S3CRET 1' 2> e")
+  expect_out("^[^ \n]*runtell_fake[ \t]*\n<S3CRET 1>\n$")
+endif()
+
 # Something that is open already is neither replaced nor emptied.
 function(expect_record_after_output file)
   file(READ ${DIRECTORY}/work/${file} out)

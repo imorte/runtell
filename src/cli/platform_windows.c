@@ -64,6 +64,12 @@ static rt_status fail_with_code(rt_error *err, const char *what, DWORD code) {
     return rt_fail(err, RT_ERR_IO, 0, "%s: %s", what, n ? reason : "unknown error");
 }
 
+/* Windows shows them only to the same user and to administrators. */
+char **rt_take_arguments(int argc, char **argv) {
+    (void)argc;
+    return argv;
+}
+
 /* ---- Directories ---- */
 
 char *rt_current_directory(void) {

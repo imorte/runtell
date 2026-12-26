@@ -36,6 +36,19 @@ const char *rt_arch_name(void) {
 #endif
 }
 
+char **rt_take_arguments(int argc, char **argv) {
+    static char **copy; /* until the end */
+    copy = calloc((size_t)argc + 1, sizeof *copy);
+    bool complete = copy != NULL;
+    for (int i = 0; complete && i < argc; i++) {
+        copy[i] = strdup(argv[i]);
+        complete = copy[i] != NULL;
+    }
+    if (!complete) return argv; /* it works without, too */
+    for (int i = 1; i < argc; i++) memset(argv[i], 0, strlen(argv[i]));
+    return copy;
+}
+
 /* ---- Directories ---- */
 
 char *rt_current_directory(void) {
@@ -189,8 +202,9 @@ static int make_lock(int directory) {
 /* Can only we and those who can do anything change what is in this directory? */
 static bool is_safe(const struct stat *info, uid_t owner_of_all) {
     if (!S_ISDIR(info->st_mode)) return false;
-    if (info->st_uid != geteuid() && info->st_uid != 0 && info->st_uid != owner_of_all) return false;
-    if (info->st_mode & S_ISVTX) return true; /* like /tmp: only the owner of a file can delete it */
+    bool trusted = info->st_uid == geteuid() || info->st_uid == 0 || info->st_uid == owner_of_all;
+    if (!trusted) return false;
+    if (info->st_mode & S_ISVTX) return true; /* like /tmp: only the owner can delete a file */
     /* A group with the number of its user has no other members. */
     return !(info->st_mode & S_IWOTH) &&
            (!(info->st_mode & S_IWGRP) || info->st_gid == info->st_uid);
@@ -293,7 +307,8 @@ static void remove_if_left(int temporary, const char *name, const struct timespe
         lock = openat(directory, lock_name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     }
     /* The lock goes last: if we do not get that far, the next run can go on. */
-    if (lock >= 0 && take_lock(directory, lock) && remove_at(directory, files_name, MAX_LEVELS, start) &&
+    if (lock >= 0 && take_lock(directory, lock) &&
+        remove_at(directory, files_name, MAX_LEVELS, start) &&
         unlinkat(directory, lock_name, 0) == 0) {
         unlinkat(temporary, name, AT_REMOVEDIR);
     }

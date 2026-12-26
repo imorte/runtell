@@ -1,6 +1,7 @@
 #include "run.h"
 
 #include "display.h"
+#include "platform.h"
 #include "secrets.h"
 #include "text.h"
 
@@ -69,6 +70,7 @@ int main(int argc, char **argv) {
     bool all = false;
     bool dashes = false; /* after `--` it is a command, even if it is called show */
     int i = 1;
+    argv = rt_take_arguments(argc, argv);
     if (argc < 2) {
         fputs(help, stderr);
         return RT_EXIT_FAILED;

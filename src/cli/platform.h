@@ -27,6 +27,12 @@ void rt_find_places(rt_paths *paths);
 char *rt_library_directory(void);
 
 /*
+ * Everybody can see the arguments of a running program with `ps`. Returns a copy to work
+ * with and wipes the original, except for the name of the program.
+ */
+char **rt_take_arguments(int argc, char **argv);
+
+/*
  * From now on Ctrl+C is for the command only. The command itself must not inherit this,
  * so signals are caught and not ignored.
  */
