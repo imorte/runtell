@@ -17,7 +17,7 @@ static const char help[] =
     "\n"
     "Options:\n"
     "  -o FILE        Save a record of the run to a file\n"
-    "      --all      Show every file and program, not only what fits on a screen\n"
+    "      --all      Show everything, not only what fits on a screen\n"
     "  -h, --help     Show this help\n"
     "      --version  Show the version\n"
     "\n"
@@ -28,8 +28,7 @@ static const char help[] =
     "command's own exit code. If the command was not run, the code is 125, 126 if it cannot\n"
     "be started, 127 if it does not exist.\n"
     "\n"
-    "This is an early version. It shows files and programs. Network, environment variables\n"
-    "and comparing two records are still to come.\n";
+    "This is an early version. Comparing two records is still to come.\n";
 
 static int complain(const char *message, const char *what) {
     rt_mask_state state = {0};

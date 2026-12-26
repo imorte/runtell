@@ -1,11 +1,11 @@
 # Runtell
 
 Runtell runs a command and tells you what it did: which files it read, changed or looked
-for in vain, and which programs it started.
+for in vain, whom it talked to, which environment variables it asked for, and which programs
+it started.
 
-> **Early development.** Still to come: which hosts a command talked to, which environment
-> variables it looked at, and comparing two records to find out why something works on one
-> machine and fails on another.
+> **Early development.** Still to come: comparing two records to find out why something works
+> on one machine and fails on another.
 
 ```sh
 runtell npm install              # see what a command does
@@ -23,10 +23,15 @@ exit code 1 after 88 ms, 2 processes
 Changed
   wrote    ~/.npm/_logs/2026-12-25T09_20_00_377Z-debug-0.log
   wrote and deleted again: 1 temporary file
+Network
+  refused by     localhost:5432
 Configuration read
   ./.env
   ./package.json
   ~/.npmrc
+Environment variables
+  set            CI=true
+  not set        DATABASE_URL
 Programs started
   node /usr/bin/npm test  -> exit code 1
     node test.js  (via sh)  -> exit code 1
@@ -45,6 +50,15 @@ A file that is listed as "wrote" is new, or Runtell cannot tell whether it was t
 before. One that is listed as "changed" was there before, and maybe only its permissions
 are different now.
 
+The network section has one line for each host and port, with the best that came of all
+attempts. A host is shown by its name if Runtell saw the program look it up. What is sent and
+received is not recorded.
+
+The variables are those that a program asked for by name. Many programs read all of them at
+once instead, and then nobody can tell which ones they used, so a variable that is not listed
+may still have been used. What every program asks for, like `HOME`, is only counted; `--all`
+shows it, together with the names of all variables that the command was started with.
+
 Put `--` before the command if its name is `show` or `diff` or starts with a dash.
 
 ## Records and secrets
@@ -54,10 +68,14 @@ the file that `-o` creates. Passwords and tokens in command lines and paths are 
 `***`, the home, project and temporary directories by `~`, `$PROJECT` and `$TMP`. File
 contents are never recorded.
 
+Of environment variables only the names are recorded. Four have their value, too, because it
+is harmless and often explains a difference: `NODE_ENV`, `CI`, `LANG` and `TZ`.
+
 Look through a record before you give it to somebody. Recognising a secret is guesswork,
 and these stay in it as they are:
 
-- host names and `user@host` in arguments;
+- the hosts and addresses that programs talked to, and `user@host` in arguments;
+- the names of your environment variables;
 - the names of your other projects and of everything else in the home directory;
 - paths outside the home directory.
 
