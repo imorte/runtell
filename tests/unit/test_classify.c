@@ -22,6 +22,13 @@ static const struct {
     {"~/.config/tool/anything", RT_CLASS_CONFIG},
     {"/etc/gitconfig", RT_CLASS_CONFIG},
     {"/opt/homebrew/etc/npmrc", RT_CLASS_CONFIG},
+    {"/opt/app/.env", RT_CLASS_CONFIG},
+    {"/usr/src/app/.env.production", RT_CLASS_CONFIG},
+    {"$PROJECT/node_modules/.cache/.env", RT_CLASS_CONFIG},
+    {"/opt/app/config.json", RT_CLASS_CONFIG},
+    {"/opt/app/.npmrc", RT_CLASS_CONFIG},
+    {"/etc/pip.conf", RT_CLASS_CONFIG},
+    {"$PROJECT/.mocharc.jsonc", RT_CLASS_CONFIG},
 
     {"$PROJECT/src/main.c", RT_CLASS_OTHER},
     {"$PROJECT/environment", RT_CLASS_OTHER},
@@ -39,6 +46,12 @@ static const struct {
 
     {"/usr/lib/libc.so.6", RT_CLASS_SYSTEM},
     {"/usr/lib/node_modules/npm/index.js", RT_CLASS_SYSTEM},
+    {"/usr/lib/node_modules/npm/package.json", RT_CLASS_SYSTEM},
+    {"/opt/homebrew/lib/node_modules/npm/package.json", RT_CLASS_SYSTEM},
+    {"/opt/tools/node_modules/a/package.json", RT_CLASS_SYSTEM},
+    {"/usr/local/go/go.mod", RT_CLASS_SYSTEM},
+    {"/var", RT_CLASS_SYSTEM},
+    {"~/.CFUserTextEncoding", RT_CLASS_SYSTEM},
     {"/etc/passwd", RT_CLASS_SYSTEM},
     {"/etc/ssl/openssl.cnf", RT_CLASS_SYSTEM},
     {"/System/Library/x", RT_CLASS_SYSTEM},
@@ -57,6 +70,7 @@ static const struct {
     {"//./pipe/x", RT_CLASS_DEVICE},
     {"NUL", RT_CLASS_DEVICE},
     {"nullable", RT_CLASS_OTHER},
+    {"/dev/shm/x", RT_CLASS_OTHER},
 };
 
 int main(void) {

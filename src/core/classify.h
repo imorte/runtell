@@ -2,6 +2,8 @@
 #ifndef RUNTELL_CLASSIFY_H
 #define RUNTELL_CLASSIFY_H
 
+#include <stdbool.h>
+
 typedef enum rt_class {
     RT_CLASS_OTHER,
     RT_CLASS_CONFIG,  /* settings and credentials: what makes two machines differ */
@@ -13,5 +15,20 @@ typedef enum rt_class {
 
 /* `path` is as in a record: "~/.npmrc", "$PROJECT/package.json", "/usr/lib/x". */
 rt_class rt_classify(const char *path);
+
+/* `.env`, `.env.local`: settings that keep a program from starting if they are missing. */
+bool rt_is_env_file(const char *path);
+
+/*
+ * A setting that people know by its name, such as package.json or .npmrc, in a place where it
+ * is one.
+ */
+bool rt_is_known_config(const char *path);
+
+/* Outside the home directory, but people and not only packages put files here: /etc, /opt. */
+bool rt_is_shared_place(const char *path);
+
+/* A device that keeps what is written to it: a disk, a setting of the system. */
+bool rt_is_lasting_device(const char *path);
 
 #endif
