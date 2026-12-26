@@ -43,6 +43,18 @@ static bool looks_random(const char *s, size_t length, bool temporary) {
     return changes >= 2 && !is_camel_case(s, length);
 }
 
+/* 7bb52497-3984-4af9-b376-66945e567222 */
+#define UUID_LENGTH 36
+
+static bool is_uuid(const char *s, size_t length) {
+    if (length < UUID_LENGTH) return false;
+    for (size_t i = 0; i < UUID_LENGTH; i++) {
+        const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? s[i] != '-' : !s[i] || !strchr("0123456789abcdefABCDEF", s[i])) return false;
+    }
+    return length == UUID_LENGTH || kind_of(s[UUID_LENGTH]) == KIND_OTHER;
+}
+
 /*
  * The numbers in a part with letters: `26T13` and `955Z` in a date, `1092ms`, `pid1234`. Those in
  * `utf8` or `sha256` say something.
@@ -73,6 +85,12 @@ bool rt_made_pattern(const char *name, size_t length, bool temporary, rt_text *o
     bool replaced = false;
     for (size_t i = 0; i < length;) {
         size_t n = 0, digits = 0;
+        if (is_uuid(name + i, length - i)) {
+            rt_text_put(out, "*uuid");
+            replaced = true;
+            i += UUID_LENGTH;
+            continue;
+        }
         /* mkstemp of some systems also uses `_`. */
         while (i + n < length &&
                (kind_of(name[i + n]) != KIND_OTHER || (temporary && name[i + n] == '_'))) {
@@ -514,6 +532,11 @@ void rt_made_loosely(const char *argument, rt_text *out) {
         if (date) {
             rt_text_put(out, "#date");
             argument += date;
+            continue;
+        }
+        if (is_uuid(argument, SIZE_MAX)) { /* it stops at the end of the string */
+            rt_text_put(out, "*uuid");
+            argument += UUID_LENGTH;
             continue;
         }
         while (kind_of(argument[n]) != KIND_OTHER) digits += kind_of(argument[n++]) == KIND_DIGIT;

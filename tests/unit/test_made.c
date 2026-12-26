@@ -20,6 +20,7 @@ static const struct {
     {"tmp_obj_t5khx4", false, "tmp_obj_*6"},
     {"66fd46a2.mp3Lz3", false, "*8.*6"},
     {"981922613b2afb6025042ff6bd878ac1994e85", false, "*38"},
+    {"7bb52497-3984-4af9-b376-66945e567222.tmp", false, "*uuid.tmp"},
     {"lgqea9h3", true, "*8"},
     {"tmp01j_obgk", true, "*11"},
     {"ccgXk2Ti.s", true, "*8.s"},
@@ -133,6 +134,8 @@ static void test_loosely(void) {
         {"--port=3000", "--port=3000"},
         {"--since=2026-12-26T13:39:00.955Z", "--since=#date"},
         {"/tmp/x-cKVhWn/2026-12-26.log", "/tmp/x-*6/#datelog"},
+        {"id=7BB52497-3984-4AF9-B376-66945E567222", "id=*uuid"},
+        {"id=7bb52497-3984", "id=*8-3984"},
         {"-O2", "-O2"},
         {"CMAKE_C_COMPILER", "CMAKE_C_COMPILER"},
     };
