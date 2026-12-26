@@ -43,7 +43,7 @@ add_executable(test_macos_observe test_observe.c)
 target_link_libraries(test_macos_observe PRIVATE runtell_core)
 foreach(name
     open probe list change copy existed every-call newer-calls syscall deep load
-    spawn exec fork shell-functions failures
+    load-missing descriptors bind spawn spawn-open exec fork shell-functions failures
     sh no-copies sh-same bash-same zsh-same dash-same ksh-same scripts-same startup-files
     shell-options signal-to-shell env
     signed architectures never-ran

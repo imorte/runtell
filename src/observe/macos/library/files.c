@@ -3,10 +3,13 @@
 
 #include <Availability.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ptrauth.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +20,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 #include <utime.h>
@@ -43,6 +47,9 @@ PRIVATE int guarded_open_dprotected_np(const char *path, const uint64_t *guard,
 PRIVATE int openat_authenticated_np(int dir, const char *path, int flags, int like);
 PRIVATE int openbyid_np(fsid_t *volume, fsobj_id_t *file, int flags);
 PRIVATE int rename_ext(const char *from, const char *to, unsigned int flags);
+PRIVATE int fchmod_extended(int fd, uid_t uid, gid_t gid, int mode, void *security)
+    __asm("___fchmod_extended");
+PRIVATE void *dlopen_from(const char *path, int mode, void *caller);
 /* The two versions of realpath differ in what they accept. */
 char *realpath_old(const char *path, char *out) __asm("_realpath");
 char *realpath_new(const char *path, char *out) __asm("_realpath$DARWIN_EXTSN");
@@ -65,20 +72,28 @@ static bool worth_reporting(const char *path, int error) {
     return rt_observing() && error != EFAULT && path && *path;
 }
 
+/* `proc` is 0 for this process. The path is absolute. */
+static void emit_file(uint64_t proc, rt_file_op op, const char *path, int error,
+                      rt_existed existed, uint64_t time_us) {
+    rt_event e;
+    memset(&e, 0, sizeof e);
+    e.type = RT_EVENT_FILE;
+    e.proc = proc;
+    e.time_us = time_us;
+    e.u.file.op = op;
+    e.u.file.result = result_of(error);
+    e.u.file.path = path;
+    if (error == 0) e.u.file.existed = existed;
+    rt_emit(&e);
+}
+
 static void report_at(rt_file_op op, int fd, const char *path, int error, rt_existed existed,
                       uint64_t time_us) {
     if (!worth_reporting(path, error)) return;
     int saved = errno;
     char *buffer;
-    rt_event e;
-    memset(&e, 0, sizeof e);
-    e.type = RT_EVENT_FILE;
-    e.time_us = time_us;
-    e.u.file.op = op;
-    e.u.file.result = result_of(error);
-    e.u.file.path = rt_locate(fd, path, &buffer);
-    if (error == 0) e.u.file.existed = existed;
-    if (e.u.file.path && !rt_is_own_path(e.u.file.path)) rt_emit(&e);
+    const char *full = rt_locate(fd, path, &buffer);
+    if (full && !rt_is_own_path(full)) emit_file(0, op, full, error, existed, time_us);
     rt_buffer_give(buffer);
     errno = saved;
 }
@@ -147,12 +162,16 @@ rt_change rt_before_change(rt_existed existed) {
     return change;
 }
 
+rt_existed rt_look_before_open(int dir, const char *path, int flags) {
+    if (!(flags & O_CREAT)) return RT_EXISTED_YES;
+    if (flags & O_EXCL) return RT_EXISTED_NO;
+    return look(dir, path, !(flags & (O_NOFOLLOW | O_SYMLINK)));
+}
+
 rt_change rt_before_open(int dir, const char *path, int flags) {
     rt_change nothing = {RT_EXISTED_YES, NULL};
     if (!(flags & (O_CREAT | O_TRUNC))) return nothing;
-    if (!(flags & O_CREAT)) return rt_before_change(RT_EXISTED_YES);
-    if (flags & O_EXCL) return rt_before_change(RT_EXISTED_NO);
-    return rt_before_change(look(dir, path, !(flags & (O_NOFOLLOW | O_SYMLINK))));
+    return rt_before_change(rt_look_before_open(dir, path, flags));
 }
 
 rt_change rt_before_rename(int to_dir, const char *to, unsigned flags) {
@@ -216,17 +235,20 @@ RT_INTERPOSE(hook_getattrlistbulk, getattrlistbulk);
         va_end(args);                        \
     }
 
+static bool is_write(int flags) {
+    return (flags & O_ACCMODE) != O_RDONLY || flags & (O_CREAT | O_TRUNC);
+}
+
 /* `by_libc`: libc opens directories only to list them, programs also for other things. */
 static void report_open(rt_existed existed, int fd, int dir, const char *path, int flags,
                         bool by_libc) {
-    int error = fd == -1 ? errno : 0, access_mode = flags & O_ACCMODE;
+    int error = fd == -1 ? errno : 0;
     if (!worth_reporting(path, error)) return;
     if (flags & (O_EVTONLY | O_EXEC)) { /* includes O_SEARCH */
         report(RT_FILE_PROBE, dir, path, error);
         return;
     }
-    bool writes = access_mode != O_RDONLY || flags & (O_CREAT | O_TRUNC);
-    if (!writes) {
+    if (!is_write(flags)) {
         struct stat st;
         int saved = errno;
         bool directory = flags & O_DIRECTORY;
@@ -239,8 +261,8 @@ static void report_open(rt_existed existed, int fd, int dir, const char *path, i
         }
     }
     uint64_t now = rt_clock_us(); /* one call: both events have the same time */
-    if (writes) report_at(RT_FILE_WRITE, dir, path, error, existed, now);
-    if (access_mode != O_WRONLY) {
+    if (is_write(flags)) report_at(RT_FILE_WRITE, dir, path, error, existed, now);
+    if ((flags & O_ACCMODE) != O_WRONLY) {
         report_at(RT_FILE_READ, dir, path, error, RT_EXISTED_UNKNOWN, now);
     }
 }
@@ -538,6 +560,78 @@ DELETE_HOOK(unlinkat, dir, (int dir, const char *path, int flag), (dir, path, fl
 DELETE_HOOK(rmdir, AT_FDCWD, (const char *path), (path));
 DELETE_HOOK(remove, AT_FDCWD, (const char *path), (path));
 
+/* ---- Changing what is open ---- */
+
+/*
+ * Opening a file for writing has been reported as a write, so changing it that way is not
+ * reported again. But a descriptor for reading is enough to change what is known about it.
+ */
+static int changed_open(rt_change change, int fd, int rc) {
+    int saved = errno, error = rc == -1 ? errno : 0;
+    int flags = rt_observing() ? rt_fcntl(fd, F_GETFL) : -1;
+    if (flags != -1 && (flags & O_ACCMODE) == O_RDONLY) {
+        char *path = rt_buffer_take();
+        /* Fails for pipes, sockets and deleted files, which have no path. */
+        if (path && rt_fcntl(fd, F_GETPATH, path) == 0) {
+            report_at(RT_FILE_WRITE, AT_FDCWD, path, error, change.existed, rt_clock_us());
+        }
+        rt_buffer_give(path);
+    }
+    rt_change_end(change.mark);
+    errno = saved;
+    return rc;
+}
+
+/* The descriptor has to be called `fd`. */
+#define OPEN_HOOK(name, parameters, arguments)                           \
+    static int hook_##name parameters {                                  \
+        rt_change change = rt_before_change(RT_EXISTED_YES);             \
+        rt_quiet_begin();                                                \
+        int rc = name arguments;                                         \
+        rt_quiet_end();                                                  \
+        return changed_open(change, fd, rc);                             \
+    }                                                                    \
+    RT_INTERPOSE(hook_##name, name)
+
+OPEN_HOOK(fchmod, (int fd, mode_t mode), (fd, mode));
+OPEN_HOOK(fchown, (int fd, uid_t uid, gid_t gid), (fd, uid, gid));
+OPEN_HOOK(fchflags, (int fd, __uint32_t flags), (fd, flags));
+OPEN_HOOK(futimes, (int fd, const struct timeval *times), (fd, times));
+OPEN_HOOK(futimens, (int fd, const struct timespec times[2]), (fd, times));
+OPEN_HOOK(fsetattrlist, (int fd, void *list, void *in, size_t size, unsigned int options),
+          (fd, list, in, size, options));
+OPEN_HOOK(fsetxattr,
+          (int fd, const char *name, const void *value, size_t size, u_int32_t position,
+           int options),
+          (fd, name, value, size, position, options));
+OPEN_HOOK(fremovexattr, (int fd, const char *name, int options), (fd, name, options));
+/* fchmodx_np, acl_set_fd and acl_set_fd_np: every hook makes all programs start later. */
+OPEN_HOOK(fchmod_extended, (int fd, uid_t uid, gid_t gid, int mode, void *security),
+          (fd, uid, gid, mode, security));
+
+/* A socket with a name is a file. */
+int rt_hook_bind(int fd, const struct sockaddr *address, socklen_t length) {
+    const size_t at = offsetof(struct sockaddr_un, sun_path);
+    rt_change change = rt_before_change(RT_EXISTED_NO);
+    int rc = bind(fd, address, length), saved = errno, error = rc == -1 ? errno : 0;
+    /* Other errors can come before the kernel has looked at the address. */
+    bool looked = error == 0 || error == EADDRINUSE || error == EACCES || error == ENOENT ||
+                  error == ENOTDIR;
+    char *path = NULL;
+    if (rt_observing() && looked && length > at && address->sa_family == AF_UNIX) {
+        path = rt_buffer_take();
+    }
+    if (path) { /* does not have to end with a zero; the kernel accepts up to 255 bytes */
+        memcpy(path, (const char *)address + at, length - at);
+        path[length - at] = '\0';
+    }
+    errno = saved;
+    changed(change, RT_FILE_WRITE, AT_FDCWD, path, rc);
+    rt_buffer_give(path);
+    return rc;
+}
+RT_INTERPOSE(rt_hook_bind, bind);
+
 /* ---- The same, returning something else ---- */
 
 /* `n` is what the function returned, negative if it failed. */
@@ -627,7 +721,43 @@ static int hook_chdir(const char *path) {
 }
 RT_INTERPOSE(hook_chdir, chdir);
 
+/* ---- Loading ---- */
+
+/* What was loaded is reported by library.c, for all ways to load something. */
+static void report_not_loaded(const char *path, int mode) {
+    int saved = errno;
+    if (!rt_observing() || !path || mode & RTLD_NOLOAD) return;
+    if (path[0] == '@') {
+        rt_report_lost(RT_LOST_FILES); /* we do not know what that would have been */
+    } else {
+        report(RT_FILE_LOAD, AT_FDCWD, path, access(path, F_OK) == 0 ? ENOEXEC : errno);
+    }
+    errno = saved;
+}
+
+/*
+ * dlopen looks at who is calling, for @loader_path and @rpath. So it must not see us: we
+ * either pass on the caller, or leave before the call.
+ */
+static void *hook_dlopen(const char *path, int mode) {
+    if (!dlopen_from) __attribute__((musttail)) return dlopen(path, mode);
+    void *caller = ptrauth_strip(__builtin_return_address(0), ptrauth_key_return_address);
+    void *library = dlopen_from(path, mode, caller);
+    if (!library) report_not_loaded(path, mode);
+    return library;
+}
+RT_INTERPOSE(hook_dlopen, dlopen);
+
 /* ---- For the other files of the library ---- */
+
+void rt_report_open_for(uint64_t proc, uint64_t time_us, const char *path, int flags, int error,
+                        rt_existed existed) {
+    if (!rt_observing()) return;
+    if (is_write(flags)) emit_file(proc, RT_FILE_WRITE, path, error, existed, time_us);
+    if ((flags & O_ACCMODE) != O_WRONLY) {
+        emit_file(proc, RT_FILE_READ, path, error, RT_EXISTED_UNKNOWN, time_us);
+    }
+}
 
 void rt_report_probe(const char *path, int error) {
     report(RT_FILE_PROBE, AT_FDCWD, path, error);

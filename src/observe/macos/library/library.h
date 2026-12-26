@@ -17,6 +17,7 @@
 #include "runtell/event.h"
 
 #include <stdint.h>
+#include <sys/socket.h>
 
 #define RT_INTERPOSE(hook, original)                                                    \
     __attribute__((used, section("__DATA,__interpose"))) static const struct {          \
@@ -62,6 +63,7 @@ typedef struct rt_change {
 } rt_change;
 
 rt_change rt_before_change(rt_existed existed);
+rt_existed rt_look_before_open(int dir, const char *path, int flags);
 rt_change rt_before_open(int dir, const char *path, int flags);
 rt_change rt_before_rename(int to_dir, const char *to, unsigned flags);
 
@@ -72,7 +74,12 @@ void rt_report_listing(int fd);
 void rt_report_rename(rt_change change, int from_dir, const char *from, int to_dir,
                       const char *to, int error);
 
+/* A file that the system opens for a new program. The path is absolute. */
+void rt_report_open_for(uint64_t proc, uint64_t time_us, const char *path, int flags, int error,
+                        rt_existed existed);
+
 /* The same in processes.c: the hooks themselves, and the end of a child. */
+int rt_hook_bind(int fd, const struct sockaddr *address, socklen_t length);
 int rt_hook_execve(const char *path, char *const *argv, char *const *envp);
 void rt_hook_exit(int code) __attribute__((noreturn));
 void rt_report_waited(pid_t pid, int status);

@@ -198,6 +198,9 @@ static long hook_syscall(int number, ...) {
         return rt_hook_execve(text(a[0]), (char *const *)(uintptr_t)a[1],
                               (char *const *)(uintptr_t)a[2]);
     }
+    if (number == SYS_bind) {
+        return rt_hook_bind((int)a[0], (const struct sockaddr *)(uintptr_t)a[1], (socklen_t)a[2]);
+    }
     bool interesting =
         number >= 0 && (size_t)number < sizeof calls / sizeof *calls && calls[number].kind;
     if (interesting && calls[number].lost) {

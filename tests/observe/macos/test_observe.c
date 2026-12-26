@@ -417,7 +417,8 @@ static void test_copy(void) {
     expect_count(1, "1 write missing nodir/clone3.txt");
     expect_count(1, "1 write ok copy.txt (new)");
     expect_count(1, "1 write ok copy2.txt (new)");
-    expect_count(1, "1 write ok copy.txt (old)");
+    /* How often depends on the version of copyfile. */
+    if (!count_events("1 write ok copy.txt (old)")) fail("the second copy is missing");
     show_existed = false;
 }
 
@@ -540,7 +541,81 @@ static void test_load(void) {
     expect(FILES, "1 load ok BIN/plugin.so\n");
 }
 
+static void test_load_missing(void) {
+    RUN(actor, "load-missing");
+    expect(FILES | GAPS, "1 load missing nodir/x.so\n"
+                         "1 load error input.txt\n"
+                         "1 gap dropped files BIN/actor\n");
+}
+
+/* Every file is made and opened for reading. After that it is written once more, or twice. */
+static void test_descriptors(void) {
+    static const char *const names[] = {"fchmod",  "fchmodx",  "fchown",       "fchflags",
+                                        "futimes", "futimens", "fsetattrlist", "acl"};
+    char line[100];
+    show_existed = true;
+    RUN(actor, "descriptors");
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        snprintf(line, sizeof line, "1 write ok fd/%s (new)", names[i]);
+        expect_count(1, line);
+        snprintf(line, sizeof line, "1 write ok fd/%s (old)", names[i]);
+        expect_count(1, line);
+    }
+    expect_count(2, "1 write ok fd/xattr (old)");
+    expect_count(1, "1 write error fd/xattr");
+    expect_count(0, "1 write ok fd/written (old)");
+    expect(GAPS, "");
+    show_existed = false;
+}
+
+static void test_bind(void) {
+    show_existed = true;
+    RUN(actor, "bind");
+    expect(FILES | GAPS, "1 write ok socket (new)\n"
+                         "1 write error socket\n"
+                         "1 write ok socke (new)\n");
+    show_existed = false;
+}
+
 /* ---- Programs ---- */
+
+static void test_spawn_open(void) {
+    show_existed = true;
+    RUN(actor, "spawn-open");
+    expect(STARTS | FILES | GAPS,
+           "1 start 0 BIN/actor | BIN/actor spawn-open\n"
+           "2 start 1 dir/inner.sh | ./inner.sh x\n"
+           "2 read ok input.txt\n"
+           "2 write ok out (new)\n"
+           "2 write ok dir/both (new)\n"
+           "2 read ok dir/both\n"
+           "2 read ok dir/inner.sh\n"
+           "2 exit 8\n"
+           "1 delete ok dir/both\n"
+           "3 start 1 dir/inner.sh | ./inner.sh x\n"
+           "3 read ok input.txt\n"
+           "3 write ok out (old)\n"
+           "3 write ok dir/both (new)\n"
+           "3 read ok dir/both\n"
+           "3 read ok dir/inner.sh\n"
+           "3 exit 8\n"
+           "1 read ok input.txt\n"
+           "1 write ok out (old)\n"
+           "1 write error dir/both\n"
+           "1 read error dir/both\n"
+           "1 delete ok dir/both\n"
+           "1 read ok input.txt\n"
+           "1 write ok out (old)\n"
+           "1 write ok dir/both (new)\n"
+           "1 read ok dir/both\n"
+           "1 probe missing dir/nosuch\n"
+           "1 read missing nodir/x\n"
+           "4 start 1 BIN/actor | actor touch one\n"
+           "4 write ok one (new)\n"
+           "4 exit 0\n"
+           "1 exit 0\n");
+    show_existed = false;
+}
 
 static void test_spawn(void) {
     RUN(actor, "spawn");
@@ -1367,7 +1442,11 @@ static const struct {
     {"syscall", test_syscall},
     {"deep", test_deep},
     {"load", test_load},
+    {"load-missing", test_load_missing},
+    {"descriptors", test_descriptors},
+    {"bind", test_bind},
     {"spawn", test_spawn},
+    {"spawn-open", test_spawn_open},
     {"exec", test_exec},
     {"fork", test_fork},
     {"shell-functions", test_shell_functions},

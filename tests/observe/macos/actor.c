@@ -3,6 +3,7 @@
  * that a run under Runtell can be compared with one without.
  */
 #include <Availability.h>
+#include <arpa/inet.h>
 #include <copyfile.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -15,17 +16,21 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/acl.h>
 #include <sys/attr.h>
 #include <sys/clonefile.h>
 #include <sys/mount.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
 #include <time.h>
@@ -58,6 +63,21 @@ static int touch(const char *path) {
     if (fd < 0) return 1;
     close(fd);
     return 0;
+}
+
+static void wait_for(pid_t pid) {
+    int status = 0;
+    if (waitpid(pid, &status, 0) != pid) printf("waitpid failed\n");
+    else if (WIFSIGNALED(status)) printf("signal %d\n", WTERMSIG(status));
+    else printf("code %d\n", WEXITSTATUS(status));
+}
+
+static void spawn(const char *path, char **argv, char **env,
+                  const posix_spawn_file_actions_t *actions) {
+    pid_t pid;
+    int rc = posix_spawn(&pid, path, actions, NULL, argv, env);
+    printf("posix_spawn %d\n", rc);
+    if (rc == 0) wait_for(pid);
 }
 
 /* ---- Files ---- */
@@ -264,7 +284,102 @@ static int do_every_call(void) {
 
 static int do_load(const char *plugin) {
     void *p = dlopen(plugin, RTLD_NOW);
-    printf("dlopen %d\n", p != NULL);
+    int (*find_itself)(void) = p ? (int (*)(void))dlsym(p, "plugin_find_itself") : NULL;
+    printf("dlopen %d, finds itself %d\n", p != NULL, find_itself && find_itself());
+    return 0;
+}
+
+static void try_to_load(const char *path) {
+    errno = 0;
+    printf("%d %d ", dlopen(path, RTLD_NOW) != NULL, errno);
+    printf("%s\n", dlerror());
+}
+
+static int do_load_missing(void) {
+    try_to_load("nodir/x.so");
+    try_to_load("input.txt");
+    printf("%d\n", dlopen("dir/x.so", RTLD_NOW | RTLD_NOLOAD) != NULL); /* only a question */
+    try_to_load("@rpath/x.so");
+    printf("%d\n", dlopen(NULL, RTLD_NOW) != NULL);
+    return 0;
+}
+
+/* What can be changed although the file is only open for reading. */
+static int read_only(const char *name) {
+    touch(name);
+    return open(name, O_RDONLY);
+}
+
+static int do_descriptors(void) {
+    const struct timeval times[2] = {{1, 0}, {1, 0}};
+    const struct timespec exact[2] = {{1, 0}, {1, 0}};
+    struct attrlist list = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_FNDRINFO, 0, 0, 0, 0};
+    char info[32] = {0};
+    int pipes[2];
+    acl_t acl = acl_init(1);
+    filesec_t security = filesec_init();
+    mode_t mode = 0600;
+    filesec_set_property(security, FILESEC_MODE, &mode);
+    mkdir("fd", 0755);
+    TRY(fchmod(read_only("fd/fchmod"), 0600));
+    TRY(fchmodx_np(read_only("fd/fchmodx"), security));
+    TRY(fchown(read_only("fd/fchown"), (uid_t)-1, (gid_t)-1));
+    TRY(fchflags(read_only("fd/fchflags"), 0));
+    TRY(futimes(read_only("fd/futimes"), times));
+    TRY(futimens(read_only("fd/futimens"), exact));
+    TRY(fsetattrlist(read_only("fd/fsetattrlist"), &list, info, sizeof info, 0));
+    TRY(acl_set_fd(read_only("fd/acl"), acl));
+    int fd = read_only("fd/xattr");
+    TRY(fsetxattr(fd, "a", "b", 1, 0, 0));
+    TRY(fremovexattr(fd, "a", 0));
+    TRY(fremovexattr(fd, "a", 0));
+    /* Opening it said that it may change. */
+    fd = open("fd/written", O_RDWR | O_CREAT, 0600);
+    TRY(fchmod(fd, 0644));
+    TRY(fchmod(-1, 0644));
+    pipe(pipes);
+    TRY(fchmod(pipes[0], 0600));
+    return 0;
+}
+
+static int do_bind(void) {
+    struct sockaddr_un name = {.sun_family = AF_UNIX, .sun_path = "socket"};
+    struct sockaddr_in port = {.sin_family = AF_INET, .sin_addr = {htonl(INADDR_LOOPBACK)}};
+    const struct sockaddr *address = (const struct sockaddr *)&name;
+    /* The system does not need a zero at the end. */
+    socklen_t length = offsetof(struct sockaddr_un, sun_path) + 6;
+    memset(name.sun_path + 6, 'x', sizeof name.sun_path - 6);
+    TRY(bind(socket(AF_UNIX, SOCK_STREAM, 0), address, length));
+    TRY(bind(socket(AF_UNIX, SOCK_STREAM, 0), address, length));
+    TRY(syscall(SYS_bind, socket(AF_UNIX, SOCK_DGRAM, 0), address, length - 1));
+    TRY(bind(socket(AF_INET, SOCK_STREAM, 0), (const struct sockaddr *)&port, sizeof port));
+    TRY(bind(-1, address, length));
+    TRY(bind(socket(AF_UNIX, SOCK_STREAM, 0), NULL, length));
+    return 0;
+}
+
+/* The system opens these files for the new program. */
+static int do_spawn_open(void) {
+    char *plain[] = {"actor", "touch", "one", NULL}, *inner[] = {"./inner.sh", "x", NULL};
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, 0, "input.txt", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, 1, "out", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    posix_spawn_file_actions_addchdir_np(&actions, "dir");
+    posix_spawn_file_actions_addopen(&actions, 2, "both", O_RDWR | O_CREAT | O_EXCL, 0600);
+    spawn("./inner.sh", inner, environ, &actions);
+    unlink("dir/both");
+    spawn("./inner.sh", inner, environ, &actions); /* now there is something to replace */
+    spawn("./inner.sh", inner, environ, &actions); /* and now O_EXCL fails */
+    unlink("dir/both");
+    spawn("./nosuch", inner, environ, &actions); /* they are opened all the same */
+    posix_spawn_file_actions_destroy(&actions);
+
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, 0, "nodir/x", O_RDONLY, 0);
+    spawn(self, plain, environ, &actions);
+    posix_spawn_file_actions_destroy(&actions);
+    spawn(self, plain, environ, NULL);
     return 0;
 }
 
@@ -326,21 +441,6 @@ static int do_deep(void) {
 }
 
 /* ---- Programs ---- */
-
-static void wait_for(pid_t pid) {
-    int status = 0;
-    if (waitpid(pid, &status, 0) != pid) printf("waitpid failed\n");
-    else if (WIFSIGNALED(status)) printf("signal %d\n", WTERMSIG(status));
-    else printf("code %d\n", WEXITSTATUS(status));
-}
-
-static void spawn(const char *path, char **argv, char **env,
-                  const posix_spawn_file_actions_t *actions) {
-    pid_t pid;
-    int rc = posix_spawn(&pid, path, actions, NULL, argv, env);
-    printf("posix_spawn %d\n", rc);
-    if (rc == 0) wait_for(pid);
-}
 
 static int do_spawn(void) {
     char *plain[] = {"actor", "touch", "one", NULL};
@@ -816,6 +916,10 @@ int main(int argc, char **argv) {
     if (strcmp(what, "existed") == 0) return do_existed();
     if (strcmp(what, "every-call") == 0) return do_every_call();
     if (strcmp(what, "load") == 0) return do_load(argv[2]);
+    if (strcmp(what, "load-missing") == 0) return do_load_missing();
+    if (strcmp(what, "descriptors") == 0) return do_descriptors();
+    if (strcmp(what, "bind") == 0) return do_bind();
+    if (strcmp(what, "spawn-open") == 0) return do_spawn_open();
     if (strcmp(what, "spawn") == 0) return do_spawn();
     if (strcmp(what, "newer-calls") == 0) return do_newer_calls();
     if (strcmp(what, "never-ran") == 0) return do_never_ran();

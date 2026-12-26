@@ -49,27 +49,58 @@ static void report_plan(const rt_plan *plan, rt_start_kind kind, uint64_t proc, 
     }
 }
 
-/* ---- Directories that posix_spawn will change to ---- */
+/* ---- What posix_spawn will do before the program starts ---- */
 
 /*
- * Relative paths of programs count from there, and the system does not let us read
- * it back. Entries are found by the address of the caller's variable.
+ * It can change the directory, which relative paths count from, and open files. The system
+ * does not let us read that back. Entries are found by the address of the caller's variable.
  */
 #define TRACKED_ACTIONS 32
-static struct {
+#define TRACKED_OPENS 4 /* usually input, output and errors */
+
+typedef struct tracked_open {
+    int flags;
+    rt_existed existed;
+    char path[RT_PATH_SIZE]; /* absolute */
+} tracked_open;
+
+typedef struct tracked_actions {
     _Atomic(const void *) owner;
-    char directory[RT_PATH_SIZE];
-} tracked[TRACKED_ACTIONS];
+    char directory[RT_PATH_SIZE]; /* empty if it stays the same */
+    tracked_open opens[TRACKED_OPENS];
+    size_t open_count;
+} tracked_actions;
+
+static tracked_actions tracked[TRACKED_ACTIONS];
 static _Atomic(bool) tracking_failed;
 
-static char *tracked_directory(const void *owner) {
-    for (size_t i = 0; i < TRACKED_ACTIONS; i++) {
-        if (atomic_load(&tracked[i].owner) == owner) return tracked[i].directory;
+static tracked_actions *find_actions(const void *owner) {
+    for (size_t i = 0; owner && i < TRACKED_ACTIONS; i++) {
+        if (atomic_load(&tracked[i].owner) == owner) return &tracked[i];
     }
     return NULL;
 }
 
-static void forget_directory(const void *owner) {
+/* NULL if there is no room. */
+static tracked_actions *track_actions(const void *owner) {
+    tracked_actions *known = find_actions(owner);
+    for (size_t i = 0; !known && i < TRACKED_ACTIONS; i++) {
+        const void *expected = NULL;
+        if (atomic_compare_exchange_strong(&tracked[i].owner, &expected, owner)) {
+            known = &tracked[i];
+            known->directory[0] = '\0';
+            known->open_count = 0;
+        }
+    }
+    return known;
+}
+
+/* NULL if it stays the same. */
+static const char *directory_of(const tracked_actions *actions) {
+    return actions && actions->directory[0] ? actions->directory : NULL;
+}
+
+static void forget_actions(const void *owner) {
     for (size_t i = 0; i < TRACKED_ACTIONS; i++) {
         const void *expected = owner;
         atomic_compare_exchange_strong(&tracked[i].owner, &expected, NULL);
@@ -77,31 +108,24 @@ static void forget_directory(const void *owner) {
 }
 
 static void remember_directory(const void *owner, const char *path) {
-    char *known = tracked_directory(owner), *full = rt_buffer_take();
-    if (!full || !rt_absolute(known, path, full)) {
+    tracked_actions *actions = track_actions(owner);
+    char *full = rt_buffer_take();
+    if (actions && full && rt_absolute(directory_of(actions), path, full)) {
+        strlcpy(actions->directory, full, RT_PATH_SIZE);
+    } else {
         atomic_store(&tracking_failed, true);
-        rt_buffer_give(full);
-        return;
     }
-    for (size_t i = 0; !known && i < TRACKED_ACTIONS; i++) {
-        const void *expected = NULL;
-        if (atomic_compare_exchange_strong(&tracked[i].owner, &expected, owner)) {
-            known = tracked[i].directory;
-        }
-    }
-    if (known) strlcpy(known, full, RT_PATH_SIZE);
-    else atomic_store(&tracking_failed, true);
     rt_buffer_give(full);
 }
 
 static int hook_actions_init(posix_spawn_file_actions_t *actions) {
-    forget_directory(actions);
+    forget_actions(actions);
     return posix_spawn_file_actions_init(actions);
 }
 RT_INTERPOSE(hook_actions_init, posix_spawn_file_actions_init);
 
 static int hook_actions_destroy(posix_spawn_file_actions_t *actions) {
-    forget_directory(actions);
+    forget_actions(actions);
     return posix_spawn_file_actions_destroy(actions);
 }
 RT_INTERPOSE(hook_actions_destroy, posix_spawn_file_actions_destroy);
@@ -146,6 +170,56 @@ static int hook_addfchdir(posix_spawn_file_actions_t *actions, int fd) {
 }
 RT_INTERPOSE(hook_addfchdir, posix_spawn_file_actions_addfchdir);
 #endif
+
+static int hook_addopen(posix_spawn_file_actions_t *actions, int fd, const char *path,
+                        int flags, mode_t mode) {
+    int rc = posix_spawn_file_actions_addopen(actions, fd, path, flags, mode), saved = errno;
+    if (rc != 0 || !rt_observing()) return rc;
+    tracked_actions *known = track_actions(actions);
+    tracked_open *next = known && known->open_count < TRACKED_OPENS
+                             ? &known->opens[known->open_count] : NULL;
+    if (next && rt_absolute(directory_of(known), path, next->path)) {
+        next->flags = flags;
+        known->open_count++;
+    } else {
+        rt_report_lost(RT_LOST_FILES);
+    }
+    errno = saved;
+    return rc;
+}
+RT_INTERPOSE(hook_addopen, posix_spawn_file_actions_addopen);
+
+static void look_before_opens(tracked_actions *actions) {
+    for (size_t i = 0; actions && i < actions->open_count; i++) {
+        tracked_open *o = &actions->opens[i];
+        o->existed = rt_look_before_open(AT_FDCWD, o->path, o->flags);
+    }
+}
+
+/* Whether this one is the reason that the program could not be started. */
+static bool open_has_failed(const tracked_open *o, int error) {
+    static const int wanted[] = {R_OK, W_OK, R_OK | W_OK, F_OK};
+    if (error == EEXIST) return o->flags & O_CREAT && o->flags & O_EXCL;
+    return access(o->path, wanted[o->flags & O_ACCMODE]) != 0;
+}
+
+/*
+ * `error` is what posix_spawn returned. If it failed, nobody but us can have opened the
+ * files. They come before the program, in order, up to the first that fails. Returns true
+ * if there is one.
+ */
+static bool report_opens(const tracked_actions *actions, uint64_t proc, uint64_t time_us,
+                         int error) {
+    int saved = errno;
+    bool failed = false;
+    for (size_t i = 0; actions && !failed && i < actions->open_count; i++) {
+        const tracked_open *o = &actions->opens[i];
+        failed = error && open_has_failed(o, error);
+        rt_report_open_for(proc, time_us, o->path, o->flags, failed ? error : 0, o->existed);
+    }
+    errno = saved;
+    return failed;
+}
 
 /* ---- Starting ---- */
 
@@ -242,17 +316,21 @@ static int hook_posix_spawn(pid_t *pid, const char *path,
                             char *const *envp) {
     rt_scratch memory;
     rt_plan plan;
-    const char *directory = actions ? tracked_directory(actions) : NULL;
+    tracked_actions *known = find_actions(actions);
+    const char *directory = directory_of(known);
     bool blindly = actions && path && path[0] != '/' && atomic_load(&tracking_failed);
     if (blindly) rt_report_lost(LOST_ALL);
+    look_before_opens(known);
     if (blindly || !make_plan(&memory, directory, path, argv, envp, &plan)) {
         int error = posix_spawn(pid, path, actions, attributes, argv, envp);
-        if (error != 0) report_not_started(directory, path, error);
+        bool opened = !report_opens(known, 0, 0, error);
+        if (error != 0 && opened) report_not_started(directory, path, error);
         return error;
     }
     bool exec = replaces_itself(attributes);
     uint64_t before = rt_clock_us(); /* the child may report before we get to it */
     pid_t child = 0;
+    if (exec) report_opens(known, 0, 0, 0);
     if (exec) report_exec(&plan, argv);
     int rc = posix_spawn(&child, plan.path, actions, attributes, plan.argv, plan.envp);
     if (rc != 0 && plan.changed) {
@@ -266,10 +344,12 @@ static int hook_posix_spawn(pid_t *pid, const char *path,
     } else if (rc == 0) {
         report_plan(&plan, RT_START_SPAWN, (uint64_t)child, (uint64_t)getpid(), before,
                     (const char *const *)argv);
+        report_opens(known, (uint64_t)child, before, 0);
         if (pid) *pid = child;
     }
     rt_scratch_close(&memory);
-    if (rc != 0) report_not_started(directory, path, rc);
+    bool opened = rc == 0 || exec || !report_opens(known, 0, 0, rc);
+    if (rc != 0 && opened) report_not_started(directory, path, rc);
     return rc;
 }
 RT_INTERPOSE(hook_posix_spawn, posix_spawn);
