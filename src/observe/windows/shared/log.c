@@ -19,6 +19,7 @@
 
 static wchar_t session_dir[RT_SESSION_MAX];
 static void *volatile current;
+static volatile LONG *creating; /* in the first segment, see rt_log_creating */
 static volatile LONG segment_count;
 static volatile LONG switching; /* a thread is creating the next segment */
 static volatile LONG closed;    /* there will be no next segment */
@@ -102,6 +103,7 @@ bool rt_log_start(const wchar_t *session, HANDLE section) {
     memcpy(session_dir, session, (length + 1) * sizeof(wchar_t));
     segment_count = 1;
     switching = closed = 0;
+    creating = (volatile LONG *)base + 1;
     current = base;
     return true;
 }
@@ -176,6 +178,10 @@ void rt_log_event(const rt_event *event) {
     for (int attempt = 0; attempt < 3 && !rt_segment_append(segment, event); attempt++) {
         segment = replace(segment);
     }
+}
+
+void rt_log_creating(LONG change) {
+    InterlockedExchangeAdd(creating, change);
 }
 
 void rt_log_gap(rt_gap_reason reason, unsigned lost) {

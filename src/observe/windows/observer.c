@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <tlhelp32.h>
 
 #ifdef _WIN64
 #define OUR_LIBRARY L"\\" L"runtell64.dll"
@@ -265,7 +266,7 @@ static rt_status start(run *r, const rt_run_options *options, const rt_command *
     }
     r->root.pid = info.dwProcessId;
     r->root.handle = info.hProcess;
-    rt_child_adopt(info.hProcess, info.dwProcessId, 0, &r->payload, r->inject);
+    rt_child_adopt(info.hProcess, info.dwProcessId, 0, false, &r->payload, r->inject);
     if (!r->port || !RegisterWaitForSingleObject(&r->wait, info.hProcess, on_ended, r, INFINITE,
                                                  WT_EXECUTEONLYONCE)) {
         r->wait = NULL;
@@ -287,20 +288,46 @@ static void report_exit(const process *p, uint64_t time) {
     rt_log_event(&e);
 }
 
-static void shrink(const wchar_t *path) {
-    uint32_t used = 0;
+/* ---- What a process has left ---- */
+
+/* `head` gets the first two words. */
+static void shrink(const wchar_t *path, uint32_t head[2]) {
     DWORD n = 0;
     HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                               OPEN_EXISTING, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) return;
-    if (ReadFile(file, &used, sizeof used, &n, NULL) && n == sizeof used &&
-        used < RT_SEGMENT_SIZE) {
+    if (!ReadFile(file, head, 2 * sizeof *head, &n, NULL) || n != 2 * sizeof *head) {
+        head[0] = head[1] = 0;
+    } else if (head[0] < RT_SEGMENT_SIZE) {
         FILE_END_OF_FILE_INFO end;
-        end.EndOfFile.QuadPart = used ? used : sizeof used; /* report_unseen looks at it */
+        end.EndOfFile.QuadPart = head[0] ? head[0] : sizeof *head; /* report_unseen looks at it */
         SetFileInformationByHandle(file, FileEndOfFileInfo, &end, sizeof end);
     }
     CloseHandle(file);
+}
+
+/*
+ * The path of the next segment of a process, to be freed, or NULL after the last one. Start
+ * with `search` = NULL.
+ */
+static wchar_t *next_segment(const run *r, HANDLE *search, wchar_t kind, DWORD pid) {
+    WIN32_FIND_DATAW found;
+    wchar_t name[MAX_PATH + 1] = L"\\", *path;
+    if (!*search) {
+        swprintf(name + 1, MAX_PATH, L"%lc%lx-*.ev", kind, pid);
+        path = join(r->session, name);
+        *search = path ? FindFirstFileW(path, &found) : INVALID_HANDLE_VALUE;
+        free(path);
+        if (*search == INVALID_HANDLE_VALUE) return NULL;
+    } else if (!FindNextFileW(*search, &found)) {
+        FindClose(*search);
+        return NULL;
+    }
+    wcscpy(name + 1, found.cFileName);
+    path = join(r->session, name);
+    if (!path) FindClose(*search);
+    return path;
 }
 
 /*
@@ -309,43 +336,118 @@ static void shrink(const wchar_t *path) {
  * writing to one could crash the program or lose events without a word.
  *
  * Windows refuses to shrink a file that some process, such as a clone, still has mapped.
+ *
+ * Returns how many processes this one was creating when it ended, see rt_log_creating.
  */
-static void shrink_segments(const run *r, DWORD pid) {
-    static const wchar_t kinds[] = {RT_SEGMENT_FIRST, RT_SEGMENT_MORE};
+static uint32_t shrink_segments(const run *r, DWORD pid) {
+    static const wchar_t kinds[] = {RT_SEGMENT_FIRST, RT_SEGMENT_HELD, RT_SEGMENT_MORE};
+    uint32_t creating = 0;
     for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
-        wchar_t name[MAX_PATH + 1];
-        WIN32_FIND_DATAW found;
-        swprintf(name, MAX_PATH, L"\\%lc%lx-*.ev", kinds[i], pid);
-        wchar_t *path = join(r->session, name);
-        HANDLE search = path ? FindFirstFileW(path, &found) : INVALID_HANDLE_VALUE;
-        free(path);
-        if (search == INVALID_HANDLE_VALUE) continue;
-        do {
-            wcscpy(name + 1, found.cFileName);
-            path = join(r->session, name);
-            if (path) shrink(path);
+        HANDLE search = NULL;
+        wchar_t *path;
+        while ((path = next_segment(r, &search, kinds[i], pid)) != NULL) {
+            uint32_t head[2] = {0, 0};
+            shrink(path, head);
             free(path);
-        } while (FindNextFileW(search, &found));
-        FindClose(search);
+            if (kinds[i] != RT_SEGMENT_MORE) creating += head[1];
+        }
+    }
+    return creating;
+}
+
+/* If the segment has its full size, it is not one of an earlier process with the same id. */
+static bool has_segment(const run *r, wchar_t kind, DWORD pid) {
+    HANDLE search = NULL;
+    wchar_t *path;
+    bool full = false;
+    while ((path = next_segment(r, &search, kind, pid)) != NULL) {
+        WIN32_FILE_ATTRIBUTE_DATA info;
+        full = full || (GetFileAttributesExW(path, GetFileExInfoStandard, &info) &&
+                        info.nFileSizeLow == RT_SEGMENT_SIZE);
+        free(path);
+    }
+    return full;
+}
+
+/* From now on Runtell waits for the end of this process, if it does not do so already. */
+static void watch(run *r, DWORD pid) {
+    if (find_process(&r->running, pid) < r->running.count) return;
+    HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+    if (handle && !add_process(&r->running, pid, handle)) {
+        CloseHandle(handle);
+        rt_log_gap(RT_GAP_DROPPED, RT_LOST_CHILDREN);
     }
 }
+
+/* The first thing that a new process does is to make a list of its libraries. */
+static bool has_never_run(HANDLE process) {
+    PROCESS_BASIC_INFORMATION basic;
+    PEB peb;
+    return NT_SUCCESS(rt_nt.query_process(process, ProcessBasicInformation, &basic, sizeof basic,
+                                          NULL)) &&
+           ReadProcessMemory(process, basic.PebBaseAddress, &peb, sizeof peb, NULL) && !peb.Ldr;
+}
+
+/* `all` has the threads of all processes. */
+static void let_go(HANDLE all, DWORD pid) {
+    THREADENTRY32 thread;
+    thread.dwSize = sizeof thread;
+    for (BOOL more = Thread32First(all, &thread); more; more = Thread32Next(all, &thread)) {
+        if (thread.th32OwnerProcessID != pid) continue;
+        HANDLE handle = OpenThread(THREAD_SUSPEND_RESUME, FALSE, thread.th32ThreadID);
+        if (!handle) continue;
+        ResumeThread(handle);
+        CloseHandle(handle);
+    }
+}
+
+/*
+ * Our library creates processes suspended. If `parent` was ended before it could let go of
+ * one, that would never run, and would keep open everything it has inherited, such as a pipe
+ * that somebody reads. So do what the library was about to do. A process that the program
+ * itself wanted to be suspended stays so.
+ */
+static void adopt_orphans(run *r, DWORD parent) {
+    PROCESSENTRY32W child;
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS | TH32CS_SNAPTHREAD, 0);
+    if (all == INVALID_HANDLE_VALUE) return;
+    child.dwSize = sizeof child;
+    for (BOOL more = Process32FirstW(all, &child); more; more = Process32NextW(all, &child)) {
+        DWORD pid = child.th32ProcessID;
+        if (child.th32ParentProcessID != parent) continue;
+        HANDLE process = OpenProcess(PROCESS_ALL_ACCESS, FALSE, pid);
+        if (!process) continue;
+        if (has_never_run(process) && !has_segment(r, RT_SEGMENT_HELD, pid)) {
+            if (!has_segment(r, RT_SEGMENT_FIRST, pid)) {
+                rt_child_adopt(process, pid, parent, false, &r->payload, r->inject);
+            }
+            watch(r, pid);
+            let_go(all, pid);
+        }
+        CloseHandle(process);
+    }
+    CloseHandle(all);
+}
+
+/* Must be called before another process can get this id. */
+static void clean_up_after(run *r, DWORD pid) {
+    if (shrink_segments(r, pid)) adopt_orphans(r, pid);
+}
+
+/* ---- Waiting ---- */
 
 static void on_job_message(run *r, DWORD message, DWORD pid) {
     uint64_t time = rt_log_now();
     if (pid == r->root.pid) return;
     if (message == JOB_OBJECT_MSG_NEW_PROCESS) {
-        HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
-        if (handle && !add_process(&r->running, pid, handle)) {
-            CloseHandle(handle);
-            rt_log_gap(RT_GAP_DROPPED, RT_LOST_CHILDREN);
-        }
+        watch(r, pid);
     } else if (message == JOB_OBJECT_MSG_EXIT_PROCESS ||
                message == JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS) {
         size_t i = find_process(&r->running, pid);
         if (i == r->running.count) return;
         WaitForSingleObject(r->running.items[i].handle, 1000); /* it is about to end */
         report_exit(&r->running.items[i], time);
-        shrink_segments(r, pid); /* before another process can get this id */
+        clean_up_after(r, pid);
         remove_process(&r->running, i);
     }
 }
@@ -365,6 +467,7 @@ static uint64_t wait_for_command(run *r) {
         if (!GetQueuedCompletionStatus(r->port, &message, &key, &detail, patience)) break;
         if (key == KEY_ENDED) {
             end = rt_log_now();
+            clean_up_after(r, r->root.pid);
             deadline = GetTickCount64() + PATIENCE;
         } else {
             on_job_message(r, message, (DWORD)(uintptr_t)detail);
@@ -409,13 +512,14 @@ static void report_running(const run *r, uint64_t time) {
 /* The first segment of a process is empty only if our library did not start in it. */
 static void report_unseen(const run *r) {
     WIN32_FIND_DATAW found;
-    wchar_t *pattern = join(r->session, L"\\p*.ev");
+    wchar_t *pattern = join(r->session, L"\\*.ev");
     HANDLE search = pattern ? FindFirstFileW(pattern, &found) : INVALID_HANDLE_VALUE;
     free(pattern);
     if (search == INVALID_HANDLE_VALUE) return;
     do {
         wchar_t name[MAX_PATH + 1] = L"\\", *rest;
         uint32_t used = 1;
+        if (found.cFileName[0] == RT_SEGMENT_MORE) continue;
         wcscat(name, found.cFileName);
         wchar_t *path = join(r->session, name);
         FILE *f = path ? _wfopen(path, L"rbN") : NULL;
@@ -470,7 +574,9 @@ static void pass(void *context, const rt_event *event) {
         DWORD pid = (DWORD)event->proc;
         size_t i = find_process(&f->known, pid);
         bool known = i < f->known.count;
-        if (event->type == RT_EVENT_PROCESS && !known && !add_process(&f->known, pid, NULL)) {
+        /* By its parent and then, because that was ended, by us. */
+        if (event->type == RT_EVENT_PROCESS && known) return;
+        if (event->type == RT_EVENT_PROCESS && !add_process(&f->known, pid, NULL)) {
             rt_event gap; /* its end will be missing */
             memset(&gap, 0, sizeof gap);
             gap.type = RT_EVENT_GAP;

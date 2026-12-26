@@ -32,29 +32,43 @@ static BOOL(WINAPI *create_with_logon)(const wchar_t *user, const wchar_t *domai
 
 volatile LONG rt_processes_created;
 
-/* `process` is suspended. */
-static void adopt(HANDLE process) {
+/*
+ * New processes are created suspended, so that our library gets into them first. `held` means
+ * that the program wants that itself, so we do not have to let go of the process.
+ */
+static void *begin(bool held) {
+    if (!held) rt_log_creating(1);
+    return rt_thread_enter(RT_CREATING);
+}
+
+static void adopt(HANDLE process, bool held) {
     DWORD pid = GetProcessId(process);
-    if (rt_log_over()) return;
     if (!pid) {
         rt_log_gap(RT_GAP_INJECT, RT_LOST_CHILDREN);
         return;
     }
     void *old = rt_thread_enter(RT_QUIET);
-    rt_child_adopt(process, pid, GetCurrentProcessId(), &rt_settings, rt_inject);
+    rt_child_adopt(process, pid, GetCurrentProcessId(), held, &rt_settings, rt_inject);
     rt_thread_leave(old);
 }
 
-/* The original has been called with CREATE_SUSPENDED added to `flags`. */
-static BOOL finish(BOOL ok, DWORD flags, const PROCESS_INFORMATION *info) {
+/* `old` is from begin. */
+static BOOL finish(BOOL ok, void *old, bool held, const PROCESS_INFORMATION *info) {
+    DWORD error = GetLastError();
+    rt_thread_leave(old);
     if (ok) {
-        DWORD error = GetLastError();
         InterlockedIncrement(&rt_processes_created);
-        adopt(info->hProcess);
-        if (!(flags & CREATE_SUSPENDED)) ResumeThread(info->hThread);
-        SetLastError(error);
+        adopt(info->hProcess, held);
+        if (!held) ResumeThread(info->hThread);
     }
+    if (!held) rt_log_creating(-1);
+    SetLastError(error);
     return ok;
+}
+
+/* Without Runtell there is nobody to report to, nor to let go of a process if we cannot. */
+static bool on_our_own(void) {
+    return rt_quiet() || rt_log_over();
 }
 
 static BOOL WINAPI on_create_process(HANDLE token, const wchar_t *program, wchar_t *line,
@@ -63,16 +77,16 @@ static BOOL WINAPI on_create_process(HANDLE token, const wchar_t *program, wchar
                                      DWORD flags, void *environment, const wchar_t *directory,
                                      STARTUPINFOW *startup, PROCESS_INFORMATION *info,
                                      HANDLE *new_token) {
-    if (rt_quiet() || !info) {
+    if (!info || on_our_own()) {
         return create_process(token, program, line, process_security, thread_security, inherit,
                               flags, environment, directory, startup, info, new_token);
     }
-    void *old = rt_thread_enter(RT_CREATING);
+    bool held = (flags & CREATE_SUSPENDED) != 0;
+    void *old = begin(held);
     BOOL ok = create_process(token, program, line, process_security, thread_security, inherit,
                              flags | CREATE_SUSPENDED, environment, directory, startup, info,
                              new_token);
-    rt_thread_leave(old);
-    return finish(ok, flags, info);
+    return finish(ok, old, held, info);
 }
 
 /* These two ask a service to create the process, so the function above is not called. */
@@ -80,15 +94,15 @@ static BOOL WINAPI on_create_with_token(HANDLE token, DWORD logon, const wchar_t
                                         wchar_t *line, DWORD flags, void *environment,
                                         const wchar_t *directory, STARTUPINFOW *startup,
                                         PROCESS_INFORMATION *info) {
-    if (rt_quiet() || !info) {
+    if (!info || on_our_own()) {
         return create_with_token(token, logon, program, line, flags, environment, directory,
                                  startup, info);
     }
-    void *old = rt_thread_enter(RT_CREATING);
+    bool held = (flags & CREATE_SUSPENDED) != 0;
+    void *old = begin(held);
     BOOL ok = create_with_token(token, logon, program, line, flags | CREATE_SUSPENDED, environment,
                                 directory, startup, info);
-    rt_thread_leave(old);
-    return finish(ok, flags, info);
+    return finish(ok, old, held, info);
 }
 
 static BOOL WINAPI on_create_with_logon(const wchar_t *user, const wchar_t *domain,
@@ -96,15 +110,15 @@ static BOOL WINAPI on_create_with_logon(const wchar_t *user, const wchar_t *doma
                                         const wchar_t *program, wchar_t *line, DWORD flags,
                                         void *environment, const wchar_t *directory,
                                         STARTUPINFOW *startup, PROCESS_INFORMATION *info) {
-    if (rt_quiet() || !info) {
+    if (!info || on_our_own()) {
         return create_with_logon(user, domain, password, logon, program, line, flags, environment,
                                  directory, startup, info);
     }
-    void *old = rt_thread_enter(RT_CREATING);
+    bool held = (flags & CREATE_SUSPENDED) != 0;
+    void *old = begin(held);
     BOOL ok = create_with_logon(user, domain, password, logon, program, line,
                                 flags | CREATE_SUSPENDED, environment, directory, startup, info);
-    rt_thread_leave(old);
-    return finish(ok, flags, info);
+    return finish(ok, old, held, info);
 }
 
 /* For programs that go around CreateProcess. */
@@ -114,22 +128,30 @@ static NTSTATUS NTAPI on_create_user_process(HANDLE *process, HANDLE *thread,
                                              OBJECT_ATTRIBUTES *thread_name, ULONG process_flags,
                                              ULONG thread_flags, void *parameters,
                                              void *create_info, void *attributes) {
-    bool ours = !rt_thread_is(RT_QUIET | RT_CREATING);
-    ULONG added = ours ? RT_THREAD_CREATE_SUSPENDED : 0;
+    if (rt_thread_is(RT_QUIET | RT_CREATING) || rt_log_over()) {
+        return rt_nt.create_user_process(process, thread, process_access, thread_access,
+                                         process_name, thread_name, process_flags, thread_flags,
+                                         parameters, create_info, attributes);
+    }
+    bool held = (thread_flags & RT_THREAD_CREATE_SUSPENDED) != 0;
+    if (!held) rt_log_creating(1);
     NTSTATUS status = rt_nt.create_user_process(
         process, thread, process_access, thread_access, process_name, thread_name, process_flags,
-        thread_flags | added, parameters, create_info, attributes);
-    /* STATUS_PROCESS_CLONED: this is the copy of a process that was just cloned. */
-    if (!ours || !NT_SUCCESS(status) || status == STATUS_PROCESS_CLONED) return status;
+        thread_flags | RT_THREAD_CREATE_SUSPENDED, parameters, create_info, attributes);
+    /* This is the copy of a process that was just cloned. The original counts for itself. */
+    if (status == STATUS_PROCESS_CLONED) return status;
     DWORD error = GetLastError();
-    InterlockedIncrement(&rt_processes_created);
-    if (parameters) {
-        adopt(*process);
-    } else {
-        /* A clone has our library and its hooks already. */
-        rt_child_report(*process, GetProcessId(*process), GetCurrentProcessId());
+    if (NT_SUCCESS(status)) {
+        InterlockedIncrement(&rt_processes_created);
+        if (parameters) {
+            adopt(*process, held);
+        } else {
+            /* A clone has our library and its hooks already. */
+            rt_child_report(*process, GetProcessId(*process), GetCurrentProcessId());
+        }
+        if (!held) ResumeThread(*thread);
     }
-    if (!(thread_flags & RT_THREAD_CREATE_SUSPENDED)) ResumeThread(*thread);
+    if (!held) rt_log_creating(-1);
     SetLastError(error);
     return status;
 }

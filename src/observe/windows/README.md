@@ -25,6 +25,10 @@ runs, then the unused part is given back.
 All processes are in a job object. Through it Windows tells Runtell how each one ended,
 even if it crashed or was killed.
 
+A new process is suspended until the library is in it. If the program that started it ends
+in that moment, Runtell does the rest and lets the process go. One that its program wanted to
+be suspended stays so.
+
 | File | What it does |
 | --- | --- |
 | `observer.c` | Runtell's side: starts the command, waits, puts the events together |
@@ -105,6 +109,8 @@ These are not seen, and **no gap says so**:
 - What happens before the library starts: the program file and the libraries it needs are
   reported as loaded, but not in which places Windows looked for them.
 - A nested Runtell has not been tried.
+- A 32-bit Runtell cannot look into 64-bit programs. If the parent of one ends just when it
+  creates it, the new process stays suspended.
 
 These lead to a gap that could be avoided:
 

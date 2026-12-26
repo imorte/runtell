@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <tlhelp32.h>
 
 #define COUNT(a) (sizeof(a) / sizeof *(a))
 #define MOST_ARGUMENTS 32
@@ -702,6 +703,115 @@ static void test_processes(void) {
     if (failures != before) dump(&o, 100);
     free(plain);
     release(&o);
+}
+
+/* ---- Programs that end while they start others ---- */
+
+static int processes_called(const wchar_t *name, bool end) {
+    PROCESSENTRY32W entry;
+    int n = 0;
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (all == INVALID_HANDLE_VALUE) die("snapshot");
+    entry.dwSize = sizeof entry;
+    for (BOOL more = Process32FirstW(all, &entry); more; more = Process32NextW(all, &entry)) {
+        if (_wcsicmp(entry.szExeFile, name) != 0) continue;
+        n++;
+        HANDLE process = end ? OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID) : NULL;
+        if (process) TerminateProcess(process, 1);
+        if (process) CloseHandle(process);
+    }
+    CloseHandle(all);
+    return n;
+}
+
+/* How many are still there after a while. They would only need a moment. */
+static int left_behind(const wchar_t *name, int expected) {
+    int n = processes_called(name, false);
+    for (int i = 0; i < 100 && n > expected; i++) {
+        Sleep(50);
+        n = processes_called(name, false);
+    }
+    processes_called(name, true);
+    return n;
+}
+
+/* Processes of which neither the end is known nor that they went on. */
+static size_t count_forgotten(const outcome *o) {
+    size_t n = 0;
+    for (size_t i = 0; i < o->record.count; i++) {
+        if (o->record.events[i].type != RT_EVENT_PROCESS) continue;
+        bool known = false;
+        for (size_t k = i + 1; k < o->record.count && !known; k++) {
+            const rt_event *e = &o->record.events[k];
+            known = e->proc == o->record.events[i].proc &&
+                    (e->type == RT_EVENT_EXIT ||
+                     (e->type == RT_EVENT_GAP && e->u.gap.reason == RT_GAP_RUNNING));
+        }
+        n += !known;
+    }
+    return n;
+}
+
+/*
+ * Runtell keeps every new process suspended for a moment. If its parent ends just then, it
+ * must run all the same. That is a matter of luck, so try it often and compare.
+ */
+static void test_orphans(void) {
+    static const wchar_t name[] = L"left64.exe";
+    static const struct {
+        const wchar_t *threads, *how; /* how the parent ends */
+        bool wow64;
+    } each[] = {{L"4", L"exit", false}, {L"4", L"kill", false}, {L"1", L"exit", false},
+                {L"1", L"terminate", false}, {L"4", L"kill", true}};
+    const int rounds = 8;
+    wchar_t child[MAX_PATH];
+    wcscpy(child, in_home(name));
+    if (!CopyFileW(probe64, child, FALSE)) die("copy");
+    for (size_t i = 0; i < COUNT(each); i++) {
+        const wchar_t *probe = each[i].wow64 ? probe32 : probe64;
+        int left[2], before = failures;
+        size_t forgotten = 0, seen = 0;
+        if (GetFileAttributesW(probe) == INVALID_FILE_ATTRIBUTES) continue;
+        for (int with = 0; with < 2; with++) {
+            for (int round = 0; round < rounds; round++) {
+                wchar_t ms[20], line[2000];
+                bool kill = wcscmp(each[i].how, L"kill") == 0;
+                swprintf(ms, 20, L"%d", 40 + 5 * round);
+                const wchar_t *killed[] = {probe64, L"kill-after", ms, probe, L"spawner",
+                                           each[i].threads, L"10000", L"wait", child, NULL};
+                const wchar_t *ending[] = {probe, L"spawner", each[i].threads, ms, each[i].how,
+                                           child, NULL};
+                const wchar_t *const *argv = kill ? killed : ending;
+                if (!with) {
+                    quote_all(line, argv);
+                    CHECK(run_line(line, L"plain.txt", NULL, NULL) == (kill ? 0u : 7u));
+                    continue;
+                }
+                outcome o = run_as(NULL, argv);
+                CHECK(o.tool_code == 0 && o.record.code == (kill ? 0 : 7));
+                forgotten += count_forgotten(&o);
+                seen += count_type(&o, RT_EVENT_PROCESS);
+                if (failures != before && round < 2) dump(&o, 50);
+                release(&o);
+            }
+            left[with] = left_behind(name, 0);
+        }
+        printf("%ls threads, %ls%ls: %d left without Runtell, %d with it; %zu processes seen, "
+               "the end of %zu unknown\n",
+               each[i].threads, each[i].how, each[i].wow64 ? L", 32-bit" : L"", left[0], left[1],
+               seen, forgotten);
+        CHECK(left[1] <= left[0]);
+        CHECK(forgotten == 0);
+    }
+
+    /* A process that the program itself wants to be suspended stays so. */
+    for (int round = 0; round < 5; round++) {
+        outcome o = RUN(probe64, L"spawner", L"4", L"60", L"terminate", child, L"held");
+        CHECK(o.tool_code == 0 && o.record.code == 7);
+        release(&o);
+        CHECK(left_behind(name, 1) == 1);
+        CHECK(GetFileAttributesW(in_home(L"held.txt")) == INVALID_FILE_ATTRIBUTES);
+    }
 }
 
 /* A 32-bit program does everything the 64-bit one does, and each can start the other. */
@@ -1709,6 +1819,7 @@ int wmain(int argc, wchar_t **argv) {
         {L"library", test_library},
         {L"lookup", test_lookup},
         {L"names", test_names},
+        {L"orphans", test_orphans},
         {L"policies", test_policies},
         {L"processes", test_processes},
         {L"real", test_real},

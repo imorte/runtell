@@ -10,6 +10,7 @@
 #include <objbase.h>
 #include <process.h>
 #include <shellapi.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -464,6 +465,54 @@ static int spawn_many(wchar_t *self, int count) {
     return 0;
 }
 
+static wchar_t *spawner_child; /* the program that the threads start again and again */
+
+static BOOL start_child(const wchar_t *arguments, DWORD flags) {
+    STARTUPINFOW startup = {sizeof startup};
+    PROCESS_INFORMATION info;
+    wchar_t line[1000];
+    swprintf(line, 1000, L"\"%ls\" %ls", spawner_child, arguments);
+    if (!CreateProcessW(NULL, line, NULL, NULL, FALSE, flags, NULL, NULL, &startup, &info)) {
+        return FALSE;
+    }
+    CloseHandle(info.hProcess);
+    CloseHandle(info.hThread);
+    return TRUE;
+}
+
+static unsigned __stdcall keep_starting(void *unused) {
+    (void)unused;
+    while (start_child(L"exit 0", 0)) {
+    }
+    return 0;
+}
+
+/*
+ * Ends while its threads are starting programs. With `held` there is also one that it wants to
+ * be suspended.
+ */
+static int spawner(int threads, int ms, const wchar_t *how, bool held) {
+    if (held && !start_child(L"create held.txt", CREATE_SUSPENDED)) return 1;
+    for (int i = 0; i < threads; i++) _beginthreadex(NULL, 0, keep_starting, NULL, 0, NULL);
+    Sleep(ms);
+    if (wcscmp(how, L"exit") == 0) ExitProcess(7);
+    if (wcscmp(how, L"terminate") == 0) TerminateProcess(GetCurrentProcess(), 7);
+    Sleep(10000);
+    return 1;
+}
+
+/* Starts a program and kills it. */
+static int kill_after(int ms) {
+    STARTUPINFOW startup = {sizeof startup};
+    PROCESS_INFORMATION info;
+    if (!CreateProcessW(NULL, rest_of_line(3), NULL, NULL, FALSE, 0, NULL, NULL, &startup, &info)) {
+        return 1;
+    }
+    Sleep(ms);
+    TerminateProcess(info.hProcess, 9);
+    return finish(TRUE, &info);
+}
+
 /* Leaves a process behind, as something that starts a daemon does. */
 static int leave(wchar_t *self, const wchar_t *rounds) {
     STARTUPINFOW startup = {sizeof startup};
@@ -592,6 +641,11 @@ int wmain(int argc, wchar_t **argv) {
         return spawn_with_policy(wcstoull(argv[2], NULL, 0), wcstoull(argv[3], NULL, 0),
                                  rest_of_line(4));
     }
+    if (wcscmp(action, L"spawner") == 0 && argc > 5) {
+        spawner_child = argv[5];
+        return spawner(_wtoi(argv[2]), _wtoi(argv[3]), argv[4], argc > 6);
+    }
+    if (wcscmp(action, L"kill-after") == 0 && argc > 3) return kill_after(_wtoi(argv[2]));
     if (wcscmp(action, L"spawn-elevated") == 0) return spawn_elevated(argv[0]);
     if (wcscmp(action, L"open") == 0 && argc > 2) return open_app(argv[2]);
     if (wcscmp(action, L"spawn-many") == 0 && argc > 2) return spawn_many(argv[0], _wtoi(argv[2]));

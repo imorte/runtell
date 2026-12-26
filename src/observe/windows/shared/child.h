@@ -36,9 +36,10 @@ typedef int (*rt_inject_function)(HANDLE process, DWORD pid, const rt_payload *p
 /*
  * Reports a new, still suspended process and loads our library into it. If that is
  * not possible, reports a gap instead; the process can run in any case. `parent` is
- * 0 for the command itself. `inject` may be NULL if there is no library.
+ * 0 for the command itself. `held` says that the program wants it to stay suspended.
+ * `inject` may be NULL if there is no library.
  */
-void rt_child_adopt(HANDLE process, DWORD pid, DWORD parent, const rt_payload *settings,
+void rt_child_adopt(HANDLE process, DWORD pid, DWORD parent, bool held, const rt_payload *settings,
                     rt_inject_function inject);
 
 /* Only reports it: for a process that has our library already. */

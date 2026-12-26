@@ -76,9 +76,10 @@ static void take_back(HANDLE process, uint32_t remote) {
 }
 
 /* Returns the segment and what became of it, as rt_inject_function does. */
-static HANDLE prepare(HANDLE process, DWORD pid, const rt_payload *settings,
+static HANDLE prepare(HANDLE process, DWORD pid, bool held, const rt_payload *settings,
                       rt_inject_function inject, int *outcome) {
-    HANDLE section = rt_log_create(settings->session, RT_SEGMENT_FIRST, pid);
+    HANDLE section =
+        rt_log_create(settings->session, held ? RT_SEGMENT_HELD : RT_SEGMENT_FIRST, pid);
     HANDLE job = (HANDLE)(uintptr_t)settings->job;
     rt_payload payload = *settings;
 #ifdef _M_ARM64
@@ -101,7 +102,7 @@ static HANDLE prepare(HANDLE process, DWORD pid, const rt_payload *settings,
     return section;
 }
 
-void rt_child_adopt(HANDLE process, DWORD pid, DWORD parent, const rt_payload *settings,
+void rt_child_adopt(HANDLE process, DWORD pid, DWORD parent, bool held, const rt_payload *settings,
                     rt_inject_function inject) {
     int outcome;
     names *n = VirtualAlloc(NULL, sizeof *n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -117,7 +118,7 @@ void rt_child_adopt(HANDLE process, DWORD pid, DWORD parent, const rt_payload *s
      * may have fewer rights. If our library never starts there, the segment stays
      * empty and Runtell notices it in the end.
      */
-    HANDLE section = prepare(process, pid, settings, inject, &outcome);
+    HANDLE section = prepare(process, pid, held, settings, inject, &outcome);
     if (outcome != RT_LOADED) {
         rt_event e;
         fill(&e, RT_EVENT_GAP, pid);

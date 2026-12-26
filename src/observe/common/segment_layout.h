@@ -2,7 +2,7 @@
  * Layout of a segment, shared by the writing and the reading side.
  *
  *   u32 used      bytes taken, including this header
- *   u32 unused
+ *   u32 free for the observer, not read here
  *   records, each aligned to 8 bytes:
  *     u32 size    of the whole record, including these two fields
  *     u32 ready   RT_RECORD_READY once the record is written completely, RT_RECORD_OFF

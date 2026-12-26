@@ -14,8 +14,12 @@
 /* Exists as long as Runtell is running. Deleted by the system if Runtell dies. */
 #define RT_LIVE_FILE L"\\live"
 
-/* A segment made for a new process by the one that started it, and any other. */
+/*
+ * A segment made for a new process by the one that started it, the same for a process that
+ * its program wants to be suspended, and any other.
+ */
 #define RT_SEGMENT_FIRST L'p'
+#define RT_SEGMENT_HELD L'h'
 #define RT_SEGMENT_MORE L's'
 
 uint64_t rt_log_now(void);
@@ -39,6 +43,13 @@ bool rt_log_over(void);
 HANDLE rt_log_create(const wchar_t *session, wchar_t kind, DWORD pid);
 
 void rt_log_event(const rt_event *event);
+
+/*
+ * Adds `change` to the number of processes that this one is creating and has to let go
+ * afterwards. If it ends before that, Runtell finds the number and does it instead. The
+ * number is the second word of the first segment.
+ */
+void rt_log_creating(LONG change);
 
 /* Something this process does cannot be seen. `lost` is a mask of rt_lost. */
 #define RT_LOST_ALL (RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN)
