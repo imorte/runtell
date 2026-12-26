@@ -35,8 +35,10 @@ typedef enum rt_call_kind {
     RT_CALL_RING,     /* io_uring: requests that are no system calls */
     RT_CALL_SUBMIT,
     RT_CALL_PTRACE,
-    RT_CALL_LISTENER, /* seccomp: another program may answer calls before we see them */
-    RT_CALL_CLONE,  /* asks not to be traced, or for mounts of its own */
+    RT_CALL_SECCOMP, /* a filter of its own: calls can fail, or never reach us */
+    RT_CALL_PRCTL,   /* the same, or our library has something to tell */
+    RT_CALL_RESTRICT, /* Landlock: from now on only some files */
+    RT_CALL_CLONE,   /* asks not to be traced, or for mounts of its own */
     RT_CALL_FOREIGN /* a call by the rules of another architecture */
 } rt_call_kind;
 

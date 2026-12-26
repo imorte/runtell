@@ -3,6 +3,7 @@
 #define RUNTELL_LINUX_TASKS_H
 
 #include "calls.h"
+#include "stack.h"
 
 #include "runtell/event.h"
 
@@ -14,10 +15,27 @@
 typedef struct rt_program {
     unsigned users;
     char *path;
+    char *script;      /* or NULL */
     const char **argv; /* or NULL if unknown */
+    const char **env;  /* or NULL if unknown */
     char *text;        /* what argv points to */
+    char *names;       /* what env points to */
+    rt_gap_reason hidden; /* why env is not known */
     bool foreign;      /* makes its calls by the rules of another architecture */
 } rt_program;
+
+/* What was reported about a program and must not be repeated, as hashes. */
+#define RT_REPORTED_NOTHING 0xcbf29ce484222325u
+uint64_t rt_reported_hash(uint64_t before, const char *text);
+
+typedef struct rt_reported {
+    uint64_t *seen; /* 0: free */
+    size_t count;
+    size_t capacity;
+} rt_reported;
+
+/* False if it was there before. */
+bool rt_reported_add(rt_reported *reported, uint64_t hash);
 
 /* A file that was opened for reading and may turn out to be a library. */
 typedef struct rt_opened {
@@ -35,8 +53,15 @@ typedef struct rt_process {
     bool announced; /* a PROCESS event was sent */
     bool starting;  /* the command, before it becomes the program we were asked to run */
     bool stopped;   /* by a signal such as SIGSTOP */
+    bool forked;    /* and has not started a program since then */
     bool own_view;  /* the same path may lead it to another file than us */
     bool supervised; /* another program may answer its calls, and we do not see those */
+    bool filtered;   /* it has forbidden itself some calls, perhaps those of our library */
+    bool restricted; /* the same for files */
+    char *script;    /* the command is a script that names no program to run it */
+    uint64_t library; /* the rt_library_note for our library, or 0 */
+    enum { RT_LOADED, RT_ADDED, RT_OPENED_LIBRARY } loading; /* what the loader does with it */
+    rt_reported reported;
     unsigned char gaps[RT_GAP_RUNNING + 1]; /* what was already reported as lost, by reason */
     rt_opened opened[RT_OPENED];
     unsigned next_opened;
@@ -54,8 +79,9 @@ typedef struct rt_task {
     int hidden; /* errno: why we could not find out a path, 0 if we could */
     rt_existed existed; /* whether there was something where the call puts a file */
     uint64_t flags;
-    uint64_t first; /* the first argument */
+    uint64_t args[6]; /* of the call */
     int fd;
+    bool silenced; /* because of this call our library is quiet */
     struct rt_task *next;
 } rt_task;
 
@@ -84,6 +110,9 @@ void rt_task_forget_call(rt_task *task);
 
 /* `text` holds `size` bytes: the arguments, each with its NUL. May be NULL. */
 rt_program *rt_program_new(const char *path, const char *text, size_t size);
+
+/* The same for the environment. False when out of memory. */
+bool rt_program_set_env(rt_program *program, const char *names, size_t size);
 void rt_program_release(rt_program *program);
 
 #endif

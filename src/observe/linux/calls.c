@@ -1,8 +1,10 @@
 #include "calls.h"
+#include "library/report.h"
 
 #include <linux/sched.h>
 #include <linux/seccomp.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 
 /* Newer than some system headers. These numbers are the same on every system. */
@@ -14,6 +16,9 @@
 #endif
 #ifndef SYS_faccessat2
 #define SYS_faccessat2 439
+#endif
+#ifndef SYS_landlock_restrict_self
+#define SYS_landlock_restrict_self 446
 #endif
 #ifndef SYS_fchmodat2
 #define SYS_fchmodat2 452
@@ -93,7 +98,9 @@ static const rt_call calls[] = {
     OTHER(io_uring_setup, RING),
     OTHER(io_uring_enter, SUBMIT),
     OTHER(ptrace, PTRACE),
-    OTHER(seccomp, LISTENER),
+    OTHER(seccomp, SECCOMP),
+    OTHER(prctl, PRCTL),
+    OTHER(landlock_restrict_self, RESTRICT),
     OTHER(clone, CLONE),
 #ifdef __x86_64__
     {SYS_open, RT_CALL_OPEN, -1, 0, 1, -1, -1},
@@ -150,6 +157,19 @@ static void leave(unsigned action) {
     add(BPF_RET | BPF_K, action, 0, 0);
 }
 
+/*
+ * Stops at a call only for some values of its arguments. What follows are `n` instructions
+ * that end at `stop`, right after them, or skip it.
+ */
+static void begin(unsigned number, unsigned n) {
+    add(BPF_JMP | BPF_JEQ | BPF_K, number, 0, n + 2);
+}
+
+static void stop(unsigned id) {
+    leave(SECCOMP_RET_TRACE | id);
+    leave(SECCOMP_RET_ALLOW);
+}
+
 #ifdef __x86_64__
 /*
  * A 64-bit program can make calls by the rules of i386 or x32. They work, but they
@@ -181,29 +201,38 @@ const struct sock_fprog *rt_call_filter(void) {
 #endif
     for (unsigned id = 0; id < CALLS; id++) {
         unsigned number = calls[id].number;
-        if (calls[id].kind == RT_CALL_MAP) {
-            add(BPF_JMP | BPF_JEQ | BPF_K, number, 0, 6);
+        switch (calls[id].kind) {
+        case RT_CALL_MAP:
+            begin(number, 4);
             load_argument(2);
             add(BPF_JMP | BPF_JSET | BPF_K, PROT_EXEC, 0, 3);
             load_argument(3);
             add(BPF_JMP | BPF_JSET | BPF_K, MAP_ANONYMOUS, 1, 0);
-            leave(SECCOMP_RET_TRACE | id);
-            leave(SECCOMP_RET_ALLOW);
-        } else if (calls[id].kind == RT_CALL_SUBMIT) { /* not if it only waits */
-            add(BPF_JMP | BPF_JEQ | BPF_K, number, 0, 4);
+            stop(id);
+            break;
+        case RT_CALL_SUBMIT: /* not if it only waits */
+            begin(number, 2);
             load_argument(1);
             add(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0);
-            leave(SECCOMP_RET_TRACE | id);
-            leave(SECCOMP_RET_ALLOW);
-        } else if (calls[id].kind == RT_CALL_CLONE) {
-            add(BPF_JMP | BPF_JEQ | BPF_K, number, 0, 4);
+            stop(id);
+            break;
+        case RT_CALL_CLONE:
+            begin(number, 2);
             load_argument(0);
             add(BPF_JMP | BPF_JSET | BPF_K, CLONE_UNTRACED | CLONE_NEWNS, 0, 1);
-            leave(SECCOMP_RET_TRACE | id);
-            leave(SECCOMP_RET_ALLOW);
-        } else {
+            stop(id);
+            break;
+        case RT_CALL_PRCTL:
+            begin(number, 3);
+            load_argument(0);
+            add(BPF_JMP | BPF_JEQ | BPF_K, RT_REPORT, 1, 0);
+            add(BPF_JMP | BPF_JEQ | BPF_K, PR_SET_SECCOMP, 0, 1);
+            stop(id);
+            break;
+        default:
             add(BPF_JMP | BPF_JEQ | BPF_K, number, 0, 1);
             leave(SECCOMP_RET_TRACE | id);
+            break;
         }
     }
     leave(SECCOMP_RET_ALLOW);

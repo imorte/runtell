@@ -350,7 +350,7 @@ static void test_raw(void) {
     if (count_lines("1 write ok @/old new\n1 delete ok @/old\n") != 1) fail("got:\n%s", out);
     char path[256];
     in_scene(path, sizeof path, "i386");
-    if ((access(path, F_OK) == 0) != (count_lines("1 gap arch files raw\n") == 1)) {
+    if ((access(path, F_OK) == 0) != (count_lines("1 gap arch files net raw\n") == 1)) {
         fail("got:\n%s", out);
     }
 #endif
@@ -363,7 +363,7 @@ static void test_raw_32(void) {
     int code = run(NULL, COMMAND(actor, scene));
     if (code == 126) skip("this system does not run 32-bit programs");
     expect("1 start raw_32 by 0: raw_32 @\n"
-           "1 gap arch files raw_32\n"
+           "1 gap arch files net raw_32\n"
            "1 exit 0\n");
     await("raw");
 }
@@ -581,7 +581,7 @@ static void test_leaves_behind(void) {
     expect("1 start actor by 0: actor leaves-behind @\n"
            "1 exit 0\n"
            "2 start actor by 1: actor leaves-behind @\n"
-           "2 gap running files net env children actor\n");
+           "2 gap running files net children actor\n");
     await("late");
 }
 
@@ -628,13 +628,16 @@ static void test_starting(void) {
     run(use_path, COMMAND("script", "x"));
     show();
     expect_code(7, 0);
-    if (!strstr(out, " by 0: sh @/script x\n") || !strstr(out, "1 read ok @/script\n")) {
+    if (!strstr(out, " by 0: sh @/script x script @/script\n") ||
+        !strstr(out, "1 read ok @/script\n")) {
         fail("got:\n%s", out);
     }
     run(use_path, COMMAND("bare"));
     show();
     expect_code(8, 0);
-    if (count_lines(" by 0: sh @/bare\n") != 1 || count_lines("start") != 1) fail("got:\n%s", out);
+    if (count_lines(" by 0: sh @/bare script @/bare\n") != 1 || count_lines("start") != 1) {
+        fail("got:\n%s", out);
+    }
 
     expect_failure("no such command", 127);
     expect_failure("", 127);
@@ -869,12 +872,12 @@ static void test_listener(void) {
     if (record.code == 77) skip("a program cannot let another one decide");
     expect("1 start actor by 0: actor listener @\n"
            "1 write ok @/before new\n"
-           "1 gap trace files actor\n"
+           "1 gap trace files net actor\n"
            "2 start actor by 1: actor listener @\n"
-           "2 gap trace files actor\n"
+           "2 gap trace files net actor\n"
            "2 write ok @/child new\n"
            "2 start actor by 1: later exit .\n"
-           "2 gap trace files actor\n"
+           "2 gap trace files net actor\n"
            "2 exit 3\n"
            "1 exit 0\n");
 }
@@ -899,7 +902,7 @@ static void test_ring(void) {
 }
 
 static const char untraced_events[] = "1 start actor by 0: actor files @\n"
-                                      "1 gap trace files net env children actor\n"
+                                      "1 gap trace files net children actor\n"
                                       "1 exit 0\n";
 
 /* Makes one system call fail, for all requests or, if it is not 0, for one. */
@@ -975,7 +978,8 @@ static void test_low_memory(void) {
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) fail("the observer: %#x", status);
     show();
     expect_code(3, 0);
-    if (!strstr(out, "2 start actor by 1:\n2 exit 3\n1 write ok @/after new\n1 exit 3\n"
+    if (!strstr(out, "2 start actor by 1: without variables\n2 exit 3\n"
+                     "1 write ok @/after new\n1 exit 3\n"
                      "1 gap dropped files net env children\n")) {
         fail("got:\n%s", out);
     }
@@ -992,12 +996,12 @@ static void test_forbidden(void) {
     if (run(forbid_ptrace, COMMAND("no such command")) != 127) fail("not found");
     run(forbid_call_info, COMMAND(actor, "exit", scene));
     expect("1 start actor by 0: actor exit @\n"
-           "1 gap trace files net env children actor\n"
+           "1 gap trace files net children actor\n"
            "1 exit 3\n");
 
     run(forbid_seccomp, COMMAND(actor, "forks", scene));
     expect("1 start actor by 0: actor forks @\n"
-           "1 gap trace files actor\n"
+           "1 gap trace files net actor\n"
            "2 start actor by 1: actor forks @\n"
            "3 start actor by 2: actor forks @\n"
            "3 exit 6\n"
@@ -1033,7 +1037,8 @@ static void test_unreadable(void) {
     copy_actor("secret", 0711);
     int code = run(become_nobody, COMMAND(actor, "files", scene));
     if (code != 0) fail("observe returned %d", code);
-    expect("1 start @/secret by 0: @/secret files @\n"
+    expect("1 start @/secret by 0: @/secret files @ without variables\n"
+           "1 gap protected env @/secret\n"
            "1 gap protected files @/secret\n"
            "1 exit 0\n");
 }
@@ -1045,14 +1050,14 @@ static void test_unreadable(void) {
 static void expect_loss_of_rights(const char *plain, int rights) {
     char expected[256];
     snprintf(expected, sizeof expected, "1 start @/rights by 0: @/rights rights @\n"
-                                        "1 gap protected files net env children @/rights\n"
+                                        "1 gap protected files net children @/rights\n"
                                         "1 exit %d\n", rights);
     run(become_nobody, COMMAND(actor, "rights", scene));
     expect(expected);
     run(become_nobody, COMMAND(plain, "runs", scene, actor, actor, "rights", scene));
     show();
     if (!strstr(out, "2 start @/rights by 1: @/rights rights @\n"
-                     "2 gap protected files net env children @/rights\n"
+                     "2 gap protected files net children @/rights\n"
                      "2 exit 0\n")) {
         fail("got:\n%s", out);
     }

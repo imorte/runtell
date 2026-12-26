@@ -323,8 +323,8 @@ static bool get_last_result(pid_t tid, const rt_task *task, int64_t *result) {
     *result = (int64_t)regs.rax; /* -ENOSYS until the call has been made */
 #else
     /* Until the call has been made this is the first argument. */
-    *result = regs.regs[0] == task->first ? -ENOSYS : (int64_t)regs.regs[0];
-    if (regs.regs[0] == 0 && task->first == 0) return false;
+    *result = regs.regs[0] == task->args[0] ? -ENOSYS : (int64_t)regs.regs[0];
+    if (regs.regs[0] == 0 && task->args[0] == 0) return false;
 #endif
     return true;
 }
@@ -349,12 +349,10 @@ static void enter(session *s, pid_t tid, int status) {
         if (info.seccomp.args[0] & CLONE_UNTRACED) clear_untraced(tid);
         if (task && info.seccomp.args[0] & CLONE_NEWNS) task->process->own_view = true;
     } else if (call && task) {
-        uint64_t args[6];
-        for (size_t i = 0; i < 6; i++) args[i] = info.seccomp.args[i];
-        if (rt_follow_enter(&s->t, task, call, args)) how = PTRACE_SYSCALL;
+        for (size_t i = 0; i < 6; i++) task->args[i] = info.seccomp.args[i];
+        if (rt_follow_enter(&s->t, task, call)) how = PTRACE_SYSCALL;
         /* If it has been killed by now, the call will not be made. */
         if (how == PTRACE_CONT || !is_still_at(tid, status)) rt_task_forget_call(task);
-        task->first = args[0];
     }
     resume(tid, how, 0);
 }
@@ -516,7 +514,7 @@ static bool close_all_except(int *a, int *b) {
     return true;
 }
 
-noreturn void rt_tracer_run(rt_shared *shared, int events, int command) {
+noreturn void rt_tracer_run(rt_shared *shared, int events, int command, const char *library_dir) {
     session *s = calloc(1, sizeof *s);
     struct sigaction action = {.sa_handler = ring};
     sigset_t all;
@@ -529,6 +527,7 @@ noreturn void rt_tracer_run(rt_shared *shared, int events, int command) {
     sigaction(SIGALRM, &action, NULL); /* without SA_RESTART: it interrupts waitpid */
     prctl(PR_SET_NAME, "runtell-tracer");
     if (!s || !close_all_except(&events, &command)) _exit(1);
+    if (library_dir) rt_library_find(&s->t.library, library_dir); /* may be relative */
     if (chdir("/") != 0) _exit(1);
     fcntl(events, F_SETFL, O_NONBLOCK);
     s->t.shared = shared;

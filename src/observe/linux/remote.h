@@ -16,6 +16,12 @@
 /* False if any part cannot be read; errno tells why. */
 bool rt_remote_read(pid_t tid, uint64_t address, void *to, size_t size);
 
+/* Reads up to the end of the page at most. Returns how much, or -1. */
+ssize_t rt_remote_some(pid_t tid, uint64_t address, void *to, size_t size);
+
+/* False unless everything was written. Does not work for programs we may not look into. */
+bool rt_remote_write(pid_t tid, uint64_t address, const void *from, size_t size);
+
 /*
  * Copies a path into `to`, which holds PATH_MAX bytes, and always terminates it. A
  * longer one is cut: the system refuses it anyway. False if it cannot be read; errno
@@ -35,12 +41,21 @@ bool rt_remote_link(pid_t tid, const char *name, char *to);
  */
 bool rt_remote_same_file(pid_t tid, const char *name, const char *base, const char *path);
 
+/* The same for a library with an absolute path, and whether the process may run what is there. */
+bool rt_remote_can_load(pid_t tid, const char *path);
+
 /*
  * Whether there is something at the path, itself a link or not. The path starts at the link
  * `name`. `own_view` as above; `below`: nothing in the path leads out of where it starts.
  */
 rt_existed rt_remote_existed(pid_t tid, const char *name, const char *path, bool own_view,
                              bool below);
+
+/*
+ * Reads all of /proc/<pid>/<name>, but not more than 1 MiB. `size` counts the NUL at the end,
+ * which is always there. NULL if nothing can be read.
+ */
+char *rt_remote_text(pid_t pid, const char *name, size_t *size);
 
 /* Describes the file that the link leads to. */
 bool rt_remote_stat(pid_t tid, const char *name, struct stat *st);

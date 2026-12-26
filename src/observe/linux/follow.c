@@ -1,7 +1,10 @@
 /* Turns system calls into events. */
+#include "follow.h"
+#include "library.h"
+#include "library/report.h"
 #include "remote.h"
-#include "tracer.h"
 
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fs.h>
@@ -13,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -23,9 +27,6 @@
 #ifndef SECCOMP_FILTER_FLAG_NEW_LISTENER
 #define SECCOMP_FILTER_FLAG_NEW_LISTENER (1ul << 3)
 #endif
-
-/* Longer argument lists are cut. */
-#define ARGV_LIMIT (1u << 20)
 
 /* ---- Events ---- */
 
@@ -44,8 +45,10 @@ static void send_gap(rt_tracer *t, rt_process *process, rt_gap_reason reason, un
     process->gaps[reason] |= (unsigned char)lost;
     e.u.gap.reason = reason;
     e.u.gap.lost = lost;
+    /* The start of the program was seen, and that is all there is to see. */
+    if (process->program && process->program->env) e.u.gap.lost &= ~(unsigned)RT_LOST_ENV;
     e.u.gap.what = program_path(process);
-    send_event(t, process, &e);
+    if (e.u.gap.lost) send_event(t, process, &e);
 }
 
 /*
@@ -55,21 +58,36 @@ static void send_gap(rt_tracer *t, rt_process *process, rt_gap_reason reason, un
 static void announce(rt_tracer *t, rt_process *process) {
     if (process->announced) return;
     process->announced = true;
+    const rt_program *program = process->program;
     rt_process *parent = rt_tasks_process(&t->tasks, process->parent);
     if (parent) announce(t, parent);
     rt_event e = {.type = RT_EVENT_PROCESS};
     e.u.process.parent = (uint64_t)process->parent;
     e.u.process.path = program_path(process);
-    e.u.process.argv = process->program ? process->program->argv : NULL;
-    send_event(t, process, &e);
-    if (process->program && process->program->foreign) {
-        send_gap(t, process, RT_GAP_ARCH, RT_LOST_FILES);
+    if (program) {
+        e.u.process.argv = program->argv;
+        e.u.process.script = program->script;
+        /* The parent can be another program by now. */
+        e.u.process.same_env = process->forked && parent && parent->program == program;
+        if (!program->env) e.u.process.same_env = false;
+        if (!e.u.process.same_env) e.u.process.env = program->env;
     }
-    if (process->supervised) send_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES);
+    send_event(t, process, &e);
+    if (!program || !program->env) {
+        send_gap(t, process, program ? program->hidden : RT_GAP_DROPPED, RT_LOST_ENV);
+    }
+    if (program && program->foreign) {
+        send_gap(t, process, RT_GAP_ARCH, RT_LOST_FILES | RT_LOST_NET);
+    }
+    if (process->supervised) send_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
 }
 
-/* The same is reported only once for each program. */
-static void gap(rt_tracer *t, rt_process *process, rt_gap_reason reason, unsigned lost) {
+void rt_follow_event(rt_tracer *t, rt_process *process, rt_event *event) {
+    announce(t, process);
+    send_event(t, process, event);
+}
+
+void rt_follow_gap(rt_tracer *t, rt_process *process, rt_gap_reason reason, unsigned lost) {
     if (process->starting) return;
     announce(t, process);
     if ((process->gaps[reason] & lost) == lost) return;
@@ -120,8 +138,7 @@ static char *join(const char *base, const char *path) {
     return joined;
 }
 
-/* A path could not be found out. Says so, unless there was nothing to find. */
-static void report_hidden(rt_tracer *t, rt_process *process, int error) {
+void rt_follow_hidden(rt_tracer *t, rt_process *process, int error, unsigned lost) {
     switch (error) {
     case 0:
     case ENOENT: /* no such descriptor */
@@ -132,12 +149,16 @@ static void report_hidden(rt_tracer *t, rt_process *process, int error) {
     case EPERM:
     case EACCES:
     case ENOSYS:
-        gap(t, process, RT_GAP_PROTECTED, RT_LOST_FILES);
+        rt_follow_gap(t, process, RT_GAP_PROTECTED, lost);
         break;
     default: /* such as a path that is too long for the system to tell */
-        gap(t, process, RT_GAP_DROPPED, RT_LOST_FILES);
+        rt_follow_gap(t, process, RT_GAP_DROPPED, lost);
         break;
     }
+}
+
+static void report_hidden(rt_tracer *t, rt_process *process, int error) {
+    rt_follow_hidden(t, process, error, RT_LOST_FILES);
 }
 
 /*
@@ -267,6 +288,26 @@ static void mapped(rt_tracer *t, rt_task *task, rt_result result) {
     remember(process, task->fd, 0, true);
 }
 
+/*
+ * Our own library is not reported. The loader opens it and maps it right after that, and there
+ * is no need to wait for the end of either call.
+ */
+static bool is_our_library(const rt_tracer *t, rt_task *task) {
+    char path[RT_LINK_SIZE], name[24];
+    rt_process *process = task->process;
+    if (process->loading == RT_LOADED) return false;
+    if (task->call->kind == RT_CALL_OPEN && task->path &&
+        strcmp(task->path, t->library.path) == 0) {
+        process->loading = RT_OPENED_LIBRARY;
+        return true;
+    }
+    if (task->call->kind != RT_CALL_MAP || process->loading != RT_OPENED_LIBRARY) return false;
+    snprintf(name, sizeof name, "fd/%d", task->fd);
+    if (!rt_remote_link(task->tid, name, path) || strcmp(path, t->library.path) != 0) return false;
+    process->loading = RT_LOADED;
+    return true;
+}
+
 /* ---- Calls ---- */
 
 /*
@@ -286,8 +327,16 @@ static bool must_look(const rt_call *call, uint64_t flags) {
     }
 }
 
-bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uint64_t *args) {
+/* The filter may forbid what our library does, and even end the program for it. */
+static void filters_itself(rt_task *task, bool on) {
+    if (task->process->filtered == on) return;
+    task->process->filtered = task->silenced = on;
+    rt_report_silence(task->process, on);
+}
+
+bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call) {
     rt_process *process = task->process;
+    const uint64_t *args = task->args;
     rt_task_forget_call(task);
     if (process->gaps[RT_GAP_ARCH]) return false;
     if (process->starting && call->kind != RT_CALL_EXEC) return false;
@@ -320,7 +369,7 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
         if (process->gaps[RT_GAP_TRACE] & RT_LOST_NET) return false;
         if (args[3] & IORING_ENTER_REGISTERED_RING ||
             !rt_remote_ring_is_harmless(task->tid, (int)args[0])) {
-            gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
+            rt_follow_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
         }
         return false;
     case RT_CALL_VIEW:
@@ -331,12 +380,20 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
             return false;
         }
         break;
-    case RT_CALL_LISTENER:
-        if ((unsigned)args[0] != SECCOMP_SET_MODE_FILTER ||
-            !(args[1] & SECCOMP_FILTER_FLAG_NEW_LISTENER)) {
+    case RT_CALL_SECCOMP:
+        if ((unsigned)args[0] > SECCOMP_SET_MODE_FILTER) return false; /* only asks */
+        task->flags = args[1];
+        task->call = call;
+        filters_itself(task, true);
+        return true;
+    case RT_CALL_PRCTL:
+        if ((unsigned)args[0] != PR_SET_SECCOMP) {
+            rt_report_read(t, task);
             return false;
         }
-        break;
+        task->call = call;
+        filters_itself(task, true);
+        return true;
     case RT_CALL_BIND:
         task->path = socket_path(task, args[1], (unsigned)args[2]);
         if (!task->path) {
@@ -355,6 +412,12 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
     }
     if (call->to >= 0) task->to = argument(task, args[call->to], to_dir, false, look);
     task->call = call;
+    if (call->number == SYS_execveat && !task->path && args[4] & AT_EMPTY_PATH) {
+        char name[24], path[RT_LINK_SIZE];
+        snprintf(name, sizeof name, "fd/%d", dir);
+        if (descriptor_path(t, task, name, path)) task->path = strdup(path);
+    }
+    if (is_our_library(t, task)) return false;
     if (call->kind == RT_CALL_EXEC) return true; /* if it works, the program will be known */
     report_hidden(t, process, task->hidden);
     if (call->kind == RT_CALL_CHANGE && call->dir >= 0 && !task->path && !task->hidden) {
@@ -436,6 +499,12 @@ static void opened(rt_tracer *t, rt_task *task, int64_t value) {
 void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
     rt_process *process = task->process;
     const rt_call *call = task->call;
+    if (call && process->starting && value == -ENOEXEC) {
+        /* No "#!", so now we ask /bin/sh to run it. */
+        free(process->script);
+        process->script = task->path;
+        task->path = NULL;
+    }
     /*
      * A call that this system does not have did nothing. From 512 on it was
      * interrupted by a signal and will be made again.
@@ -508,23 +577,27 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         if (result != RT_RESULT_OK) break;
         if (!rt_remote_read(task->tid, task->flags, &params, size) ||
             params.flags & IORING_SETUP_SQPOLL) {
-            gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
+            rt_follow_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
         }
         break;
     }
     case RT_CALL_PTRACE: /* a process can have only one tracer, and that is us */
-        if (value == -EPERM) gap(t, process, RT_GAP_TRACE, RT_LOST_CHILDREN);
+        if (value == -EPERM) rt_follow_gap(t, process, RT_GAP_TRACE, RT_LOST_CHILDREN);
         break;
-    case RT_CALL_LISTENER: /* stays with everything that it starts */
-        if (value < 0) break;
+    case RT_CALL_PRCTL:
+    case RT_CALL_SECCOMP: /* stays with everything that it starts */
+        if (value < 0 && task->silenced) filters_itself(task, false);
+        if (value < 0 || !(task->flags & SECCOMP_FILTER_FLAG_NEW_LISTENER)) break;
         process->supervised = true;
-        gap(t, process, RT_GAP_TRACE, RT_LOST_FILES);
+        rt_follow_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
+        break;
+    case RT_CALL_RESTRICT: /* the next program may not be able to read our library */
+        if (value == 0) process->restricted = true;
         break;
     case RT_CALL_FOREIGN:
-        gap(t, process, RT_GAP_ARCH, RT_LOST_FILES);
+        rt_follow_gap(t, process, RT_GAP_ARCH, RT_LOST_FILES | RT_LOST_NET);
         break;
-    case RT_CALL_SUBMIT:
-    case RT_CALL_CLONE:
+    default:
         break;
     }
     rt_task_forget_call(task);
@@ -574,36 +647,10 @@ static bool was_not_made(const rt_task *task) {
 
 void rt_follow_lost(rt_tracer *t, rt_task *task) {
     if (!task->call || !may_write(task->call, task->flags) || was_not_made(task)) return;
-    gap(t, task->process, RT_GAP_DROPPED, RT_LOST_FILES);
+    rt_follow_gap(t, task->process, RT_GAP_DROPPED, RT_LOST_FILES);
 }
 
 /* ---- Processes ---- */
-
-/* The arguments as the program sees them, after #! has been resolved. */
-static char *read_argv(pid_t pid, size_t *size) {
-    char name[32];
-    snprintf(name, sizeof name, "/proc/%d/cmdline", (int)pid);
-    int fd = open(name, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return NULL;
-    char *text = NULL;
-    size_t used = 0, capacity = 0;
-    for (;;) {
-        if (used == capacity) {
-            if (capacity == ARGV_LIMIT) break;
-            capacity = capacity ? capacity * 4 : 4096;
-            char *bigger = realloc(text, capacity);
-            if (!bigger) break;
-            text = bigger;
-        }
-        ssize_t n = read(fd, text + used, capacity - used);
-        if (n <= 0) break;
-        used += (size_t)n;
-    }
-    close(fd);
-    if (used > 0) text[used - 1] = '\0';
-    *size = used;
-    return text;
-}
 
 /*
  * A traced program does not get the privileges its file would give it, sudo for
@@ -641,12 +688,67 @@ static int read_program(rt_tracer *t, rt_process *process, const char *asked) {
         }
     }
     size_t size = 0;
-    char *text = read_argv(process->pid, &size);
+    /* The arguments as the program sees them, after #! has been resolved. */
+    char *text = rt_remote_text(process->pid, "cmdline", &size);
     rt_program_release(process->program);
     process->program = rt_program_new(path, text, size);
     if (!process->program) t->queue.dropped = true;
     free(text);
     return hidden;
+}
+
+/* Takes over `names`, which hold no values but the harmless ones. */
+static void set_environment(rt_process *process, char *names, size_t size) {
+    int error = errno;
+    if (!process->program) return;
+    process->program->hidden =
+        !names && (error == EPERM || error == EACCES) ? RT_GAP_PROTECTED : RT_GAP_DROPPED;
+    if (names) rt_program_set_env(process->program, names, size);
+    free(names);
+}
+
+/*
+ * True if the program is an interpreter and `asked` is the script that the system was asked to
+ * run. The system passes on the name that it was given, somewhere at the start.
+ */
+static bool is_script(const rt_process *process, const rt_stack *stack, const char *asked) {
+    char name[PATH_MAX];
+    struct stat file, program;
+    const char *const *argv = process->program->argv;
+    uint64_t address = rt_stack_number(stack, AT_EXECFN);
+    if (!asked || !argv || !address || !rt_remote_path(process->pid, address, name)) return false;
+    size_t i = 0;
+    while (i < 8 && argv[i] && (i == 0 || strcmp(argv[i], name) != 0)) i++;
+    if (i == 8 || !argv[i]) return false;
+    return stat(asked, &file) == 0 && rt_remote_stat(process->pid, "exe", &program) &&
+           (file.st_dev != program.st_dev || file.st_ino != program.st_ino);
+}
+
+/* What the system has prepared for the new program, and what we add to it. */
+static void look_at_start(rt_tracer *t, rt_task *task) {
+    rt_process *process = task->process;
+    rt_stack stack;
+    char *names = NULL;
+    size_t size = 0;
+    if (!process->program) return;
+    if (rt_stack_read(task->tid, &stack)) {
+        names = rt_stack_variables(task->tid, &stack, t->library.path, &size);
+    }
+    set_environment(process, names, size);
+    if (process->script && task->path && strcmp(task->path, "/bin/sh") == 0) {
+        process->program->script = process->script;
+        process->script = NULL;
+    } else if (is_script(process, &stack, task->path)) {
+        process->program->script = task->path;
+        task->path = NULL;
+    }
+    bool fits = process->program->env && !process->filtered && !process->restricted &&
+                rt_library_fits(&t->library, process->pid, &stack, process->own_view);
+    if (fits || stack.changed) {
+        process->library = rt_stack_write(task->tid, &stack, fits ? t->library.path : NULL);
+    }
+    process->loading = process->library ? RT_ADDED : RT_LOADED;
+    rt_stack_free(&stack);
 }
 
 void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
@@ -655,18 +757,28 @@ void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
     if (process->program) process->program->foreign = foreign;
     for (size_t i = 0; i < RT_OPENED; i++) process->opened[i].fd = -1;
     memset(process->gaps, 0, sizeof process->gaps);
+    free(process->reported.seen);
+    memset(&process->reported, 0, sizeof process->reported);
+    process->library = 0;
+    process->forked = false;
     process->starting = false;
     process->announced = false;
+    look_at_start(t, task);
     announce(t, process);
     report_hidden(t, process, hidden);
-    if (atomic_load(&t->shared->unfiltered)) gap(t, process, RT_GAP_TRACE, RT_LOST_FILES);
-    if (lost_privileges(t, process->pid)) gap(t, process, RT_GAP_PROTECTED, RT_LOST_ALL);
+    if (atomic_load(&t->shared->unfiltered)) {
+        rt_follow_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
+    }
+    if (lost_privileges(t, process->pid)) rt_follow_gap(t, process, RT_GAP_PROTECTED, RT_LOST_ALL);
     rt_task_forget_call(task);
 }
 
 void rt_follow_orphan(rt_tracer *t, rt_process *process) {
+    size_t size = 0;
     process->parent = t->command;
     if (read_program(t, process, NULL)) t->queue.dropped = true;
+    char *names = rt_environment(process->pid, &size);
+    set_environment(process, names, size);
 }
 
 void rt_follow_exit(rt_tracer *t, rt_process *process, int64_t code, int signal) {

@@ -24,7 +24,8 @@ with open(os.path.join(build, "CMakeCache.txt"), encoding="utf-8") as cache:
 # Where it is expected, which tests, and why. Keep it short.
 EXPECTED = [
     (system == "Linux" and not root,
-     "linux-(own-root|own-view|other-user|unreadable|privileges)", "needs root, see ci.yml"),
+     "linux-(own-root|own-view|other-user|unreadable|privileges|env-private|env-mounts)",
+     "needs root, see ci.yml"),
     (system == "Linux" and arm, "linux-raw-32", "the processor has no 32-bit mode"),
     (system == "Linux" and sanitize, "linux-low-memory", "the sanitizer needs memory itself"),
     (system == "Linux", "linux-command-gdb", "gdb is not installed"),

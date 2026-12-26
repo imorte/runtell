@@ -7,6 +7,7 @@
 #ifndef RUNTELL_LINUX_TRACER_H
 #define RUNTELL_LINUX_TRACER_H
 
+#include "library.h"
 #include "queue.h"
 #include "tasks.h"
 
@@ -31,20 +32,24 @@ typedef struct rt_tracer {
     rt_shared *shared;
     rt_queue queue;
     rt_tasks tasks;
+    rt_library library;
     pid_t command;
 } rt_tracer;
 
 /*
  * Runs in the new process and never returns. Events go to the pipe `events`. The
  * command sends its process id over the socket `command` and waits for one byte: 1 if
- * it is traced.
+ * it is traced. `library_dir` as in rt_run_options.
  */
-noreturn void rt_tracer_run(rt_shared *shared, int events, int command);
+noreturn void rt_tracer_run(rt_shared *shared, int events, int command, const char *library_dir);
 
 /* ---- What the observed programs do, in follow.c ---- */
 
-/* A thread is about to make a call. False if the result does not matter. */
-bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uint64_t *args);
+/*
+ * A thread is about to make a call. Its arguments are already in `task`. False if the result
+ * does not matter.
+ */
+bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call);
 void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t result);
 
 /* The thread has ended. If it was inside a call, only the disk can tell what became of it. */

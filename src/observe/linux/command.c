@@ -47,7 +47,7 @@ rt_status rt_command_find(rt_command *c, const char *const *argv, rt_error *err)
     c->paths = calloc(count + 1, sizeof *c->paths);
     c->script_argv = calloc(argc + 2, sizeof *c->script_argv);
     if (!c->paths || !c->script_argv) goto nomem;
-    c->script_argv[0] = "/bin/sh";
+    c->script_argv[0] = "sh";
     for (size_t i = 1; i < argc; i++) c->script_argv[i + 1] = argv[i];
 
     if (name[0] == '\0') return RT_OK; /* no candidates: not found */
@@ -158,7 +158,7 @@ static int execute(const rt_command *c) {
         execve(c->paths[i], (char *const *)c->argv, environ);
         if (errno == ENOEXEC) {
             c->script_argv[1] = c->paths[i];
-            execve(c->script_argv[0], (char *const *)c->script_argv, environ);
+            execve("/bin/sh", (char *const *)c->script_argv, environ);
         }
         switch (errno) {
         case EACCES: /* another one may work, but this is worth telling */

@@ -8,6 +8,7 @@
 #include <linux/ptrace.h>
 #include <sys/fsuid.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -19,8 +20,10 @@
 /* The smallest page. A read must not fail because of what follows the string. */
 #define PAGE 4096
 
-/* Reads up to the end of the page at most. */
-static ssize_t read_some(pid_t tid, uint64_t address, void *to, size_t size) {
+/* 4096 times a power of 4. */
+#define TEXT_LIMIT (1u << 20)
+
+ssize_t rt_remote_some(pid_t tid, uint64_t address, void *to, size_t size) {
     size_t in_page = PAGE - (size_t)(address % PAGE);
     if (size > in_page) size = in_page;
     struct iovec local = {to, size};
@@ -43,7 +46,7 @@ static ssize_t read_some(pid_t tid, uint64_t address, void *to, size_t size) {
 bool rt_remote_read(pid_t tid, uint64_t address, void *to, size_t size) {
     char *p = to;
     while (size > 0) {
-        ssize_t n = read_some(tid, address, p, size);
+        ssize_t n = rt_remote_some(tid, address, p, size);
         if (n <= 0) return false;
         p += n;
         address += (uint64_t)n;
@@ -52,10 +55,16 @@ bool rt_remote_read(pid_t tid, uint64_t address, void *to, size_t size) {
     return true;
 }
 
+bool rt_remote_write(pid_t tid, uint64_t address, const void *from, size_t size) {
+    struct iovec local = {(void *)(uintptr_t)from, size};
+    struct iovec remote = {(void *)(uintptr_t)address, size};
+    return process_vm_writev(tid, &local, 1, &remote, 1, 0) == (ssize_t)size;
+}
+
 bool rt_remote_path(pid_t tid, uint64_t address, char *to) {
     size_t size = 0;
     while (size < PATH_MAX - 1) {
-        ssize_t n = read_some(tid, address + size, to + size, PATH_MAX - 1 - size);
+        ssize_t n = rt_remote_some(tid, address + size, to + size, PATH_MAX - 1 - size);
         if (n <= 0) return false;
         if (memchr(to + size, '\0', (size_t)n)) return true;
         size += (size_t)n;
@@ -125,6 +134,39 @@ bool rt_remote_link(pid_t tid, const char *name, char *to) {
     return ok;
 }
 
+char *rt_remote_text(pid_t pid, const char *name, size_t *size) {
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/%s", (int)pid, name);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0 && act_as_owner(pid)) {
+        fd = open(path, O_RDONLY | O_CLOEXEC);
+        act_as_myself();
+    }
+    if (fd < 0) return NULL;
+    char *text = NULL;
+    size_t used = 0, capacity = 0;
+    for (;;) {
+        if (used == capacity) {
+            if (capacity == TEXT_LIMIT) break;
+            capacity = capacity ? capacity * 4 : 4096;
+            char *bigger = realloc(text, capacity + 1);
+            if (!bigger) break;
+            text = bigger;
+        }
+        ssize_t n = read(fd, text + used, capacity - used);
+        if (n <= 0) break;
+        used += (size_t)n;
+    }
+    close(fd);
+    if (used == 0) {
+        free(text);
+        return NULL;
+    }
+    text[used] = '\0';
+    *size = text[used - 1] ? used + 1 : used;
+    return text;
+}
+
 bool rt_remote_stat(pid_t tid, const char *name, struct stat *st) {
     char link[64];
     snprintf(link, sizeof link, "/proc/%d/%s", (int)tid, name);
@@ -187,6 +229,22 @@ bool rt_remote_same_file(pid_t tid, const char *name, const char *base, const ch
     if (there >= 0) close(there);
     if (here >= 0) close(here);
     return same;
+}
+
+bool rt_remote_can_load(pid_t tid, const char *path) {
+    struct {
+        uint64_t flags, mode, resolve;
+    } how = {O_PATH | O_CLOEXEC, 0, IN_ROOT};
+    struct stat a, b;
+    struct statvfs fs;
+    int root = open_link(tid, "root");
+    int there = root < 0 ? -1 : (int)syscall(SYS_openat2, root, path, &how, sizeof how);
+    bool ok = there >= 0 && stat(path, &a) == 0 && fstat(there, &b) == 0 &&
+              a.st_dev == b.st_dev && a.st_ino == b.st_ino && fstatvfs(there, &fs) == 0 &&
+              !(fs.f_flag & ST_NOEXEC);
+    if (there >= 0) close(there);
+    if (root >= 0) close(root);
+    return ok;
 }
 
 /* Like identify, but from the link `name` on. With `resolve` 0 one call is enough. */

@@ -25,6 +25,7 @@ typedef struct run {
     pid_t tracer;  /* 0: none */
     pid_t command; /* 0: it has ended */
     int events;    /* from the tracer, -1: closed */
+    const char *library_dir;
     rt_stream stream;
     rt_start start;
     int status; /* of the command */
@@ -66,16 +67,24 @@ static void report_untraced(run *r, rt_gap_reason reason) {
     char real[PATH_MAX];
     const char *path = c->path && realpath(c->path, real) ? real : c->argv[0];
     rt_event e = {.type = RT_EVENT_PROCESS, .proc = (uint64_t)r->command};
+    size_t size;
+    char *names = rt_environment(getpid(), &size); /* it gets the same as we did */
+    rt_program *program = names ? rt_program_new(path, NULL, 0) : NULL;
+    bool known = program && rt_program_set_env(program, names, size);
     e.time_us = rt_shared_now(r->shared);
     e.u.process.parent = 0;
     e.u.process.path = path;
     e.u.process.argv = c->argv;
+    if (known) e.u.process.env = program->env;
     r->sink.event(r->sink.context, &e);
+    memset(&e.u, 0, sizeof e.u);
     e.type = RT_EVENT_GAP;
     e.u.gap.reason = reason;
-    e.u.gap.lost = RT_LOST_ALL;
+    e.u.gap.lost = known ? RT_LOST_ALL & ~RT_LOST_ENV : RT_LOST_ALL;
     e.u.gap.what = path;
     r->sink.event(r->sink.context, &e);
+    rt_program_release(program);
+    free(names);
 }
 
 static void report_untraced_exit(run *r, pid_t command) {
@@ -93,7 +102,7 @@ static bool start_tracer(run *r) {
     if (pipe2(events, O_CLOEXEC) == 0 &&
         socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, link) == 0) {
         r->tracer = fork();
-        if (r->tracer == 0) rt_tracer_run(r->shared, events[1], link[1]);
+        if (r->tracer == 0) rt_tracer_run(r->shared, events[1], link[1], r->library_dir);
     }
     if (r->tracer <= 0) {
         r->tracer = 0;
@@ -208,7 +217,7 @@ static void clean_up(run *r, rt_command *command) {
 
 static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run_result *result,
                              rt_error *err) {
-    run r = {.sink = sink, .events = -1};
+    run r = {.sink = sink, .events = -1, .library_dir = options->library_dir};
     rt_command command;
     int error = 0;
     r.start.link = -1;
@@ -240,7 +249,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
 }
 
 const rt_observer *rt_observer_native(void) {
-    static const rt_observer observer = {"linux", RT_LOST_FILES | RT_LOST_CHILDREN,
+    static const rt_observer observer = {"linux", RT_LOST_FILES | RT_LOST_ENV | RT_LOST_CHILDREN,
                                          run_command};
     return &observer;
 }

@@ -247,6 +247,7 @@ void show(void) {
             for (size_t k = 0; e->u.process.env && e->u.process.env[k]; k++) {
                 if (is_test_variable(e->u.process.env[k])) print(" %s", e->u.process.env[k]);
             }
+            if (!e->u.process.env && !e->u.process.same_env) print(" without variables");
             print("\n");
             break;
         case RT_EVENT_EXIT:

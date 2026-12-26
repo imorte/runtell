@@ -29,6 +29,7 @@ void rt_task_forget_call(rt_task *task) {
     task->path = NULL;
     task->to = NULL;
     task->hidden = 0;
+    task->silenced = false;
     task->existed = RT_EXISTED_UNKNOWN;
     task->call = NULL;
 }
@@ -54,8 +55,12 @@ void rt_process_copy(rt_process *process, const rt_process *parent) {
     rt_program_release(process->program);
     process->program = parent->program;
     process->parent = parent->pid;
+    process->forked = true;
     process->own_view |= parent->own_view;
     process->supervised |= parent->supervised;
+    process->filtered |= parent->filtered;
+    process->restricted |= parent->restricted;
+    process->library = parent->library;
 }
 
 rt_process *rt_tasks_add_process(rt_tasks *t, pid_t pid, const rt_process *parent) {
@@ -83,7 +88,59 @@ void rt_tasks_remove_process(rt_tasks *t, pid_t pid) {
     }
     *p = process->next;
     rt_program_release(process->program);
+    free(process->reported.seen);
+    free(process->script);
     free(process);
+}
+
+/* FNV-1a */
+uint64_t rt_reported_hash(uint64_t before, const char *text) {
+    for (; *text; text++) before = (before ^ (unsigned char)*text) * 0x100000001b3u;
+    return before;
+}
+
+bool rt_reported_add(rt_reported *c, uint64_t hash) {
+    if (!hash) hash = 1;
+    if (c->count * 2 >= c->capacity) {
+        rt_reported bigger = {NULL, 0, c->capacity ? c->capacity * 4 : 16};
+        bigger.seen = calloc(bigger.capacity, sizeof *bigger.seen);
+        if (!bigger.seen) return true; /* rather twice than never */
+        for (size_t i = 0; i < c->capacity; i++) {
+            if (c->seen[i]) rt_reported_add(&bigger, c->seen[i]);
+        }
+        free(c->seen);
+        *c = bigger;
+    }
+    size_t i = (size_t)(hash ^ hash >> 32) % c->capacity; /* the lower bits alone are weak */
+    for (; c->seen[i]; i = (i + 1) % c->capacity) {
+        if (c->seen[i] == hash) return false;
+    }
+    c->seen[i] = hash;
+    c->count++;
+    return true;
+}
+
+/* Copies `size` bytes of strings, each with its NUL, and makes a list of them. */
+static bool copy_strings(const char *from, size_t size, char **text, const char ***list) {
+    size_t count = 0;
+    for (size_t i = 0; i < size; i++) count += from[i] == '\0';
+    *text = malloc(size + 1);
+    *list = malloc((count + 1) * sizeof **list);
+    if (!*text || !*list) {
+        free(*text);
+        free(*list);
+        *text = NULL;
+        *list = NULL;
+        return false;
+    }
+    if (size) memcpy(*text, from, size);
+    const char *p = *text;
+    for (size_t i = 0; i < count; i++) {
+        (*list)[i] = p;
+        p += strlen(p) + 1;
+    }
+    (*list)[count] = NULL;
+    return true;
 }
 
 rt_program *rt_program_new(const char *path, const char *text, size_t size) {
@@ -91,32 +148,25 @@ rt_program *rt_program_new(const char *path, const char *text, size_t size) {
     if (!program) return NULL;
     program->users = 1;
     program->path = strdup(path);
-    if (text && size > 0) {
-        size_t count = 0;
-        for (size_t i = 0; i < size; i++) count += text[i] == '\0';
-        program->text = malloc(size);
-        program->argv = malloc((count + 1) * sizeof *program->argv);
-        if (program->text && program->argv) {
-            memcpy(program->text, text, size);
-            const char *p = program->text;
-            for (size_t i = 0; i < count; i++) {
-                program->argv[i] = p;
-                p += strlen(p) + 1;
-            }
-            program->argv[count] = NULL;
-        }
-    }
-    if (!program->path || (text && size > 0 && (!program->text || !program->argv))) {
+    if (!program->path ||
+        (text && size > 0 && !copy_strings(text, size, &program->text, &program->argv))) {
         rt_program_release(program);
         return NULL;
     }
     return program;
 }
 
+bool rt_program_set_env(rt_program *program, const char *names, size_t size) {
+    return copy_strings(names, size, &program->names, &program->env);
+}
+
 void rt_program_release(rt_program *program) {
     if (!program || --program->users > 0) return;
     free(program->path);
+    free(program->script);
     free(program->argv);
     free(program->text);
+    free(program->env);
+    free(program->names);
     free(program);
 }

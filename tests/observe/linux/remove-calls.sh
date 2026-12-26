@@ -7,7 +7,8 @@ set -eu
 source=$(cd "$(dirname "$0")/../../.." && pwd)
 mkdir -p "$1"
 work=$(cd "$1" && pwd)
-tests='^linux-(files|descriptors|every-call|own-view|library|traces|untraced|listener|ring|executes)$'
+tests='^linux-(files|descriptors|every-call|own-view|library|traces|untraced|listener|ring|executes'
+tests="$tests"'|env-asks|env-filters|env-restricted)$'
 
 mkdir "$work/source"
 tar -C "$source" --exclude=./.git --exclude='./build*' -cf - . | tar -C "$work/source" -xf -
@@ -15,7 +16,8 @@ table=$work/source/src/observe/linux/calls.c
 cmake -S "$work/source" -B "$work/build" >"$work/log"
 
 run_tests() {
-    cmake --build "$work/build" --parallel 4 --target observe actor test_observer plugin \
+    cmake --build "$work/build" --parallel 4 --target observe actor plugin env_actor \
+        test_observer test_env \
         >"$work/log" 2>&1 || { tail -n 50 "$work/log"; exit 1; }
     ctest --test-dir "$work/build" -R "$tests" --parallel 8 --verbose >"$work/log" 2>&1
 }
