@@ -1,5 +1,6 @@
 #include "run.h"
 
+#include "display.h"
 #include "secrets.h"
 #include "text.h"
 
@@ -18,6 +19,9 @@ static const char help[] =
     "      --all      Show every file and program, not only what fits on a screen\n"
     "  -h, --help     Show this help\n"
     "      --version  Show the version\n"
+    "\n"
+    "To run a command that is itself called show or diff, put -- before it:\n"
+    "  runtell -- diff old.txt new.txt\n"
     "\n"
     "The summary goes to stderr after the command has ended, and Runtell exits with the\n"
     "command's own exit code. If the command was not run, the code is 125, 126 if it cannot\n"
@@ -46,6 +50,18 @@ static int show(int argc, char **argv, bool all) {
     }
     if (!file) return complain("show needs a record", "");
     return rt_show(file, all);
+}
+
+/* People who type this want either of two things, and get neither. */
+static int diff(char **argv) {
+    rt_text command = {0};
+    rt_show_command(&command, NULL, (const char *const *)argv, 200);
+    fprintf(stderr,
+            "runtell: comparing two records does not work yet, a later version will do it.\n"
+            "To run the diff command of your system: runtell -- %s\n",
+            rt_text_string(&command));
+    rt_text_free(&command);
+    return RT_EXIT_FAILED;
 }
 
 int main(int argc, char **argv) {
@@ -87,9 +103,6 @@ int main(int argc, char **argv) {
         if (output) return complain("show has no option -o", "");
         return show(argc - i - 1, argv + i + 1, all);
     }
-    if (!dashes && strcmp(argv[i], "diff") == 0) {
-        fputs("runtell: diff does not work yet\n", stderr);
-        return RT_EXIT_FAILED;
-    }
+    if (!dashes && strcmp(argv[i], "diff") == 0) return diff(argv + i);
     return rt_run((const char *const *)(argv + i), output, all);
 }

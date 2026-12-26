@@ -153,6 +153,14 @@ int rt_show(const char *path, bool all) {
     if (status != RT_OK) {
         if (!err.line) return complain_about_file(path, err.message);
         rt_text message = {0};
+        if (err.line == 1 && status == RT_ERR_FORMAT) {
+            rt_text_format(&message, "this is not a Runtell record (line 1: %s)", err.message);
+            complain_about_file(path, message.failed ? err.message : rt_text_string(&message));
+            rt_text_free(&message);
+            fputs("To make one: runtell -o FILE <command>\n"
+                  "To run a command that is called show: runtell -- show ...\n", stderr);
+            return RT_EXIT_FAILED;
+        }
         rt_text_format(&message, "%s:%zu", path, err.line);
         complain_about_file(message.failed ? path : rt_text_string(&message), err.message);
         rt_text_free(&message);
