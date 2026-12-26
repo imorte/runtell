@@ -14,6 +14,7 @@
 #include <removefile.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -565,6 +566,46 @@ static int do_close_all(void) {
     return 0;
 }
 
+static pid_t read_ready(void) {
+    int pid = 0;
+    for (int i = 0; i < 5000 && !pid; i++) {
+        FILE *f = fopen("ready", "r");
+        if (f && fscanf(f, "%d", &pid) != 1) pid = 0;
+        if (f) fclose(f);
+        usleep(1000);
+    }
+    return pid;
+}
+
+/* Starts a program that waits, and ends or stays. */
+static int do_start(bool stay) {
+    char *child[] = {"actor", "wait-for-signal", NULL};
+    pid_t pid;
+    if (posix_spawn(&pid, self, NULL, NULL, child, environ) != 0) return 1;
+    if (stay) sleep(5);
+    return 0;
+}
+
+/*
+ * Kills a program that nobody waits for: a child, a grandchild whose parent has ended, or
+ * both of them.
+ */
+static int do_kill_unnoticed(const char *whom) {
+    char *leave[] = {"actor", "start-and-leave", NULL};
+    char *stay[] = {"actor", "start-and-stay", NULL};
+    pid_t parent = 0, pid;
+    if (strcmp(whom, "child") == 0) do_start(false);
+    if (strcmp(whom, "grandchild") == 0) spawn(self, leave, environ, NULL);
+    if (strcmp(whom, "both") == 0) posix_spawn(&parent, self, NULL, NULL, stay, environ);
+    if ((pid = read_ready()) == 0) return 1;
+    if (parent) kill(parent, SIGSTOP);
+    kill(pid, SIGKILL);
+    if (parent) kill(parent, SIGKILL);
+    if (parent) wait_for(parent);
+    usleep(50000);
+    return 0;
+}
+
 /* Waits in the middle of the call: there is nobody who reads. */
 static void *make_forever(void *name) {
     open(name, O_WRONLY | O_CREAT, 0600);
@@ -784,6 +825,9 @@ int main(int argc, char **argv) {
     if (strcmp(what, "sandbox") == 0) return do_sandbox();
     if (strcmp(what, "close-all") == 0) return do_close_all();
     if (strcmp(what, "threads") == 0) return do_threads();
+    if (strcmp(what, "kill-unnoticed") == 0) return do_kill_unnoticed(argv[2]);
+    if (strcmp(what, "start-and-leave") == 0) return do_start(false);
+    if (strcmp(what, "start-and-stay") == 0) return do_start(true);
     if (strcmp(what, "end-busy") == 0) return do_end_busy(argv[2]);
     if (strcmp(what, "no-descriptors") == 0) return do_no_descriptors();
     if (strcmp(what, "outlive") == 0) return do_outlive();

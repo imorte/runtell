@@ -1000,6 +1000,30 @@ static void test_end_busy(void) {
     expect_count(1, "1 killed 9");
 }
 
+/* A child that was killed and that nobody has waited for. */
+static void test_kill_unnoticed(void) {
+    RUN(actor, "kill-unnoticed", "child");
+    expect(STARTS | GAPS, "1 start 0 BIN/actor | BIN/actor kill-unnoticed child\n"
+                          "2 start 1 BIN/actor | actor wait-for-signal\n"
+                          "2 killed 9\n"
+                          "1 exit 0\n");
+    RUN(actor, "kill-unnoticed", "grandchild");
+    expect(STARTS | GAPS, "1 start 0 BIN/actor | BIN/actor kill-unnoticed grandchild\n"
+                          "2 start 1 BIN/actor | actor start-and-leave\n"
+                          "3 start 2 BIN/actor | actor wait-for-signal\n"
+                          "2 exit 0\n"
+                          "3 killed 9\n"
+                          "1 exit 0\n");
+    /* Its parent was killed as well and could not tell. */
+    RUN(actor, "kill-unnoticed", "both");
+    expect(STARTS | GAPS, "1 start 0 BIN/actor | BIN/actor kill-unnoticed both\n"
+                          "2 start 1 BIN/actor | actor start-and-stay\n"
+                          "3 start 2 BIN/actor | actor wait-for-signal\n"
+                          "3 gap dropped files,net,env,children BIN/actor\n"
+                          "2 killed 9\n"
+                          "1 exit 0\n");
+}
+
 static void test_no_descriptors(void) {
     RUN(actor, "no-descriptors");
     expect(GAPS, "1 gap dropped files,net,env,children BIN/actor\n");
@@ -1367,6 +1391,7 @@ static const struct {
     {"close-all", test_close_all},
     {"threads", test_threads},
     {"end-busy", test_end_busy},
+    {"kill-unnoticed", test_kill_unnoticed},
     {"no-descriptors", test_no_descriptors},
     {"file-limit", test_file_limit},
     {"small-stack", test_small_stack},

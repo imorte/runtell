@@ -47,7 +47,7 @@ foreach(name
     sh no-copies sh-same bash-same zsh-same dash-same ksh-same scripts-same startup-files
     shell-options signal-to-shell env
     signed architectures never-ran
-    sandbox close-all threads end-busy no-descriptors file-limit small-stack outlive background background-shell
+    sandbox close-all threads end-busy kill-unnoticed no-descriptors file-limit small-stack outlive background background-shell
     wrecked-session killed stopped signals alone stop terminal
     npm git python)
   add_test(NAME macos-${name} COMMAND test_macos_observe $<TARGET_FILE:observe>

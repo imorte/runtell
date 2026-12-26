@@ -175,20 +175,24 @@ static process *add_process(rt_timeline *t, uint64_t pid) {
 
 /* ---- Working out what happened ---- */
 
-/* The program was started so that our library loads, and never reported. */
-static void settle_expected(rt_timeline *t, process *p) {
-    if (!p->expected || p->start == NONE) return;
-    const rt_event *start = &t->steps[p->start].event;
+/* Everything about the program is unknown, or at least it may be. */
+static void add_gap(rt_timeline *t, process *p, rt_gap_reason reason, uint64_t time_us) {
     rt_event gap;
     memset(&gap, 0, sizeof gap);
     gap.type = RT_EVENT_GAP;
     gap.proc = p->pid;
-    gap.time_us = start->time_us;
-    gap.u.gap.reason = RT_GAP_INJECT;
+    gap.time_us = time_us;
+    gap.u.gap.reason = reason;
     gap.u.gap.lost = LOST_ALL;
-    gap.u.gap.what = start->u.process.path;
+    gap.u.gap.what = p->start == NONE ? NULL : t->steps[p->start].event.u.process.path;
+    p->gap = add_step(t, &gap);
+}
+
+/* The program was started so that our library loads, and never reported. */
+static void settle_expected(rt_timeline *t, process *p) {
+    if (!p->expected || p->start == NONE) return;
     p->expected = false;
-    add_step(t, &gap);
+    add_gap(t, p, RT_GAP_INJECT, t->steps[p->start].event.time_us);
 }
 
 /* Between two programs there can be some that nobody has reported. */
@@ -282,20 +286,12 @@ void rt_timeline_add(void *context, const rt_event *event) {
 
 void rt_timeline_add_lost(rt_timeline *t, uint64_t pid, uint64_t time_us) {
     process *p = find(t, pid);
-    rt_event gap;
     if (!p) {
         t->stranger = true;
         return;
     }
     p->expected = false; /* that report is among them */
-    memset(&gap, 0, sizeof gap);
-    gap.type = RT_EVENT_GAP;
-    gap.proc = pid;
-    gap.time_us = time_us;
-    gap.u.gap.reason = RT_GAP_DROPPED;
-    gap.u.gap.lost = LOST_ALL;
-    gap.u.gap.what = p->start == NONE ? NULL : t->steps[p->start].event.u.process.path;
-    add_step(t, &gap);
+    add_gap(t, p, RT_GAP_DROPPED, time_us);
 }
 
 static bool is_running(const process *p) {
@@ -322,11 +318,15 @@ static int by_time(const void *a, const void *b) {
 
 void rt_timeline_finish(rt_timeline *t, uint64_t now_us) {
     t->now_us = now_us;
-    for (size_t i = 0; i < t->process_count; i++) {
+    /* The report we expect may be among what is missing. */
+    bool complete = !t->lost && !t->admitted;
+    /* The youngest first: if a child ended in the same moment, then before its parent. */
+    for (size_t i = t->process_count; i-- > 0;) {
         process *p = &t->processes[i];
         rt_event e;
         memset(&e, 0, sizeof e);
         e.proc = p->pid;
+        if (complete) settle_expected(t, p);
         if (p->ended) {
             e.type = RT_EVENT_EXIT;
             /* Other threads can go on for a moment after one has called exit. */
@@ -336,15 +336,11 @@ void rt_timeline_finish(rt_timeline *t, uint64_t now_us) {
             add_step(t, &e);
         } else if (p->start != NONE && is_running(p)) {
             /* Left in the background: what it does from now on is not recorded. */
-            e.type = RT_EVENT_GAP;
-            e.time_us = now_us;
-            e.u.gap.reason = RT_GAP_RUNNING;
-            e.u.gap.lost = LOST_ALL;
-            e.u.gap.what = t->steps[p->start].event.u.process.path;
-            add_step(t, &e);
+            add_gap(t, p, RT_GAP_RUNNING, now_us);
+        } else if (p->start != NONE && p->gap == NONE && complete) {
+            /* Killed, probably, and nobody could tell us. */
+            add_gap(t, p, RT_GAP_DROPPED, p->last_us);
         }
-        /* The report we expect may be among what is missing. */
-        if (!t->lost && !t->admitted) settle_expected(t, p);
     }
     if (t->step_count) qsort(t->steps, t->step_count, sizeof *t->steps, by_time);
 }

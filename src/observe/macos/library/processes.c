@@ -5,6 +5,7 @@
 #include <Availability.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libproc.h>
 #include <spawn.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -275,19 +276,6 @@ RT_INTERPOSE(hook_posix_spawn, posix_spawn);
 
 /* ---- Ending ---- */
 
-/* Everything ends up here, also returning from main. */
-void rt_hook_exit(int code) {
-    if (rt_observing()) {
-        rt_event e;
-        memset(&e, 0, sizeof e);
-        e.type = RT_EVENT_EXIT;
-        e.u.exit.code = code & 0xff;
-        rt_emit(&e);
-    }
-    _exit(code);
-}
-RT_INTERPOSE(rt_hook_exit, _exit);
-
 static pid_t waited(pid_t pid, int status) {
     if (pid > 0 && rt_observing() && (WIFEXITED(status) || WIFSIGNALED(status))) {
         rt_event e;
@@ -300,6 +288,50 @@ static pid_t waited(pid_t pid, int status) {
     }
     return pid;
 }
+
+static int waited_info(int rc, const siginfo_t *info) {
+    if (rc != 0 || !info || info->si_pid <= 0) return rc;
+    if (info->si_code == CLD_EXITED) {
+        waited(info->si_pid, (info->si_status & 0xff) << 8);
+    } else if (info->si_code == CLD_KILLED || info->si_code == CLD_DUMPED) {
+        waited(info->si_pid, info->si_status & 0x7f);
+    }
+    return rc;
+}
+
+/*
+ * Children that nobody has waited for. A program that was killed cannot report that itself,
+ * and once we are gone nobody can ask. They stay as they are: another thread may be about
+ * to wait for them.
+ */
+static void report_children(void) {
+    siginfo_t info;
+    if (waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT) != 0) return; /* the usual case */
+    pid_t *children = (pid_t *)(void *)rt_buffer_take();
+    int size = children ? proc_listpids(PROC_PPID_ONLY, (uint32_t)getpid(), children,
+                                        RT_PATH_SIZE) : 0;
+    for (int i = 0; i < size / (int)sizeof *children; i++) {
+        memset(&info, 0, sizeof info);
+        int rc = waitid(P_PID, (id_t)children[i], &info, WEXITED | WNOHANG | WNOWAIT);
+        if (rc == 0 && info.si_pid == 0) rt_ask_for_watch((uint64_t)children[i]);
+        else waited_info(rc, &info);
+    }
+    rt_buffer_give((char *)children);
+}
+
+/* Everything ends up here, also returning from main. */
+void rt_hook_exit(int code) {
+    if (rt_observing()) {
+        rt_event e;
+        report_children();
+        memset(&e, 0, sizeof e);
+        e.type = RT_EVENT_EXIT;
+        e.u.exit.code = code & 0xff;
+        rt_emit(&e);
+    }
+    _exit(code);
+}
+RT_INTERPOSE(rt_hook_exit, _exit);
 
 void rt_report_waited(pid_t pid, int status) {
     waited(pid, status);
@@ -339,16 +371,6 @@ static pid_t hook_wait4(pid_t pid, int *status, int options, struct rusage *usag
     return waited(child, child > 0 && status ? *status : own);
 }
 RT_INTERPOSE(hook_wait4, wait4);
-
-static int waited_info(int rc, const siginfo_t *info) {
-    if (rc != 0 || !info || info->si_pid <= 0) return rc;
-    if (info->si_code == CLD_EXITED) {
-        waited(info->si_pid, (info->si_status & 0xff) << 8);
-    } else if (info->si_code == CLD_KILLED || info->si_code == CLD_DUMPED) {
-        waited(info->si_pid, info->si_status & 0x7f);
-    }
-    return rc;
-}
 
 static int hook_waitid(idtype_t type, id_t id, siginfo_t *info, int options) {
     return waited_info(waitid(type, id, info, options), info);
