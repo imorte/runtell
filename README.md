@@ -14,7 +14,13 @@ runtell -o local.rec npm test    # the same, and save a record
 runtell show local.rec           # the summary of a saved record
 runtell show local.rec --all     # every single file and program
 runtell diff local.rec ci.rec    # what was different in another run
+runtell diff local.rec ci.rec --html report.html   # the same as a page with a timeline
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/report-dark.png">
+  <img alt="Two runs of npm test on one timeline. A table above it says that .env was read in A and not found in B" src="docs/report-light.png">
+</picture>
 
 The command runs as usual, with its own output and exit code. When it has ended, a
 summary appears on stderr:
@@ -97,7 +103,27 @@ the systems are not compared.
 The exit code is 0 if there is no difference that matters, 1 if there is one, and 125 if the records
 cannot be compared.
 
-What it cannot tell you: which value a variable had, except for the four named below, and what is
+### As a page
+
+`--html` makes a page for a browser instead of text, from two records or, with `show`, from one:
+
+```sh
+runtell diff local.rec ci.rec --html report.html
+runtell show local.rec --html report.html
+```
+
+Every program is a bar on a timeline, below the one that has started it. The bar is strong where
+Runtell saw the program do something and pale where it saw nothing: that the program was waiting,
+or only calculating. Click a program for its files, connections and variables. Click a difference
+to get to the program and the moment. Drag over the small timeline at the top to look closer.
+
+The page is a single file. It needs no network and loads nothing, so you can send it to somebody
+or keep it with a failed build. It says as much about you as the records do, see
+[below](#records-and-secrets).
+
+### What it cannot tell you
+
+Which value a variable had, except for the four named below, and what is
 different in a file. If a file with secrets such as `.env` still has the same size, a change in it
 goes unnoticed. So does a change in the code of a package if its version is the same.
 
@@ -116,7 +142,7 @@ and `.npmrc`, there is only the size.
 Of environment variables only the names are recorded. Four have their value, too, because it
 is harmless and often explains a difference: `NODE_ENV`, `CI`, `LANG` and `TZ`.
 
-Look through a record before you give it to somebody. Recognising a secret is guesswork,
+Look through a record, or a page made from it, before you give it to somebody. Recognising a secret is guesswork,
 and these stay in it as they are:
 
 - the hosts and addresses that programs talked to, and `user@host` in arguments;

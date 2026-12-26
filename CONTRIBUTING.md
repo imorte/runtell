@@ -29,6 +29,7 @@ Every pull request is tested on Linux, macOS and Windows.
 | `src/observe/<system>/` | Watching a command on one system |
 | `src/observe/common/` | How a library inside an observed program passes events on |
 | `src/diff/` | Comparing two records |
+| `src/report/` | The page with a timeline. `report.html`, `.css` and `.js` become part of the program |
 | `src/cli/` | Commands and options |
 | `tests/fixtures/` | Example records |
 | `tests/unit/` | Tests of the core |
@@ -63,6 +64,15 @@ into `RUNTELL_LIBRARY_DIR` and installed to `lib/runtell`.
 - Functions that can fail return `rt_status` and explain themselves through `rt_error`.
 - Check every allocation. Treat records as untrusted input.
 - Comments explain why, not what.
+
+## The page of a report
+
+`src/report/trace.c` finds out who did what and when, `report.c` writes that as JSON into the page,
+and `report.js` draws it. Everything from a record reaches the page as text: use `el()` and never
+`innerHTML`, inline styles or inline handlers. The page forbids those itself, and loading anything.
+
+To test it in a browser, configure with `-DRUNTELL_BROWSER=<path of Chrome or a relative>`. That
+needs Node.js 22 or newer.
 
 ## Exit codes
 
