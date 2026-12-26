@@ -389,11 +389,11 @@ static void test_descriptors(void) {
                            "1 read ok @/d/f\n"
                            "1 rename ok @/d/f @/g new\n"
                            "1 write ok @/x new\n"
-                           "1 rename ok @/g @/d/../x old\n"
-                           "1 rename ok @/d/../x @/g old\n"
+                           "1 write ok @/g old\n" /* exchanged */
+                           "1 write ok @/d/../x old\n"
                            "1 mkdir ok @/d/e\n"
                            "1 delete ok @/d/e\n"
-                           "1 write ok @\n"
+                           "1 probe ok @\n" /* where the file without a name is */
                            "1 write ok @/d/named new\n"
                            "1 exit 0\n";
     if (strcmp(out, expected) != 0) fail("expected:\n%s\ngot:\n%s", expected, out);

@@ -45,6 +45,9 @@ program has ended, even if Runtell is killed.
 - `existed` is looked up right before the call, unless its result tells it anyway. It is
   about the path itself: a link that leads nowhere is there. Left open if we may not look,
   or if the path leads each process to its own files, like `/dev/fd/3`.
+- Two files that change places (`RENAME_EXCHANGE`) are a `write` of each: both are still
+  there. A file without a name (`O_TMPFILE`) is a `probe` of its directory, and a `write`
+  once it gets a name.
 - `chdir` is reported only if it fails. A failed attempt to start a program is a `probe`.
 - Changes through a descriptor that is already open are not reported again. Mounting is
   not reported.

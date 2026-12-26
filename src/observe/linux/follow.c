@@ -342,12 +342,12 @@ static void opened(rt_tracer *t, rt_task *task, int64_t value) {
         descriptor_path(t, task, fd, found)) {
         path = found;
     }
-    if (flags & O_PATH) {
+    /*
+     * O_TMPFILE makes a file without a name in this directory. Nobody else can see it,
+     * and it is gone at the end unless linkat gives it a name.
+     */
+    if (flags & O_PATH || (flags & O_TMPFILE) == O_TMPFILE) {
         file(t, process, RT_FILE_PROBE, result, path);
-        return;
-    }
-    if ((flags & O_TMPFILE) == O_TMPFILE) { /* a file without a name in this directory */
-        file(t, process, RT_FILE_WRITE, result, path);
         return;
     }
     bool reads = (flags & O_ACCMODE) != O_WRONLY;
@@ -408,12 +408,14 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         file(t, process, RT_FILE_DELETE, result, task->path);
         break;
     case RT_CALL_RENAME:
-        if (task->flags & RENAME_EXCHANGE) task->existed = RT_EXISTED_YES;
-        if (task->flags & RENAME_NOREPLACE) task->existed = RT_EXISTED_NO;
-        change(t, process, RT_FILE_RENAME, result, task->path, task->to, task->existed);
-        if (task->flags & RENAME_EXCHANGE) {
-            change(t, process, RT_FILE_RENAME, result, task->to, task->path, task->existed);
+        if (task->flags & RENAME_EXCHANGE && result == RT_RESULT_OK) {
+            /* Both are still there, each with what was in the other one. */
+            change(t, process, RT_FILE_WRITE, result, task->path, NULL, RT_EXISTED_YES);
+            change(t, process, RT_FILE_WRITE, result, task->to, NULL, RT_EXISTED_YES);
+            break;
         }
+        change(t, process, RT_FILE_RENAME, result, task->path, task->to,
+               task->flags & RENAME_NOREPLACE ? RT_EXISTED_NO : task->existed);
         break;
     case RT_CALL_CHROOT:
         file(t, process, RT_FILE_PROBE, result, task->path);
