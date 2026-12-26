@@ -1109,14 +1109,6 @@ static void check_arguments(const statement *s, size_t index) {
     event_problem(got ? "wrong arguments:" : "no arguments:", index);
 }
 
-/* While an observer cannot watch something yet, there is no point in complaining about it. */
-static bool is_watched(const statement *s) {
-    unsigned part = s->verb == VERB_NET ? RT_LOST_NET
-                    : s->verb == VERB_HAS || s->verb == VERB_LOOKS_UP ? RT_LOST_ENV
-                                                                      : RT_LOST_FILES;
-    return (record.header.watched & part) != 0;
-}
-
 /* The variables that the program of this event was started with, or NULL if unknown. */
 static const char *const *environment_of(size_t index) {
     while (events[index].event->u.process.same_env) {
@@ -1146,7 +1138,7 @@ static bool has_variable(const char *const *env, const char *wanted) {
 static void compare_environments(void) {
     for (size_t i = 0; i < statement_count; i++) {
         const statement *s = &statements[i];
-        if (s->verb != VERB_HAS || !is_watched(s)) continue;
+        if (s->verb != VERB_HAS) continue;
         size_t process = labelled(s->who);
         if (process == NONE) continue; /* somebody has complained already */
         const char *const *env = environment_of(processes[process].start);
@@ -1159,7 +1151,7 @@ static void compare_must(void) {
     size_t after = 0; /* right after everything the current line describes */
     for (size_t i = 0; i < statement_count; i++) {
         const statement *s = &statements[i];
-        if (s->mood != MUST || s->verb == VERB_HAS || !is_watched(s)) continue;
+        if (s->mood != MUST || s->verb == VERB_HAS) continue;
         /* A line with a range is several statements in no particular order. */
         if (i == 0 || statements[i - 1].line != s->line) {
             start = s->then ? after : 0;
