@@ -20,6 +20,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <tlhelp32.h>
+#include <winternl.h>
 
 #define COUNT(a) (sizeof(a) / sizeof *(a))
 #define MOST_ARGUMENTS 32
@@ -717,32 +718,71 @@ static void test_waiting(void) {
 
 /* ---- Programs that end while they start others ---- */
 
-static int processes_called(const wchar_t *name, bool end) {
-    PROCESSENTRY32W entry;
-    int n = 0;
-    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (all == INVALID_HANDLE_VALUE) die("snapshot");
+/* How often somebody has to let go of a process before it runs. */
+static int suspended(HANDLE all, DWORD pid) {
+    THREADENTRY32 entry;
+    int most = 0;
     entry.dwSize = sizeof entry;
-    for (BOOL more = Process32FirstW(all, &entry); more; more = Process32NextW(all, &entry)) {
-        if (_wcsicmp(entry.szExeFile, name) != 0) continue;
-        n++;
-        HANDLE process = end ? OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID) : NULL;
-        if (process) TerminateProcess(process, 1);
-        if (process) CloseHandle(process);
+    for (BOOL more = Thread32First(all, &entry); more; more = Thread32Next(all, &entry)) {
+        if (entry.th32OwnerProcessID != pid) continue;
+        HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, entry.th32ThreadID);
+        if (!thread) continue;
+        int count = (int)SuspendThread(thread); /* as it was before */
+        if (count >= 0) ResumeThread(thread);
+        if (count > most) most = count;
+        CloseHandle(thread);
     }
-    CloseHandle(all);
-    return n;
+    return most;
 }
 
-/* How many are still there after a while. They would only need a moment. */
-static int left_behind(const wchar_t *name, int expected) {
-    int n = processes_called(name, false);
-    for (int i = 0; i < 100 && n > expected; i++) {
-        Sleep(50);
-        n = processes_called(name, false);
+/* Everything that tells whether a process waits for somebody to let it go or is only slow. */
+static void describe(HANDLE process, DWORD pid, int count, const outcome *o) {
+    PROCESS_BASIC_INFORMATION basic;
+    PEB peb;
+    FILETIME created, ended, kernel, user;
+    bool read = NtQueryInformationProcess(process, ProcessBasicInformation, &basic, sizeof basic,
+                                          NULL) >= 0 &&
+                ReadProcessMemory(process, basic.PebBaseAddress, &peb, sizeof peb, NULL);
+    GetProcessTimes(process, &created, &ended, &kernel, &user);
+    printf("left: %lu, suspended %d times, %s, %lu us of processor time\n", pid, count,
+           !read ? "cannot be read" : peb.Ldr ? "has run" : "has never run",
+           (kernel.dwLowDateTime + user.dwLowDateTime) / 10);
+    for (size_t i = 0; o && i < o->record.count; i++) {
+        if (o->record.events[i].proc == pid) print_event(&o->record.events[i]);
     }
-    processes_called(name, true);
-    return n;
+}
+
+/*
+ * Ends all programs with this name and returns how many there were that would never have
+ * ended: the one that started them is gone, so nobody lets go of those that are suspended.
+ * All others get the time they need, which can be long if the machine is busy.
+ */
+static int left_behind(const wchar_t *name, const outcome *o) {
+    int stuck = 0;
+    for (int i = 0;; i++) {
+        PROCESSENTRY32W entry;
+        int slow = 0;
+        HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS | TH32CS_SNAPTHREAD, 0);
+        if (all == INVALID_HANDLE_VALUE) die("snapshot");
+        entry.dwSize = sizeof entry;
+        for (BOOL more = Process32FirstW(all, &entry); more; more = Process32NextW(all, &entry)) {
+            if (_wcsicmp(entry.szExeFile, name) != 0) continue;
+            HANDLE process = OpenProcess(PROCESS_ALL_ACCESS, FALSE, entry.th32ProcessID);
+            if (!process) continue; /* it has just ended */
+            int count = suspended(all, entry.th32ProcessID);
+            if (count || i == 1200) {
+                describe(process, entry.th32ProcessID, count, o);
+                TerminateProcess(process, 1);
+                stuck++;
+            } else if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
+                slow++;
+            }
+            CloseHandle(process);
+        }
+        CloseHandle(all);
+        if (!slow) return stuck;
+        Sleep(50);
+    }
 }
 
 /* Processes of which neither the end is known nor that they went on. */
@@ -779,7 +819,7 @@ static void test_orphans(void) {
     if (!CopyFileW(probe64, child, FALSE)) die("copy");
     for (size_t i = 0; i < COUNT(each); i++) {
         const wchar_t *probe = each[i].wow64 ? probe32 : probe64;
-        int left[2], before = failures;
+        int left[2] = {0, 0}, before = failures;
         size_t forgotten = 0, seen = 0;
         if (GetFileAttributesW(probe) == INVALID_FILE_ATTRIBUTES) continue;
         for (int with = 0; with < 2; with++) {
@@ -795,16 +835,17 @@ static void test_orphans(void) {
                 if (!with) {
                     quote_all(line, argv);
                     CHECK(run_line(line, L"plain.txt", NULL, NULL) == (kill ? 0u : 7u));
+                    left[0] += left_behind(name, NULL);
                     continue;
                 }
                 outcome o = run_as(NULL, argv);
                 CHECK(o.tool_code == 0 && o.record.code == (kill ? 0 : 7));
+                left[1] += left_behind(name, &o);
                 forgotten += count_forgotten(&o);
                 seen += count_type(&o, RT_EVENT_PROCESS);
                 if (failures != before && round < 2) dump(&o, 50);
                 release(&o);
             }
-            left[with] = left_behind(name, 0);
         }
         printf("%ls threads, %ls%ls: %d left without Runtell, %d with it; %zu processes seen, "
                "the end of %zu unknown\n",
@@ -818,8 +859,8 @@ static void test_orphans(void) {
     for (int round = 0; round < 5; round++) {
         outcome o = RUN(probe64, L"spawner", L"4", L"60", L"terminate", child, L"held");
         CHECK(o.tool_code == 0 && o.record.code == 7);
+        CHECK(left_behind(name, &o) == 1);
         release(&o);
-        CHECK(left_behind(name, 1) == 1);
         CHECK(GetFileAttributesW(in_home(L"held.txt")) == INVALID_FILE_ATTRIBUTES);
     }
 }

@@ -38,7 +38,7 @@ add_executable(test_windows
   test_windows.c
   ${PROJECT_SOURCE_DIR}/src/observe/windows/shared/text.c)
 target_include_directories(test_windows PRIVATE ${PROJECT_SOURCE_DIR}/src/observe/windows/shared)
-target_link_libraries(test_windows PRIVATE runtell_core advapi32 shell32)
+target_link_libraries(test_windows PRIVATE runtell_core advapi32 ntdll shell32)
 add_dependencies(test_windows observe runtell)
 foreach(target IN ITEMS probe32 probe64 probe_other)
   if(TARGET ${target})
@@ -51,7 +51,7 @@ foreach(name IN LISTS tests)
     $<TARGET_FILE:observe> ${RUNTELL_LIBRARY_DIR} ${PROBE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/scratch)
   set_tests_properties(windows-${name} PROPERTIES TIMEOUT 240)
 endforeach()
-# It measures time.
-set_tests_properties(windows-real PROPERTIES RUN_SERIAL TRUE)
+# They measure time, or keep all processors busy with new processes.
+set_tests_properties(windows-orphans windows-real windows-waiting PROPERTIES RUN_SERIAL TRUE)
 # It stops a service that other tests need.
 set_tests_properties(windows-services PROPERTIES RUN_SERIAL TRUE)

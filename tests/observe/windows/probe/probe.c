@@ -395,7 +395,8 @@ static int spawn_waiting(wchar_t *self) {
                             parameters, &info, &attributes);
     printf("%08lx\n", (unsigned long)status);
     if (status < 0) return 1;
-    bool ended = WaitForSingleObject(process, 8000) == WAIT_OBJECT_0;
+    /* Nothing but a suspended thread takes that long, even on a busy machine. */
+    bool ended = WaitForSingleObject(process, 60000) == WAIT_OBJECT_0;
     if (!ended) TerminateProcess(process, 1);
     NtQueryObject(thread, ObjectBasicInformation, &rights, sizeof rights, NULL);
     printf("%s, thread %d, rights %lx\n", ended ? "ended" : "hangs",
