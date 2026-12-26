@@ -192,7 +192,7 @@ static bool add_segment(replay *r, const char *data, uint32_t used) {
             return true;
         }
         if (head[1] != RT_RECORD_READY) {
-            r->lost = true;
+            if (head[1] != RT_RECORD_OFF) r->lost = true;
         } else if (!add_item(r, data + at + RT_RECORD_HEADER, head[0] - RT_RECORD_HEADER)) {
             return false;
         }

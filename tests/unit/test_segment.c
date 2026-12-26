@@ -198,6 +198,38 @@ static void test_full(void) {
     free(s);
 }
 
+/* An event that only counts while it is switched on. */
+static void test_reserved(void) {
+    void *s = new_segment();
+    rt_event e = file_event(1001, "/one"), gap;
+    memset(&gap, 0, sizeof gap);
+    gap.type = RT_EVENT_GAP;
+    gap.proc = 7;
+    gap.u.gap.reason = RT_GAP_DROPPED;
+    gap.u.gap.lost = RT_LOST_FILES;
+    gap.u.gap.what = "/bin/program";
+    void *place = rt_segment_reserve(s, &gap);
+    CHECK(place && rt_segment_append(s, &e));
+    save("r.ev", s, RT_SEGMENT_SIZE);
+    replay();
+    CHECK(strcmp(seen, "1 read /one;") == 0);
+    for (uint64_t time = 1002; time < 1004; time++) {
+        rt_segment_switch_on(place, time);
+        save("r.ev", s, RT_SEGMENT_SIZE);
+        replay();
+        CHECK(strcmp(seen, time == 1002 ? "1 read /one;2 gap dropped;"
+                                        : "1 read /one;3 gap dropped;") == 0);
+        rt_segment_switch_off(place);
+    }
+    save("r.ev", s, RT_SEGMENT_SIZE);
+    replay();
+    CHECK(strcmp(seen, "1 read /one;") == 0);
+    while (rt_segment_append(s, &e)) continue;
+    CHECK(!rt_segment_reserve(s, &gap));
+    discard("r.ev");
+    free(s);
+}
+
 static void test_damage(void) {
     void *s = new_segment();
     rt_event one = file_event(1001, "/one"), two = file_event(1002, "/two");
@@ -316,6 +348,7 @@ int main(int argc, char **argv) {
     discard("1.ev"); /* a run that waited for ever has left it */
     test_all_types();
     test_full();
+    test_reserved();
     test_damage();
 #ifndef _WIN32
     test_shared();

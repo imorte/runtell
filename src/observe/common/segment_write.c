@@ -137,7 +137,8 @@ static size_t record_size(const rt_event *event, bool with_argv) {
     return e.overflow ? 0 : (RT_RECORD_HEADER + e.size + 7) / 8 * 8;
 }
 
-bool rt_segment_append(void *segment, const rt_event *event) {
+/* Returns where the record is, or NULL if it does not fit. */
+static char *add_record(void *segment, const rt_event *event, uint32_t state) {
     char *base = segment;
     volatile uint32_t *used = (volatile uint32_t *)segment;
     bool with_argv = true;
@@ -145,19 +146,36 @@ bool rt_segment_append(void *segment, const rt_event *event) {
     if (size == 0) {
         with_argv = false;
         size = record_size(event, false);
-        if (size == 0) return false;
+        if (size == 0) return NULL;
     }
 
     uint32_t at = load(used), start;
     do {
         start = at ? at : RT_SEGMENT_HEADER; /* a new segment is all zeros */
-        if (size > RT_SEGMENT_SIZE - start) return false;
+        if (size > RT_SEGMENT_SIZE - start) return NULL;
     } while (!replace(used, &at, start + (uint32_t)size));
 
     volatile uint32_t *record = (volatile uint32_t *)(base + start);
     store(&record[0], (uint32_t)size);
     encoder e = {base + start + RT_RECORD_HEADER, 0, size - RT_RECORD_HEADER, false};
     encode(&e, event, with_argv);
-    if (!e.overflow) store(&record[1], RT_RECORD_READY);
-    return true;
+    if (!e.overflow) store(&record[1], state);
+    return base + start;
+}
+
+bool rt_segment_append(void *segment, const rt_event *event) {
+    return add_record(segment, event, RT_RECORD_READY) != NULL;
+}
+
+void *rt_segment_reserve(void *segment, const rt_event *event) {
+    return add_record(segment, event, RT_RECORD_OFF);
+}
+
+void rt_segment_switch_on(void *place, uint64_t time_us) {
+    memcpy((char *)place + RT_RECORD_TIME, &time_us, sizeof time_us);
+    store((volatile uint32_t *)place + 1, RT_RECORD_READY);
+}
+
+void rt_segment_switch_off(void *place) {
+    store((volatile uint32_t *)place + 1, RT_RECORD_OFF);
 }

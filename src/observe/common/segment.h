@@ -37,6 +37,15 @@
 bool rt_segment_append(void *segment, const rt_event *event);
 
 /*
+ * An event that is only true if the program ends now: that it was in the middle of
+ * something. It does not count until it is switched on, and can be used again and again.
+ * Returns its place, or NULL if it does not fit.
+ */
+void *rt_segment_reserve(void *segment, const rt_event *event);
+void rt_segment_switch_on(void *place, uint64_t time_us);
+void rt_segment_switch_off(void *place);
+
+/*
  * Runtell's side: reads all segments in the directory after the command has
  * ended and passes the events to the sink in time order. `start_us` is the start
  * of the run on the same clock. If events were lost, for example because a file could
