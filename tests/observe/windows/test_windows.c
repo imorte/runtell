@@ -752,8 +752,8 @@ static int suspended(HANDLE all, DWORD pid) {
 /* Everything that tells whether a process waits for somebody to let it go or is only slow. */
 static void describe(HANDLE process, DWORD pid, int count, const outcome *o) {
     PROCESS_BASIC_INFORMATION basic;
-    PEB peb;
-    FILETIME created, ended, kernel, user;
+    PEB peb = {0};
+    FILETIME created, ended, kernel = {0}, user = {0};
     bool read = NtQueryInformationProcess(process, ProcessBasicInformation, &basic, sizeof basic,
                                           NULL) >= 0 &&
                 ReadProcessMemory(process, basic.PebBaseAddress, &peb, sizeof peb, NULL);
