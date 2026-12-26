@@ -79,6 +79,11 @@ char extra_name[100], extra_text[2000];
 bool no_copies;
 rlim_t file_limit;
 
+void script(const char *name, const char *text) {
+    snprintf(extra_name, sizeof extra_name, "%s", name);
+    snprintf(extra_text, sizeof extra_text, "%s", text);
+}
+
 void prepare_directory(void) {
     clear_directory(run_dir);
     clear_directory(session_dir);
@@ -342,6 +347,12 @@ void expect_count(size_t want, const char *line) {
     free(starts);
 }
 
+bool installed(const char *name) {
+    char command[200];
+    snprintf(command, sizeof command, "command -v %s >/dev/null", name);
+    return system(command) == 0;
+}
+
 /* ---- */
 
 int main(int argc, char **argv) {
@@ -369,8 +380,12 @@ int main(int argc, char **argv) {
     snprintf(home, sizeof home, "%s/home", work);
     if (mkdir(home, 0755) != 0) die(home);
     environ = clean;
-    bool real = strcmp(argv[5], "npm") == 0 || strcmp(argv[5], "git") == 0 ||
-                strcmp(argv[5], "python") == 0;
+    static const char *const with_path[] = {"npm", "git", "python", "real-node", "real-python",
+                                            "real-git"};
+    bool real = false;
+    for (size_t i = 0; i < sizeof with_path / sizeof *with_path; i++) {
+        real |= strcmp(argv[5], with_path[i]) == 0;
+    }
     setenv("PATH", real && *path ? path : "/usr/bin:/bin:/usr/sbin:/sbin", 1);
     setenv("HOME", home, 1);
     setenv("ACTOR", actor, 1);

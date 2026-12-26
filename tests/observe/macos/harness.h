@@ -44,12 +44,15 @@ extern int failures;
 
 /* What the next runs find. */
 extern char extra_name[100], extra_text[2000]; /* one more file, executable */
+void script(const char *name, const char *text); /* sets both */
 extern bool no_copies;    /* as if copies of system tools did not work here */
 extern rlim_t file_limit; /* 0 for none */
 
 void fail(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void die(const char *what) __attribute__((noreturn));
 void skip(const char *why) __attribute__((noreturn));
+
+bool installed(const char *name); /* only for tests that keep PATH, see main */
 
 void write_file(const char *directory, const char *name, const char *text, mode_t mode);
 char *read_file(const char *directory, const char *name); /* up to a limit; to be freed */

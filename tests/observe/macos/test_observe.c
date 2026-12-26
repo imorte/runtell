@@ -412,11 +412,6 @@ static void test_failures(void) {
 
 /* ---- Shells and env ---- */
 
-static void script(const char *name, const char *text) {
-    snprintf(extra_name, sizeof extra_name, "%s", name);
-    snprintf(extra_text, sizeof extra_text, "%s", text);
-}
-
 static void test_sh(void) {
     RUN("/bin/sh", "-c", "$0 touch a && /bin/echo x > found; exit 5", actor);
     expect_count(1, "1 start 0 /bin/sh | "
@@ -747,6 +742,9 @@ static void test_env(void) {
                           "1 gap protected files,net /usr/bin/env\n"
                           "1 start 0 BIN/actor | BIN/actor touch ./tool [tool]\n"
                           "1 exit 0\n");
+    snprintf(text, sizeof text, "#!%s names\n", actor); /* prints what it finds */
+    script("tool", text);
+    RUN("/usr/bin/env", "./tool");
     extra_name[0] = '\0';
 }
 
@@ -1171,12 +1169,6 @@ static void test_terminal(void) {
 }
 
 /* ---- Real programs ---- */
-
-static bool installed(const char *name) {
-    char command[200];
-    snprintf(command, sizeof command, "command -v %s >/dev/null", name);
-    return system(command) == 0;
-}
 
 /* The command must be visible or the record must admit that it is not. */
 static void check_seen(const char *program) {

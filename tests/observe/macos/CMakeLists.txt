@@ -1,22 +1,37 @@
 # The programs that are observed are built without sanitizers, like any program that
 # a user would run.
 set(programs ${CMAKE_CURRENT_BINARY_DIR}/programs)
-function(add_program name)
-  add_executable(${name} actor.c)
+function(add_program name source)
+  add_executable(${name} ${source})
   target_compile_options(${name} PRIVATE -Wall -Wextra)
   set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${programs})
 endfunction()
 
-add_program(actor)
-foreach(architecture x86_64 arm64e)
-  if(RUNTELL_BUILDS_${architecture})
-    add_program(actor-${architecture})
-    set_target_properties(actor-${architecture} PROPERTIES OSX_ARCHITECTURES ${architecture})
-  endif()
+foreach(program actor talker)
+  add_program(${program} ${program}.c)
+  foreach(architecture x86_64 arm64e)
+    if(RUNTELL_BUILDS_${architecture})
+      add_program(${program}-${architecture} ${program}.c)
+      set_target_properties(${program}-${architecture} PROPERTIES
+        OSX_ARCHITECTURES ${architecture})
+    endif()
+  endforeach()
 endforeach()
+add_program(framework framework.c)
+target_link_libraries(framework PRIVATE "-framework Network")
 
 add_library(plugin MODULE plugin.c)
-set_target_properties(plugin PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${programs})
+add_library(inserted SHARED plugin.c) # dyld does not insert the other kind
+set_target_properties(plugin inserted PROPERTIES PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY ${programs})
+# Without System Integrity Protection dyld also inserts it into the programs of macOS.
+set(architectures arm64)
+foreach(architecture x86_64 arm64e)
+  if(RUNTELL_BUILDS_${architecture})
+    list(APPEND architectures ${architecture})
+  endif()
+endforeach()
+set_target_properties(inserted PROPERTIES OSX_ARCHITECTURES "${architectures}")
 
 # The same program with the protections of macOS.
 function(add_signed name)
@@ -39,9 +54,17 @@ add_custom_command(OUTPUT ${programs}/actor-setuid
 get_property(signed GLOBAL PROPERTY runtell_signed)
 add_custom_target(runtell_signed_programs ALL DEPENDS ${signed} ${programs}/actor-setuid)
 
-add_executable(test_macos_observe test_observe.c harness.c)
-target_link_libraries(test_macos_observe PRIVATE runtell_core)
-foreach(name
+function(add_observe_tests program)
+  add_executable(${program} ${program}.c harness.c)
+  target_link_libraries(${program} PRIVATE runtell_core)
+  foreach(name ${ARGN})
+    add_test(NAME macos-${name} COMMAND ${program} $<TARGET_FILE:observe>
+      ${RUNTELL_LIBRARY_DIR} ${programs} ${CMAKE_CURRENT_BINARY_DIR}/work ${name})
+    set_tests_properties(macos-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+  endforeach()
+endfunction()
+
+add_observe_tests(test_observe
     open probe list change copy existed every-call newer-calls syscall deep load
     load-missing descriptors bind spawn spawn-open exec fork shell-functions failures
     sh no-copies file-tools file-tools-same sh-same bash-same zsh-same dash-same ksh-same scripts-same startup-files
@@ -50,10 +73,22 @@ foreach(name
     sandbox close-all threads end-busy kill-unnoticed no-descriptors file-limit small-stack outlive background background-shell
     wrecked-session killed stopped signals alone stop terminal
     npm git python)
-  add_test(NAME macos-${name} COMMAND test_macos_observe $<TARGET_FILE:observe>
-    ${RUNTELL_LIBRARY_DIR} ${programs} ${CMAKE_CURRENT_BINARY_DIR}/work ${name})
-  set_tests_properties(macos-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
-endforeach()
+add_observe_tests(test_network
+    tcp connectx net-syscall later never-asked undecided net-threads listen datagrams unix
+    resolve give-up framework net-architectures getenv names own-insert secret
+    real-node real-python real-git)
+
+add_executable(test_address test_address.c
+  ${PROJECT_SOURCE_DIR}/src/observe/macos/library/address.c)
+target_include_directories(test_address PRIVATE ${PROJECT_SOURCE_DIR}/src/observe/macos/library)
+target_link_libraries(test_address PRIVATE runtell_options)
+add_test(NAME macos-address COMMAND test_address)
+
+add_executable(test_timeline test_timeline.c)
+target_include_directories(test_timeline PRIVATE ${PROJECT_SOURCE_DIR}/src/observe/macos)
+target_link_libraries(test_timeline PRIVATE runtell_observe)
+add_test(NAME macos-timeline COMMAND test_timeline ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(macos-timeline PROPERTIES TIMEOUT 60)
 
 add_test(NAME macos-oldest-system COMMAND ${CMAKE_COMMAND}
   -DPROGRAM=$<TARGET_FILE:runtell> -DPROGRAM_OLDEST=${CMAKE_OSX_DEPLOYMENT_TARGET}
