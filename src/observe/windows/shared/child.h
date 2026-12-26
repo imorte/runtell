@@ -33,14 +33,25 @@ typedef struct rt_payload {
 typedef int (*rt_inject_function)(HANDLE process, DWORD pid, const rt_payload *payload);
 #define RT_INJECT_ORDINAL 2
 
+/* What cannot be seen in the new process. All zeros is what an ordinary one has. */
+typedef struct rt_start {
+    bool held;             /* the program wants it to stay suspended */
+    const wchar_t *script; /* if this is the cmd.exe for a batch file, the full path of that */
+    enum {
+        RT_OWN_VARIABLES,  /* they are where Windows keeps them */
+        RT_SAME_VARIABLES, /* it has those of its parent */
+        RT_GIVEN_VARIABLES /* they are here */
+    } variables_from;
+    const char **variables; /* freed by rt_child_adopt; NULL if nobody knows them */
+} rt_start;
+
 /*
  * Reports a new, still suspended process and loads our library into it. If that is
  * not possible, reports a gap instead; the process can run in any case. `parent` is
- * 0 for the command itself. `held` says that the program wants it to stay suspended.
- * `inject` may be NULL if there is no library.
+ * 0 for the command itself. `inject` may be NULL if there is no library.
  */
-void rt_child_adopt(HANDLE process, DWORD pid, DWORD parent, bool held, const rt_payload *settings,
-                    rt_inject_function inject);
+void rt_child_adopt(HANDLE process, DWORD pid, DWORD parent, const rt_start *start,
+                    const rt_payload *settings, rt_inject_function inject);
 
 /* Only reports it: for a process that has our library already. */
 void rt_child_report(HANDLE process, DWORD pid, DWORD parent);

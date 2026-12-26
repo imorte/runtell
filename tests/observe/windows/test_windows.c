@@ -543,7 +543,7 @@ static void test_signed(void) {
     CHECK(strcmp(o.output, "ended with 19\r\n") == 0);
     check_tree(&o, "probe64.exe spawn-signed = 0\n"
                    "  cmd.exe /c exit 19 = 19\n"
-                   "gap protected 15\n");
+                   "gap protected 11\n");
     if (failures != before) dump(&o, 100);
     release(&o);
 }
@@ -971,7 +971,7 @@ static void test_leave(void) {
     CHECK(o.tool_code == 0 && o.record.code == 0 && o.left == 0 && o.ms < 10000);
     check_tree(&o, "probe64.exe leave 1000 = 0\n"
                    "  probe64.exe linger 1000 = ?\n"
-                   "gap running 15\n");
+                   "gap running 11\n");
     CHECK(count_type(&o, RT_EVENT_GAP) == 1 &&
           o.record.events[o.record.count - 1].type == RT_EVENT_GAP);
     char *seen = own_files(&o, true);
@@ -1322,7 +1322,7 @@ static void test_library(void) {
     CHECK(o.tool_code == 0 && o.record.code == 0 && o.left == 0);
     printf("short path: %s\n", ascii ? "yes" : "no");
     check_tree(&o, ascii ? "probe64.exe create x.txt = 0\n"
-                         : "probe64.exe create x.txt = 0\ngap inject 15\n");
+                         : "probe64.exe create x.txt = 0\ngap inject 11\n");
     check_files(&o, ascii ? "write ok x.txt\n" : "");
     if (failures != before) dump(&o, 100);
     release(&o);
@@ -1338,7 +1338,7 @@ static void test_library(void) {
     CHECK(strcmp(o.output, "ended with 21\r\n") == 0);
     check_tree(&o, "probe64.exe spawn-limited = 0\n"
                    "  probe64.exe exit 21 = 21\n"
-                   "gap protected 15\n");
+                   "gap protected 11\n");
     if (failures != before) dump(&o, 100);
     release(&o);
 
@@ -1356,7 +1356,7 @@ static void test_library(void) {
         }
         o = RUN(probe64, L"exit", L"22");
         CHECK(o.tool_code == 0 && o.record.code == 22);
-        check_tree(&o, "probe64.exe exit 22 = 22\ngap inject 15\n");
+        check_tree(&o, "probe64.exe exit 22 = 22\ngap inject 11\n");
         if (failures != before) dump(&o, 100);
         release(&o);
     }
@@ -1370,7 +1370,7 @@ static void test_library(void) {
     CHECK(o.tool_code == 0 && o.record.code == 0);
     check_tree(&o, "probe64.exe spawn probe32.exe exit 23 = 0\n"
                    "  probe32.exe exit 23 = 23\n"
-                   "gap arch 15\n");
+                   "gap arch 11\n");
     if (failures != before) dump(&o, 100);
     release(&o);
 }
@@ -1417,7 +1417,7 @@ static void test_policies(void) {
             snprintf(expected, sizeof expected,
                      "probe64.exe policy %ls %ls cmd.exe /c exit 19 = 0\n"
                      "  cmd.exe /c exit 19 = 19\n%s",
-                     first, second, seen ? "" : "gap protected 15\n");
+                     first, second, seen ? "" : "gap protected 11\n");
             check_tree(&o, expected);
             if (failures != before) {
                 printf("%s, library in %ls\n", each[policy].name, library_dir);

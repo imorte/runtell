@@ -33,6 +33,14 @@ size_t rt_utf8(char *out, const wchar_t *text, size_t count) {
     return (size_t)(p - out);
 }
 
+size_t rt_utf8_name(char *out, const wchar_t *name, size_t count) {
+    size_t length = rt_utf8(out, name, count);
+    for (size_t i = 0; i < length; i++) {
+        if (out[i] >= 'a' && out[i] <= 'z') out[i] = (char)(out[i] - 32);
+    }
+    return length;
+}
+
 bool rt_starts_with(const wchar_t *text, size_t count, const wchar_t *prefix) {
     size_t i = 0;
     for (; prefix[i]; i++) {

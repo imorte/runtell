@@ -41,14 +41,14 @@ static void *begin(bool held) {
     return rt_thread_enter(RT_CREATING);
 }
 
-static void adopt(HANDLE process, bool held) {
+static void adopt(HANDLE process, const rt_start *start) {
     DWORD pid = GetProcessId(process);
     if (!pid) {
         rt_log_gap(RT_GAP_INJECT, RT_LOST_CHILDREN);
         return;
     }
     void *old = rt_thread_enter(RT_QUIET);
-    rt_child_adopt(process, pid, GetCurrentProcessId(), held, &rt_settings, rt_inject);
+    rt_child_adopt(process, pid, GetCurrentProcessId(), start, &rt_settings, rt_inject);
     rt_thread_leave(old);
 }
 
@@ -57,8 +57,9 @@ static BOOL finish(BOOL ok, void *old, bool held, const PROCESS_INFORMATION *inf
     DWORD error = GetLastError();
     rt_thread_leave(old);
     if (ok) {
+        rt_start start = {held, NULL, RT_OWN_VARIABLES, NULL};
         InterlockedIncrement(&rt_processes_created);
-        adopt(info->hProcess, held);
+        adopt(info->hProcess, &start);
         if (!held) ResumeThread(info->hThread);
     }
     if (!held) rt_log_creating(-1);
@@ -163,7 +164,8 @@ static NTSTATUS NTAPI on_create_user_process(HANDLE *process, HANDLE *thread,
     if (NT_SUCCESS(status)) {
         InterlockedIncrement(&rt_processes_created);
         if (parameters) {
-            adopt(*process, held);
+            const rt_start start = {held, NULL, RT_OWN_VARIABLES, NULL};
+            adopt(*process, &start);
         } else {
             /* A clone has our library and its hooks already. */
             rt_child_report(*process, GetProcessId(*process), GetCurrentProcessId());

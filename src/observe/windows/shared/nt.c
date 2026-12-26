@@ -15,6 +15,8 @@ bool rt_nt_load(void) {
     find(ntdll, "NtQueryDirectoryFileEx", &rt_nt.query_directory_ex);
     find(ntdll, "NtCreateUserProcess", &rt_nt.create_user_process);
     find(ntdll, "LdrRegisterDllNotification", &rt_nt.register_dll_callback);
+    find(ntdll, "NtWow64QueryInformationProcess64", &rt_nt.query_process64);
+    find(ntdll, "NtWow64ReadVirtualMemory64", &rt_nt.read_memory64);
     return find(ntdll, "NtCreateFile", &rt_nt.create_file) &&
            find(ntdll, "NtOpenFile", &rt_nt.open_file) &&
            find(ntdll, "NtQueryAttributesFile", &rt_nt.query_attributes) &&

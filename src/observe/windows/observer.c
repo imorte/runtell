@@ -268,7 +268,8 @@ static rt_status start(run *r, const rt_run_options *options, const rt_command *
     }
     r->root.pid = info.dwProcessId;
     r->root.handle = info.hProcess;
-    rt_child_adopt(info.hProcess, info.dwProcessId, 0, false, &r->payload, r->inject);
+    const rt_start how = {false, NULL, RT_OWN_VARIABLES, NULL};
+    rt_child_adopt(info.hProcess, info.dwProcessId, 0, &how, &r->payload, r->inject);
     if (!r->port || !RegisterWaitForSingleObject(&r->wait, info.hProcess, on_ended, r, INFINITE,
                                                  WT_EXECUTEONLYONCE)) {
         r->wait = NULL;
@@ -441,7 +442,9 @@ static void adopt_orphans(run *r, DWORD parent) {
         if (has_never_run(process) && !has_segment(r, RT_SEGMENT_HELD, pid) &&
             (!next_since || running_since(process) < next_since)) {
             if (!has_segment(r, RT_SEGMENT_FIRST, pid)) {
-                rt_child_adopt(process, pid, parent, false, &r->payload, r->inject);
+                /* What only its parent knew is lost. */
+                const rt_start how = {false, NULL, RT_OWN_VARIABLES, NULL};
+                rt_child_adopt(process, pid, parent, &how, &r->payload, r->inject);
             }
             watch(r, pid);
             let_go(all, pid);
@@ -524,7 +527,7 @@ static void report_running(const run *r, uint64_t time) {
         e.proc = r->running.items[i].pid;
         e.time_us = time;
         e.u.gap.reason = RT_GAP_RUNNING;
-        e.u.gap.lost = RT_LOST_ALL;
+        e.u.gap.lost = RT_LOST_ACTIONS;
         if (QueryFullProcessImageNameW(r->running.items[i].handle, 0, wide, &length)) {
             rt_utf8(path, wide, length);
             e.u.gap.what = path;
@@ -575,7 +578,7 @@ static void report_unseen(const run *r) {
         e.proc = pid;
         e.time_us = wcstoull(rest + 1, NULL, 16) + 1;
         e.u.gap.reason = RT_GAP_INJECT;
-        e.u.gap.lost = RT_LOST_ALL;
+        e.u.gap.lost = RT_LOST_ACTIONS;
         rt_log_event(&e);
     } while (FindNextFileW(search, &found));
     FindClose(search);
@@ -694,7 +697,6 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
 }
 
 const rt_observer *rt_observer_native(void) {
-    static const rt_observer observer = {"windows", RT_LOST_FILES | RT_LOST_CHILDREN,
-                                         run_command};
+    static const rt_observer observer = {"windows", RT_LOST_ALL, run_command};
     return &observer;
 }

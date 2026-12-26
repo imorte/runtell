@@ -106,6 +106,12 @@ typedef struct rt_nt_functions {
     (HANDLE process, int class, void *data, ULONG size, ULONG *needed);
     NTSTATUS(NTAPI *register_dll_callback)
     (ULONG flags, rt_dll_callback callback, void *context, void **cookie);
+
+    /* With these a 32-bit program looks into 64-bit ones. NULL in a 64-bit program. */
+    NTSTATUS(NTAPI *query_process64)
+    (HANDLE process, int class, void *data, ULONG size, ULONG *needed);
+    NTSTATUS(NTAPI *read_memory64)
+    (HANDLE process, uint64_t address, void *data, uint64_t size, uint64_t *done);
 } rt_nt_functions;
 
 extern rt_nt_functions rt_nt;

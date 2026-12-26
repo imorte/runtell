@@ -1,5 +1,6 @@
 #include "child.h"
 
+#include "environment.h"
 #include "text.h"
 
 #include <string.h>
@@ -10,6 +11,7 @@
 typedef struct names {
     wchar_t wide[NAME_MAX_UNITS];
     char path[RT_UTF8_SIZE(NAME_MAX_UNITS)];
+    char script[RT_UTF8_SIZE(NAME_MAX_UNITS)];
     union {
         UNICODE_STRING string; /* followed by its text */
         char space[sizeof(UNICODE_STRING) + NAME_MAX_UNITS * sizeof(wchar_t)];
@@ -23,9 +25,14 @@ static void fill(rt_event *e, rt_event_type type, DWORD pid) {
     e->time_us = rt_log_now();
 }
 
-static void report_process(names *n, HANDLE process, DWORD pid, DWORD parent) {
+/* Returns false if nobody knows which variables it has. */
+static bool report_process(names *n, HANDLE process, DWORD pid, DWORD parent,
+                           const rt_start *start) {
     DWORD length = NAME_MAX_UNITS;
-    const char **arguments = NULL;
+    const wchar_t *script = start->script;
+    const char **arguments = NULL, **variables = start->variables;
+    if (start->variables_from == RT_OWN_VARIABLES) variables = rt_read_environment(process);
+    const bool same = start->variables_from == RT_SAME_VARIABLES, known = same || variables;
     rt_event e;
     fill(&e, RT_EVENT_PROCESS, pid);
     if (!QueryFullProcessImageNameW(process, 0, n->wide, &length)) {
@@ -43,8 +50,16 @@ static void report_process(names *n, HANDLE process, DWORD pid, DWORD parent) {
     e.u.process.parent = parent;
     e.u.process.path = n->path;
     e.u.process.argv = arguments;
+    e.u.process.env = variables;
+    e.u.process.same_env = same;
+    if (script && wcslen(script) < NAME_MAX_UNITS) {
+        rt_utf8(n->script, script, wcslen(script));
+        e.u.process.script = n->script;
+    }
     rt_log_event(&e);
     rt_free_arguments(arguments);
+    rt_free_environment(variables);
+    return known;
 }
 
 /*
@@ -102,15 +117,15 @@ static HANDLE prepare(HANDLE process, DWORD pid, bool held, const rt_payload *se
     return section;
 }
 
-void rt_child_adopt(HANDLE process, DWORD pid, DWORD parent, bool held, const rt_payload *settings,
-                    rt_inject_function inject) {
+void rt_child_adopt(HANDLE process, DWORD pid, DWORD parent, const rt_start *start,
+                    const rt_payload *settings, rt_inject_function inject) {
     int outcome;
     names *n = VirtualAlloc(NULL, sizeof *n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!n) {
         rt_log_gap(RT_GAP_DROPPED, RT_LOST_CHILDREN);
         return;
     }
-    report_process(n, process, pid, parent);
+    unsigned lost = report_process(n, process, pid, parent, start) ? 0 : RT_LOST_ENV;
     enter_job(process, (HANDLE)(uintptr_t)settings->job);
 
     /*
@@ -118,14 +133,15 @@ void rt_child_adopt(HANDLE process, DWORD pid, DWORD parent, bool held, const rt
      * may have fewer rights. If our library never starts there, the segment stays
      * empty and Runtell notices it in the end.
      */
-    HANDLE section = prepare(process, pid, held, settings, inject, &outcome);
-    if (outcome != RT_LOADED) {
+    HANDLE section = prepare(process, pid, start->held, settings, inject, &outcome);
+    if (outcome != RT_LOADED) lost |= RT_LOST_ACTIONS;
+    if (lost) {
         rt_event e;
         fill(&e, RT_EVENT_GAP, pid);
-        e.u.gap.reason = (rt_gap_reason)outcome;
-        e.u.gap.lost = RT_LOST_ALL;
+        e.u.gap.reason = outcome == RT_LOADED ? RT_GAP_PROTECTED : (rt_gap_reason)outcome;
+        e.u.gap.lost = lost;
         e.u.gap.what = n->path;
-        if (section) {
+        if (section && outcome != RT_LOADED) {
             rt_log_event_to(section, &e); /* not empty any more: one gap is enough */
         } else {
             rt_log_event(&e);
@@ -141,6 +157,7 @@ void rt_child_report(HANDLE process, DWORD pid, DWORD parent) {
         rt_log_gap(RT_GAP_DROPPED, RT_LOST_CHILDREN);
         return;
     }
-    report_process(n, process, pid, parent);
+    const rt_start clone = {false, NULL, RT_SAME_VARIABLES, NULL};
+    report_process(n, process, pid, parent, &clone);
     VirtualFree(n, 0, MEM_RELEASE);
 }

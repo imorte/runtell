@@ -2,6 +2,7 @@ add_library(runtell_observe STATIC
   command.c
   observer.c
   shared/child.c
+  shared/environment.c
   shared/log.c
   shared/nt.c
   shared/text.c)

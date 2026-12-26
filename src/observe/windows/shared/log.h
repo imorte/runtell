@@ -51,8 +51,12 @@ void rt_log_event(const rt_event *event);
  */
 void rt_log_creating(LONG change);
 
-/* Something this process does cannot be seen. `lost` is a mask of rt_lost. */
-#define RT_LOST_ALL (RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN)
+/*
+ * Something this process does cannot be seen. `lost` is a mask of rt_lost. The variables that a
+ * program was started with are known from its parent even if nothing else is.
+ */
+#define RT_LOST_ACTIONS (RT_LOST_FILES | RT_LOST_NET | RT_LOST_CHILDREN)
+#define RT_LOST_ALL (RT_LOST_ACTIONS | RT_LOST_ENV)
 void rt_log_gap(rt_gap_reason reason, unsigned lost);
 
 /* Writes one event to a segment that is not our own. */

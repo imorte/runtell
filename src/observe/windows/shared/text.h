@@ -16,6 +16,12 @@
 size_t rt_utf8(char *out, const wchar_t *text, size_t count);
 
 /*
+ * The same for the name of an environment variable: in upper case, because Windows does not
+ * care. Only the letters of ASCII are changed.
+ */
+size_t rt_utf8_name(char *out, const wchar_t *name, size_t count);
+
+/*
  * Splits a command line exactly like CommandLineToArgvW, which cannot be used inside
  * other programs because it would load shell32.dll. The result is NULL-terminated and
  * freed with rt_free_arguments. NULL if there is no memory.

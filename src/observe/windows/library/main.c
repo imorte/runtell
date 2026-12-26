@@ -39,14 +39,14 @@ static void start(HINSTANCE self) {
     rt_thread_slot = TlsAlloc();
     rt_move_slot = TlsAlloc();
     if (rt_thread_slot >= TLS_MINIMUM_AVAILABLE || rt_move_slot >= TLS_MINIMUM_AVAILABLE) {
-        rt_log_gap(RT_GAP_INJECT, RT_LOST_ALL);
+        rt_log_gap(RT_GAP_INJECT, RT_LOST_ACTIONS);
         return;
     }
     LONG error = install_hooks();
     if (error) {
         /* A program can forbid itself to change code, which hooks need. */
         bool forbidden = error == ERROR_DYNAMIC_CODE_BLOCKED || error == ERROR_ACCESS_DENIED;
-        rt_log_gap(forbidden ? RT_GAP_PROTECTED : RT_GAP_INJECT, RT_LOST_ALL);
+        rt_log_gap(forbidden ? RT_GAP_PROTECTED : RT_GAP_INJECT, RT_LOST_ACTIONS);
         return;
     }
     rt_modules_start(self);
