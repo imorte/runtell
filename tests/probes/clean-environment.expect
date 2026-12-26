@@ -1,4 +1,7 @@
 gaps allowed
+given secret PROBE_PASSWORD
 main runs clean-environment
+main has PROBE_PASSWORD
 main starts child child
+child lacks PROBE_PASSWORD
 then child write ok from-child.txt

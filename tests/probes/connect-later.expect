@@ -1,0 +1,6 @@
+main runs connect-later
+main listen ok tcp 127.0.0.1 *
+then main connect pending tcp 127.0.0.1 *
+then main connect ok tcp 127.0.0.1 *
+then main connect refused tcp 127.0.0.1 *
+may main connect pending tcp 127.0.0.1 *

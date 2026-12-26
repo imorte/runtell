@@ -1,0 +1,6 @@
+main runs unix-socket
+main write ok s.sock
+main listen ok unix s.sock
+then main connect missing unix nothing.sock
+then main connect ok unix s.sock
+then main delete ok s.sock

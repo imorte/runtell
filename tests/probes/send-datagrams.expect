@@ -1,0 +1,3 @@
+# One line for all three. The receiver did not choose a port, so it is not a server.
+main runs send-datagrams
+main connect ok udp 127.0.0.1 *

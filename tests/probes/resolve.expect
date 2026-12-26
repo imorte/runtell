@@ -1,0 +1,5 @@
+main runs resolve
+main resolve ok localhost 127.0.0.1
+# "missing", or "unreachable" on a computer without a network.
+then main resolve ? no-such-host.invalid
+never main resolve ok no-such-host.invalid

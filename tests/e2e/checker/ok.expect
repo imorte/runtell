@@ -1,4 +1,7 @@
 main runs node argv /usr/bin/npm test
+main has DATABASE_URL
+main lacks NODE
+main looks-up PATH set
 main read ok ~/.npmrc
 then main read ok package.json
 then main write ok ~/.npm/_logs/*
@@ -7,6 +10,11 @@ then test becomes node argv test.js
 then test read ok test.js
 then test read ok .env.local
 then test write ok $TMP/test-*
+then test resolve ok db.internal fd00::5
+then test connect pending tcp 10.0.0.5 5432
+then test connect ok tcp 10.0.0.5 *
+test has NODE
+test looks-up DATABASE_URL set
 then test delete ok $TMP/test-*
 then test exits 0
 then main exits 0

@@ -2,15 +2,16 @@
 # <name>.c is in <name>.expect; the language is described in tests/e2e/check.c.
 
 set(probes
-  append-file arguments change-directory check-path clean-environment delete denied
-  home-and-tmp list-directory load-library make-directory many-files odd-names open-both
-  output path-arguments read-file read-input read-missing rename start-child start-failing
-  start-grandchild start-missing start-shell take-turns threads write-file)
+  append-file arguments change-directory check-path clean-environment connect connect-later
+  connect-refused delete denied home-and-tmp list-directory listen-in-use load-library
+  make-directory many-files odd-names open-both output path-arguments read-file read-input
+  read-missing rename resolve send-datagrams start-child start-failing start-grandchild
+  start-missing start-shell take-turns threads variables write-file)
 if(WIN32)
   list(APPEND probes file-calls-windows start-calls-windows)
 else()
   list(APPEND probes close-descriptors exec file-calls-unix fork killed start-calls-unix
-    start-killed)
+    start-killed unix-socket)
 endif()
 
 set(PROBE_DIR ${CMAKE_CURRENT_BINARY_DIR}/bin$<1:>)
@@ -57,5 +58,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND probes static)
   endif()
 endif()
+
+# The others do not load Winsock, as most programs do not.
+foreach(name IN ITEMS connect connect-later connect-refused listen-in-use resolve send-datagrams)
+  target_sources(probe-${name} PRIVATE net.c)
+  target_link_libraries(probe-${name} PRIVATE $<$<BOOL:${WIN32}>:ws2_32>)
+endforeach()
 
 set(PROBES ${probes} PARENT_SCOPE)

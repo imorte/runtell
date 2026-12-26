@@ -1,0 +1,2 @@
+main runs connect-refused
+main connect refused tcp 127.0.0.1 *

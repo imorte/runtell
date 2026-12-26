@@ -40,14 +40,18 @@ endfunction()
 
 # A raw record as observe writes it, and the same as runtell does.
 set(raw [[
-{"type":"header","format":2,"tool":"test","os":"raw","arch":"raw","started":"raw","cwd":".","argv":["/bin/dir/parent"],"watched":["files","children"]}
-{"type":"process","proc":700,"t":0,"parent":0,"path":"/bin/dir/parent","argv":["/bin/dir/parent"]}
+{"type":"header","format":2,"tool":"test","os":"raw","arch":"raw","started":"raw","cwd":".","argv":["/bin/dir/parent"],"watched":["files","net","env","children"]}
+{"type":"process","proc":700,"t":0,"parent":0,"path":"/bin/dir/parent","argv":["/bin/dir/parent"],"env":["CI=1","KEY"]}
 {"type":"file","proc":700,"t":5,"op":"load","result":"ok","path":"/usr/lib/libc.so"}
 {"type":"env","proc":700,"t":6,"name":"HOME","set":true}
 {"type":"file","proc":700,"t":10,"op":"read","result":"ok","path":"/w/dir/a.txt"}
-{"type":"process","proc":650,"t":20,"parent":700,"path":"/bin/dir/child","argv":["child","two words","3"]}
+{"type":"process","proc":650,"t":20,"parent":700,"path":"/bin/dir/child","argv":["child","two words","3"],"env":["CI=1"]}
 {"type":"file","proc":650,"t":30,"op":"write","result":"ok","path":"/w/dir/with space.txt"}
 {"type":"file","proc":650,"t":40,"op":"mkdir","result":"ok","path":"/w/dir/sub/..//made/"}
+{"type":"net","proc":650,"t":41,"op":"connect","proto":"tcp","result":"refused","addr":"127.0.0.1","port":8080}
+{"type":"net","proc":650,"t":42,"op":"resolve","result":"ok","host":"localhost","addrs":["::1","127.0.0.1"]}
+{"type":"net","proc":650,"t":43,"op":"listen","proto":"unix","result":"ok","addr":"/w/dir/s.sock"}
+{"type":"env","proc":650,"t":44,"name":"KEY","set":false}
 {"type":"file","proc":650,"t":50,"op":"rename","result":"ok","path":"/w/dir/made/2.tmp","to":"/w/dir/made/2.txt"}
 {"type":"file","proc":650,"t":50,"op":"rename","result":"ok","path":"/w/dir/made/1.tmp","to":"/w/dir/made/1.txt"}
 {"type":"file","proc":650,"t":55,"op":"probe","result":"missing","path":"/w/dir/made/3.txt"}
@@ -100,7 +104,8 @@ endfunction()
 
 set(read [[{"type":"file","proc":700,"t":10,"op":"read","result":"ok","path":"/w/dir/a.txt"}]])
 set(list [[{"type":"file","proc":700,"t":80,"op":"list","result":"ok","path":"/w/dir"}]])
-set(start [=["path":"/bin/dir/child","argv":["child","two words","3"]]=])
+set(start [=["path":"/bin/dir/child","argv":["child","two words","3"],"env":["CI=1"]]=])
+set(connect [["result":"refused","addr":"127.0.0.1"]])
 
 spoil(raw lost-event "expected, not seen:  main read ok a.txt" "${read}NEWLINE" nothing)
 spoil(raw wrong-result "expected, not seen:  main read ok a.txt"
@@ -142,6 +147,26 @@ spoil(raw wrong-exit "seen, not expected:  child exits 4" "\"code\":3" "\"code\"
 spoil(raw after-exit "after its exit:      #650 delete ok" "\"proc\":700,\"t\":70" "\"proc\":650,\"t\":70")
 spoil(raw gap "seen, not expected:  child has a gap: static, lost files of x"
   "${list}" "{\"type\":\"gap\",\"proc\":650,\"t\":80,\"reason\":\"static\",\"lost\":[\"files\"],\"what\":\"x\"}")
+spoil(raw no-connect "expected, not seen:  child connect refused tcp 127.0.0.1 *"
+  "\"port\":8080" "\"port\":0")
+spoil(raw other-address "seen, not expected:  child connect refused tcp 127.0.0.2 8080"
+  "${connect}" [["result":"refused","addr":"127.0.0.2"]])
+spoil(raw other-outcome "seen, not expected:  child connect ok tcp 127.0.0.1 8080"
+  "${connect}" [["result":"ok","addr":"127.0.0.1"]])
+spoil(raw other-socket "seen, not expected:  child listen ok unix t.sock" "s.sock" "t.sock")
+spoil(raw other-host "seen, not expected:  child resolve ok local ::1 127.0.0.1"
+  "\"localhost\"" "\"local\"")
+spoil(raw no-address "expected, not seen:  child resolve ok localhost 127.0.0.1"
+  "\"::1\",\"127.0.0.1\"" "\"::1\"")
+spoil(raw no-lookup "expected, not seen:  child looks-up KEY unset"
+  "\"name\":\"KEY\",\"set\":false" "\"name\":\"KEY\",\"set\":true")
+spoil(raw variable-lost "expected, not seen:  main has KEY" "[\"CI=1\",\"KEY\"]" "[\"CI=1\"]")
+spoil(raw variable-too-many "expected, not seen:  child lacks KEY"
+  "\"env\":[\"CI=1\"]" "\"same_env\":true")
+spoil(raw variables-unknown "expected, not seen:  child lacks KEY"
+  ",\"env\":[\"CI=1\"]" nothing)
+spoil(raw other-value "expected, not seen:  child has CI=1"
+  "\"env\":[\"CI=1\"]" "\"env\":[\"CI=12\"]")
 spoil(clean absolute-path "path not shortened:  /w/dir/a.txt" "$PROJECT/a.txt" "/w/dir/a.txt")
 spoil(clean unclean-path "unclean path:        $PROJECT/./a.txt" "$PROJECT/a.txt" "$PROJECT/./a.txt")
 spoil(clean numbers "wrong number:        process 5 appears after 1" "\"proc\":2," "\"proc\":5,")
@@ -152,8 +177,8 @@ spoil(clean header-cwd "wrong header:        cwd is /" "\"cwd\":\"$PROJECT\"" "\
 
 spoil(clean argument "path not shortened:  /w/dir/x in the arguments" "\"two words\"" "\"/w/dir/x\"")
 spoil(clean header-argument "path not shortened:  --file=/h/dir/x in the arguments"
-  "\"argv\":[\"/bin/dir/parent\"],\"watched\":[\"files\",\"children\"]}NEWLINE{\"type\":\"process\",\"proc\":1"
-  "\"argv\":[\"x\",\"--file=/h/dir/x\"],\"watched\":[\"files\",\"children\"]}NEWLINE{\"type\":\"process\",\"proc\":1")
+  "\"argv\":[\"/bin/dir/parent\"],\"watched\":[\"files\",\"net\",\"env\",\"children\"]}NEWLINE{\"type\":\"process\",\"proc\":1"
+  "\"argv\":[\"x\",\"--file=/h/dir/x\"],\"watched\":[\"files\",\"net\",\"env\",\"children\"]}NEWLINE{\"type\":\"process\",\"proc\":1")
 
 # Directories in arguments: real ones in raw events, short names in a record of runtell.
 file(WRITE ${ROOT}/arguments.expect "others allowed
@@ -233,6 +258,9 @@ bad_expectation(bad-process "chidl read ok a.txt")
 bad_expectation(bad-range "main read ok {1..3}.txt")
 bad_expectation(bad-quote "main read ok \"a.txt")
 bad_expectation(bad-rest "main read ok a.txt b.txt")
+bad_expectation(bad-protocol "main connect ok 127.0.0.1 80")
+bad_expectation(bad-variable "never main has KEY")
+bad_expectation(bad-lookup "main looks-up KEY")
 bad_expectation(bad-system "@beos main read ok a.txt")
 
 if(NOT failures EQUAL 0)

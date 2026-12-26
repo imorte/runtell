@@ -1,10 +1,18 @@
 # The run that test.cmake writes down, as a probe's expectation would describe it.
 given file a.txt
 main runs parent
+main has KEY
+main has CI=1
 main read ok a.txt
 then main starts child child argv "two words" 3
 then child write ok "with space.txt"
+child has CI=1
+child lacks KEY
 child mkdir ok made
+child connect refused tcp 127.0.0.1 *
+child resolve ok localhost 127.0.0.1
+child listen ok unix s.sock
+child looks-up KEY unset
 then child rename ok made/{1-2}.tmp -> made/{1-2}.txt
 then child exits 3
 then main delete ok $TMP/scratch

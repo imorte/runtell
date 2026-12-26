@@ -105,10 +105,10 @@ static const pattern patterns[] = {
     {"ASAN_*", RT_VARIABLE_TOOL},       {"UBSAN_*", RT_VARIABLE_TOOL},
 };
 
-static bool matches(const char *pattern, const char *name, size_t length) {
-    size_t n = strlen(pattern);
-    if (pattern[n - 1] == '*') return length >= n - 1 && strncmp(name, pattern, n - 1) == 0;
-    return length == n && strncmp(name, pattern, n) == 0;
+static bool matches(const char *wanted, const char *name, size_t length) {
+    size_t n = strlen(wanted);
+    if (wanted[n - 1] == '*') return length >= n - 1 && strncmp(name, wanted, n - 1) == 0;
+    return length == n && strncmp(name, wanted, n) == 0;
 }
 
 /* The first pattern that fits decides. */

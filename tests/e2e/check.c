@@ -25,6 +25,12 @@
  *   main becomes other               replaces itself with another program (exec)
  *   main exits 3                     every named process must exit; 0 if not stated
  *   main exits signal SIGKILL
+ *   main connect ok tcp 127.0.0.1 80 any operation, result and protocol; * is any port
+ *   main listen ok unix a.sock
+ *   main resolve ok localhost        and perhaps an address that must be among the results
+ *   main looks-up NAME set           an environment variable, or "unset"
+ *   main has NAME                    it was started with this variable, or lacks it. With
+ *   main lacks NAME=value            a value if the record has it
  *   any read ok a.txt                "any" is some process, no matter which
  *   any runs x                       some process runs this program
  *
@@ -43,7 +49,8 @@
  * "quotes" are taken literally and may use \" \\ \n \t and \x41.
  *
  * Whatever happens in the working, home and temporary directory, every started
- * program and every gap in files or children must be expected. Two lines relax this:
+ * program, every use of the network and every gap must be expected. That a variable was
+ * looked up need not be: libraries do that all the time. Two lines relax this:
  *
  *   others allowed    more events and programs than those described are fine
  *   gaps allowed      an expected event may be missing if a gap admits it
@@ -351,8 +358,25 @@ static void put_event(size_t index) {
             put_name("", e->u.gap.what);
         }
         break;
+    case RT_EVENT_NET:
+        printf("%s %s ", rt_net_op_name(e->u.net.op), rt_result_name(e->u.net.result));
+        if (e->u.net.op == RT_NET_RESOLVE) {
+            put_name("", e->u.net.host);
+            for (size_t i = 0; e->u.net.addrs && e->u.net.addrs[i]; i++) {
+                putchar(' ');
+                put_name("", e->u.net.addrs[i]);
+            }
+        } else {
+            printf("%s ", rt_net_proto_name(e->u.net.proto));
+            if (e->u.net.proto == RT_PROTO_UNIX && e->u.net.addr) put_place(s->path);
+            else put_name("", e->u.net.addr ? e->u.net.addr : "?");
+            if (e->u.net.port) printf(" %d", e->u.net.port);
+        }
+        break;
     default:
-        printf("%s", rt_event_type_name(e->type));
+        printf("looks-up ");
+        put_name("", e->u.env.name);
+        printf(e->u.env.is_set ? " set" : " unset");
     }
 }
 
@@ -540,6 +564,10 @@ static void read_events(void) {
                 s->own = s->own || s->to.root < ROOT_BIN;
             }
         }
+        if (e->type == RT_EVENT_NET && e->u.net.proto == RT_PROTO_UNIX && e->u.net.addr &&
+            e->u.net.addr[0] != '@') {
+            s->path = read_path(e->u.net.addr, &s->forbidden);
+        }
         if (e->type != RT_EVENT_PROCESS && ended) event_problem("after its exit:", i);
         if (e->type == RT_EVENT_EXIT && !ended) processes[p].exit = i;
         if (e->time_us < time && !out_of_order) {
@@ -560,7 +588,16 @@ static void read_events(void) {
 /* ---- Statements ---- */
 
 typedef enum mood { MUST, MAY, NEVER } mood;
-typedef enum verb { VERB_FILE, VERB_RUNS, VERB_STARTS, VERB_BECOMES, VERB_EXITS } verb;
+typedef enum verb {
+    VERB_FILE,
+    VERB_RUNS,
+    VERB_STARTS,
+    VERB_BECOMES,
+    VERB_EXITS,
+    VERB_NET,
+    VERB_LOOKS_UP,
+    VERB_HAS /* not an event, but true from the start of the process */
+} verb;
 
 typedef struct statement {
     int line;
@@ -581,6 +618,13 @@ typedef struct statement {
 
     int64_t code;
     const char *signal;
+
+    rt_net_proto proto;
+    const char *host, *addr; /* the address may be NULL for VERB_NET with a host */
+    int port;                /* ANY for *, 0 for none */
+
+    const char *variable;
+    bool is_set; /* VERB_LOOKS_UP: it was there; VERB_HAS: false for "lacks" */
 } statement;
 
 static statement *statements;
@@ -711,6 +755,34 @@ static word *read_program(word *w, statement *s) {
     return w;
 }
 
+/* Reads "<result> <protocol> <address> [port]" or "<result> <host> [address]". */
+static word *read_net(word *w, statement *s) {
+    rt_result result = RT_RESULT_OK;
+    if (!w->text) bad(s->line, "a result is missing");
+    if (!is_word(*w, "?") && !rt_result_from_name(w->text, &result)) bad(s->line, "unknown result");
+    s->result = is_word(*w, "?") ? ANY : (int)result;
+    w++;
+    if (s->op == RT_NET_RESOLVE) {
+        s->host = w->text;
+        if (!s->host) bad(s->line, "a host is missing");
+        w++;
+        s->addr = w->text;
+        return s->addr ? w + 1 : w;
+    }
+    if (!w->text || !rt_net_proto_from_name(w->text, &s->proto)) bad(s->line, "unknown protocol");
+    w++;
+    if (s->proto == RT_PROTO_UNIX) {
+        s->path = read_place(*w, s->line);
+        return w + 1;
+    }
+    s->addr = w->text;
+    if (!s->addr) bad(s->line, "an address is missing");
+    w++;
+    if (is_word(*w, "*")) s->port = ANY;
+    else if (w->text) s->port = (int)read_number(*w, s->line);
+    return w->text ? w + 1 : w;
+}
+
 static bool introduced(const char *label) {
     if (strcmp(label, "main") == 0) return true;
     for (size_t i = 0; i < statement_count; i++) {
@@ -747,6 +819,7 @@ static void read_statement(const char *text, int line) {
     }
 
     statement s;
+    rt_net_op net_op;
     memset(&s, 0, sizeof s);
     s.line = line;
     s.text = text;
@@ -777,6 +850,22 @@ static void read_statement(const char *text, int line) {
         if (is_word(w[1], "signal")) s.signal = (w += 2)->text;
         else s.code = read_number(*++w, line);
         w++;
+    } else if (is_word(*w, "looks-up")) {
+        s.verb = VERB_LOOKS_UP;
+        s.variable = w[1].text;
+        s.is_set = s.variable && is_word(w[2], "set");
+        if (!s.variable || (!s.is_set && !is_word(w[2], "unset"))) bad(line, "set or unset?");
+        w += 3;
+    } else if (is_word(*w, "has") || is_word(*w, "lacks")) {
+        s.verb = VERB_HAS;
+        s.is_set = is_word(*w, "has");
+        s.variable = w[1].text;
+        if (!s.variable || !s.who || s.then || s.mood != MUST) bad(line, "that makes no sense");
+        w += 2;
+    } else if (w->text && !w->quoted && rt_net_op_from_name(w->text, &net_op)) {
+        s.verb = VERB_NET;
+        s.op = (int)net_op;
+        w = read_net(w + 1, &s);
     } else {
         rt_file_op op = RT_FILE_READ;
         rt_result result = RT_RESULT_OK;
@@ -903,6 +992,25 @@ static bool same_arguments(const char *const *wanted, const char *const *got) {
     return !wanted[i] && !got[i];
 }
 
+static bool matches_net(const statement *s, const seen_event *seen) {
+    const rt_event *e = seen->event;
+    if (e->type != RT_EVENT_NET || s->op != (int)e->u.net.op) return false;
+    if (s->result != ANY && s->result != (int)e->u.net.result) return false;
+    if (s->op == RT_NET_RESOLVE) {
+        if (strcmp(s->host, e->u.net.host) != 0) return false;
+        for (size_t i = 0; s->addr && e->u.net.addrs && e->u.net.addrs[i]; i++) {
+            if (strcmp(s->addr, e->u.net.addrs[i]) == 0) return true;
+        }
+        return !s->addr;
+    }
+    if (s->proto != e->u.net.proto || !e->u.net.addr) return false;
+    if (s->proto == RT_PROTO_UNIX) {
+        return e->u.net.addr[0] != '@' && same_place(s->path, seen->path, false);
+    }
+    return strcmp(s->addr, e->u.net.addr) == 0 &&
+           (s->port == ANY ? e->u.net.port != 0 : s->port == e->u.net.port);
+}
+
 static bool matches(const statement *s, size_t index) {
     const seen_event *seen = &events[index];
     const rt_event *e = seen->event;
@@ -917,6 +1025,13 @@ static bool matches(const statement *s, size_t index) {
                (s->result == ANY || s->result == (int)e->u.file.result) &&
                same_place(s->path, seen->path, s->is_prefix) &&
                (s->op != RT_FILE_RENAME || same_place(s->to, seen->to, false));
+    case VERB_NET:
+        return matches_net(s, seen);
+    case VERB_LOOKS_UP:
+        return e->type == RT_EVENT_ENV && s->is_set == e->u.env.is_set &&
+               strcmp(s->variable, e->u.env.name) == 0;
+    case VERB_HAS:
+        return false;
     case VERB_EXITS:
         return e->type == RT_EVENT_EXIT && is_same(s->signal, e->u.exit.signal) &&
                (s->signal || s->code == e->u.exit.code);
@@ -957,12 +1072,16 @@ static bool admitted(const statement *s) {
             /* A process we know: the gap must be its own. */
             unsigned needed = RT_LOST_FILES | RT_LOST_CHILDREN;
             if (s->verb == VERB_FILE) needed = RT_LOST_FILES;
+            else if (s->verb == VERB_NET) needed = RT_LOST_NET;
+            else if (s->verb == VERB_HAS) needed = RT_LOST_ENV;
+            else if (s->verb == VERB_LOOKS_UP) needed = RT_LOST_FILES | RT_LOST_ENV;
             else if (s->verb != VERB_EXITS) needed = RT_LOST_CHILDREN;
             if (events[i].process == who && (e->u.gap.lost & needed)) return true;
         } else {
             /* Some process, or one whose start was not seen. */
             unsigned enough = RT_LOST_CHILDREN;
             if (!s->who && s->verb == VERB_FILE) enough |= RT_LOST_FILES;
+            if (!s->who && s->verb == VERB_NET) enough |= RT_LOST_NET;
             if (e->u.gap.lost & enough) return true;
         }
     }
@@ -990,12 +1109,57 @@ static void check_arguments(const statement *s, size_t index) {
     event_problem(got ? "wrong arguments:" : "no arguments:", index);
 }
 
+/* While an observer cannot watch something yet, there is no point in complaining about it. */
+static bool is_watched(const statement *s) {
+    unsigned part = s->verb == VERB_NET ? RT_LOST_NET
+                    : s->verb == VERB_HAS || s->verb == VERB_LOOKS_UP ? RT_LOST_ENV
+                                                                      : RT_LOST_FILES;
+    return (record.header.watched & part) != 0;
+}
+
+/* The variables that the program of this event was started with, or NULL if unknown. */
+static const char *const *environment_of(size_t index) {
+    while (events[index].event->u.process.same_env) {
+        size_t process = events[index].process, parent = processes[process].parent;
+        size_t before = NONE, of_parent = NONE;
+        for (size_t i = 0; i < index; i++) {
+            if (events[i].event->type != RT_EVENT_PROCESS) continue;
+            if (events[i].process == process) before = i;
+            else if (events[i].process == parent) of_parent = i;
+        }
+        index = before != NONE ? before : of_parent;
+        if (index == NONE) return NULL;
+    }
+    return events[index].event->u.process.env;
+}
+
+/* A name alone fits with and without a value. */
+static bool has_variable(const char *const *env, const char *wanted) {
+    size_t length = strlen(wanted);
+    for (size_t i = 0; env[i]; i++) {
+        if (strncmp(env[i], wanted, length) != 0) continue;
+        if (!env[i][length] || (env[i][length] == '=' && !strchr(wanted, '='))) return true;
+    }
+    return false;
+}
+
+static void compare_environments(void) {
+    for (size_t i = 0; i < statement_count; i++) {
+        const statement *s = &statements[i];
+        if (s->verb != VERB_HAS || !is_watched(s)) continue;
+        size_t process = labelled(s->who);
+        if (process == NONE) continue; /* somebody has complained already */
+        const char *const *env = environment_of(processes[process].start);
+        if (!env || has_variable(env, s->variable) != s->is_set) report_missing(s);
+    }
+}
+
 static void compare_must(void) {
     size_t start = 0; /* where the search for a statement begins */
     size_t after = 0; /* right after everything the current line describes */
     for (size_t i = 0; i < statement_count; i++) {
         const statement *s = &statements[i];
-        if (s->mood != MUST) continue;
+        if (s->mood != MUST || s->verb == VERB_HAS || !is_watched(s)) continue;
         /* A line with a range is several statements in no particular order. */
         if (i == 0 || statements[i - 1].line != s->line) {
             start = s->then ? after : 0;
@@ -1093,12 +1257,15 @@ static void compare_rest(void) {
                 continue;
             }
             kind = described(i, MUST, &found) ? "seen too often:" : "seen, not expected:";
-        } else if (e->type == RT_EVENT_PROCESS && !others_allowed) {
+        } else if ((e->type == RT_EVENT_NET || e->type == RT_EVENT_ENV) &&
+                   described(i, MUST, &found)) {
+            kind = "seen too often:";
+        } else if ((e->type == RT_EVENT_PROCESS || e->type == RT_EVENT_NET) && !others_allowed) {
             kind = "seen, not expected:";
         } else if (e->type == RT_EVENT_EXIT && processes[s->process].label) {
             kind = "seen, not expected:";
         } else if (e->type == RT_EVENT_GAP && !gaps_allowed &&
-                   (e->u.gap.lost & (RT_LOST_FILES | RT_LOST_CHILDREN))) {
+                   (e->u.gap.lost & record.header.watched)) {
             kind = "seen, not expected:";
         }
         if (!kind) continue;
@@ -1112,7 +1279,7 @@ static void show_seen(void) {
     printf("  What was seen in the directories and processes of the test:\n");
     for (size_t i = 0; i < record.count; i++) {
         const rt_event *e = events[i].event;
-        if (e->type == RT_EVENT_NET || e->type == RT_EVENT_ENV) continue;
+        if (e->type == RT_EVENT_ENV && !events[i].used) continue;
         if (e->type == RT_EVENT_FILE && !events[i].own && !events[i].used) continue;
         if (count++ >= 2 * MAX_SHOWN) continue;
         printf("    %4zu  ", i + 2);
@@ -1169,6 +1336,7 @@ int main(int argc, char **argv) {
         printf("no process has parent 0\n");
     }
     compare_must();
+    compare_environments();
     compare_exits();
     compare_end();
     compare_rest();

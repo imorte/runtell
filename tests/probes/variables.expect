@@ -1,0 +1,18 @@
+given variable CI=probe
+given variable NODE_ENV=probe
+given secret PROBE_PASSWORD
+main runs variables
+main has PROBE_PASSWORD
+main has CI=probe
+main has NODE_ENV=probe
+main lacks PROBE_ADDED
+main looks-up PROBE_PASSWORD set
+main looks-up CI set
+main looks-up PROBE_NOT_SET unset
+never main looks-up PROBE_PASSWORD unset
+main starts child child
+child has PROBE_PASSWORD
+child has PROBE_ADDED
+child has CI=other
+child lacks CI=probe
+then child write ok from-child.txt
