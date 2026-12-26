@@ -340,6 +340,69 @@ static int spawn_limited(wchar_t *self) {
                   &info);
 }
 
+/* What a program that goes around CreateProcess has to prepare. */
+static void *make_parameters(UNICODE_STRING *name, wchar_t *line) {
+    typedef NTSTATUS(NTAPI * make_function)(void **, UNICODE_STRING *, UNICODE_STRING *,
+                                            UNICODE_STRING *, UNICODE_STRING *, void *,
+                                            UNICODE_STRING *, UNICODE_STRING *, UNICODE_STRING *,
+                                            UNICODE_STRING *, ULONG);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    make_function make =
+        ntdll ? (make_function)(void *)GetProcAddress(ntdll, "RtlCreateProcessParametersEx") : NULL;
+    UNICODE_STRING command;
+    void *parameters;
+    RtlInitUnicodeString(&command, line);
+    if (!make ||
+        make(&parameters, name, NULL, NULL, &command, NULL, NULL, NULL, NULL, NULL, 1) < 0) {
+        return NULL;
+    }
+    return parameters;
+}
+
+/*
+ * The program asks only for the right to wait for the first thread. That must be enough to
+ * let the process run, and it must not get more than that. Only works in a 64-bit program.
+ */
+static int spawn_waiting(wchar_t *self) {
+    typedef NTSTATUS(NTAPI * create_function)(HANDLE *, HANDLE *, ACCESS_MASK, ACCESS_MASK, void *,
+                                              void *, ULONG, ULONG, void *, void *, void *);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    create_function start =
+        ntdll ? (create_function)(void *)GetProcAddress(ntdll, "NtCreateUserProcess") : NULL;
+    wchar_t path[1000], line[1000];
+    UNICODE_STRING name;
+    HANDLE process = NULL, thread = NULL;
+    PUBLIC_OBJECT_BASIC_INFORMATION rights = {0};
+    struct {
+        SIZE_T size;
+        ULONG_PTR attribute;
+        SIZE_T length;
+        const wchar_t *value;
+        SIZE_T *returned;
+    } attributes = {sizeof attributes, 0x20005, 0, NULL, NULL}; /* the name of the program */
+    struct {
+        SIZE_T size;
+        BYTE rest[0x50];
+    } info = {sizeof info, {0}};
+    swprintf(path, 1000, L"\\??\\%ls", self);
+    swprintf(line, 1000, L"\"%ls\" create waiting.txt", self);
+    RtlInitUnicodeString(&name, path);
+    attributes.length = name.Length;
+    attributes.value = path;
+    void *parameters = make_parameters(&name, line);
+    if (!start || !parameters) return 1;
+    NTSTATUS status = start(&process, &thread, PROCESS_ALL_ACCESS, SYNCHRONIZE, NULL, NULL, 0, 0,
+                            parameters, &info, &attributes);
+    printf("%08lx\n", (unsigned long)status);
+    if (status < 0) return 1;
+    bool ended = WaitForSingleObject(process, 8000) == WAIT_OBJECT_0;
+    if (!ended) TerminateProcess(process, 1);
+    NtQueryObject(thread, ObjectBasicInformation, &rights, sizeof rights, NULL);
+    printf("%s, thread %d, rights %lx\n", ended ? "ended" : "hangs",
+           WaitForSingleObject(thread, 1000) == WAIT_OBJECT_0, rights.GrantedAccess);
+    return 0;
+}
+
 /* Goes around CreateProcess. */
 static int spawn_native(wchar_t *self) {
     typedef struct information {
@@ -349,30 +412,20 @@ static int spawn_native(wchar_t *self) {
         CLIENT_ID id;
         ULONG_PTR image[8];
     } information;
-    typedef NTSTATUS(NTAPI * make_function)(void **, UNICODE_STRING *, UNICODE_STRING *,
-                                            UNICODE_STRING *, UNICODE_STRING *, void *,
-                                            UNICODE_STRING *, UNICODE_STRING *, UNICODE_STRING *,
-                                            UNICODE_STRING *, ULONG);
     typedef NTSTATUS(NTAPI * create_function)(UNICODE_STRING *, ULONG, void *, void *, void *,
                                               HANDLE, BOOLEAN, HANDLE, HANDLE, information *);
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     if (!ntdll) return 1;
-    make_function make =
-        (make_function)(void *)GetProcAddress(ntdll, "RtlCreateProcessParametersEx");
     create_function start = (create_function)(void *)GetProcAddress(ntdll, "RtlCreateUserProcess");
     wchar_t path[1000], line[1000];
-    UNICODE_STRING name, command;
+    UNICODE_STRING name;
     information created = {0};
-    void *parameters;
     DWORD code = 0;
     swprintf(path, 1000, L"\\??\\%ls", self);
     swprintf(line, 1000, L"\"%ls\" create native.txt", self);
     RtlInitUnicodeString(&name, path);
-    RtlInitUnicodeString(&command, line);
-    if (!make || !start ||
-        make(&parameters, &name, NULL, NULL, &command, NULL, NULL, NULL, NULL, NULL, 1) < 0) {
-        return 1;
-    }
+    void *parameters = make_parameters(&name, line);
+    if (!start || !parameters) return 1;
     created.size = sizeof created;
     NTSTATUS status =
         start(&name, 0x40, parameters, NULL, NULL, NULL, FALSE, NULL, NULL, &created);
@@ -636,6 +689,7 @@ int wmain(int argc, wchar_t **argv) {
     if (wcscmp(action, L"spawn-token") == 0) return spawn_token(argv[0]);
     if (wcscmp(action, L"spawn-limited") == 0) return spawn_limited(argv[0]);
     if (wcscmp(action, L"spawn-native") == 0) return spawn_native(argv[0]);
+    if (wcscmp(action, L"spawn-waiting") == 0) return spawn_waiting(argv[0]);
     if (wcscmp(action, L"spawn-signed") == 0) return spawn_signed();
     if (wcscmp(action, L"policy") == 0 && argc > 4) {
         return spawn_with_policy(wcstoull(argv[2], NULL, 0), wcstoull(argv[3], NULL, 0),

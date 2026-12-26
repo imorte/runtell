@@ -121,6 +121,21 @@ static BOOL WINAPI on_create_with_logon(const wchar_t *user, const wchar_t *doma
     return finish(ok, old, held, info);
 }
 
+/*
+ * We let go of the thread through its handle, for which the program may not have asked for
+ * enough rights. It gets one with exactly those it wanted: it could pass the handle on.
+ */
+static void take_rights(HANDLE *thread, ACCESS_MASK wanted, const OBJECT_ATTRIBUTES *name) {
+    HANDLE less;
+    BOOL inherit = name && name->Attributes & OBJ_INHERIT;
+    if (!DuplicateHandle(GetCurrentProcess(), *thread, GetCurrentProcess(), &less, wanted, inherit,
+                         0)) {
+        return;
+    }
+    rt_nt.close(*thread);
+    *thread = less;
+}
+
 /* For programs that go around CreateProcess. */
 static NTSTATUS NTAPI on_create_user_process(HANDLE *process, HANDLE *thread,
                                              ACCESS_MASK process_access, ACCESS_MASK thread_access,
@@ -133,11 +148,15 @@ static NTSTATUS NTAPI on_create_user_process(HANDLE *process, HANDLE *thread,
                                          process_name, thread_name, process_flags, thread_flags,
                                          parameters, create_info, attributes);
     }
+    const ACCESS_MASK enough =
+        THREAD_SUSPEND_RESUME | GENERIC_WRITE | GENERIC_ALL | MAXIMUM_ALLOWED;
     bool held = (thread_flags & RT_THREAD_CREATE_SUSPENDED) != 0;
+    ACCESS_MASK added = held || thread_access & enough ? 0 : THREAD_SUSPEND_RESUME;
     if (!held) rt_log_creating(1);
     NTSTATUS status = rt_nt.create_user_process(
-        process, thread, process_access, thread_access, process_name, thread_name, process_flags,
-        thread_flags | RT_THREAD_CREATE_SUSPENDED, parameters, create_info, attributes);
+        process, thread, process_access, thread_access | added, process_name, thread_name,
+        process_flags, thread_flags | RT_THREAD_CREATE_SUSPENDED, parameters, create_info,
+        attributes);
     /* This is the copy of a process that was just cloned. The original counts for itself. */
     if (status == STATUS_PROCESS_CLONED) return status;
     DWORD error = GetLastError();
@@ -150,6 +169,7 @@ static NTSTATUS NTAPI on_create_user_process(HANDLE *process, HANDLE *thread,
             rt_child_report(*process, GetProcessId(*process), GetCurrentProcessId());
         }
         if (!held) ResumeThread(*thread);
+        if (added) take_rights(thread, thread_access, thread_name);
     }
     if (!held) rt_log_creating(-1);
     SetLastError(error);

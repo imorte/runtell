@@ -705,6 +705,16 @@ static void test_processes(void) {
     release(&o);
 }
 
+static void test_waiting(void) {
+    int before = failures;
+    outcome o = compare_action(L"spawn-waiting");
+    check_tree(&o, "probe64.exe spawn-waiting = 0\n"
+                   "  probe64.exe create waiting.txt = 0\n");
+    check_files(&o, "write ok waiting.txt\n");
+    if (failures != before) dump(&o, 100);
+    release(&o);
+}
+
 /* ---- Programs that end while they start others ---- */
 
 static int processes_called(const wchar_t *name, bool end) {
@@ -1831,6 +1841,7 @@ int wmain(int argc, wchar_t **argv) {
         {L"split", test_split},
         {L"threads", test_threads},
         {L"typed", test_typed},
+        {L"waiting", test_waiting},
         {L"watching", test_watching},
         {L"wow64", test_wow64},
     };
