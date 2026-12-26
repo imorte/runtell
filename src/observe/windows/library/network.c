@@ -342,54 +342,94 @@ static void contact(rt_net_proto proto, rt_result result, const struct sockaddr 
     }
 }
 
-/* Whether it arrives is not known, only that it was sent. */
-static void sent_to(SOCKET s, const struct sockaddr *to, int length, bool ok) {
-    const DWORD error = GetLastError();
-    int type;
-    if (!to || length < (int)sizeof to->sa_family || length > (int)sizeof(rt_address) ||
-        (!ok && (error == WSAEFAULT || error == WSAEWOULDBLOCK)) || rt_network_is_quiet()) {
+/* Whom a datagram is for. The length is 0 if there is no address to speak of. */
+typedef struct target {
+    rt_address to;
+    size_t length;
+} target;
+
+/*
+ * This has to happen before the datagram is sent: afterwards another thread can hear that it is
+ * gone, and free the memory with the address.
+ */
+static void read_target(target *t, const struct sockaddr *to, int length) {
+    t->length = 0;
+    if (!to || length < (int)sizeof to->sa_family || length > (int)sizeof t->to ||
+        rt_network_is_quiet()) {
         return;
     }
+    __try {
+        memcpy(&t->to, to, (size_t)length);
+        t->length = (size_t)length;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        /* The function will say so. */
+    }
+}
+
+static void read_target_of(target *t, const WSAMSG *message) {
+    const struct sockaddr *to = NULL;
+    int length = 0;
+    __try {
+        if (message) {
+            to = message->name;
+            length = message->namelen;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        to = NULL;
+    }
+    read_target(t, to, length);
+}
+
+/* Whether it arrives is not known, only that it was sent. */
+static void sent_to(SOCKET s, const target *t, bool ok) {
+    const DWORD error = GetLastError();
+    const struct sockaddr *to = &t->to.any;
+    int type;
+    if (!t->length || (!ok && (error == WSAEFAULT || error == WSAEWOULDBLOCK))) return;
     const rt_result result = result_of(ok || error == WSA_IO_PENDING ? NO_ERROR : error);
     /* This is the way of nearly every datagram. */
-    if (rt_has_seen(&contacts, hash_contact(RT_PROTO_UDP, result, to, (size_t)length))) return;
+    if (rt_has_seen(&contacts, hash_contact(RT_PROTO_UDP, result, to, t->length))) return;
     /* For a connection the address means nothing. */
     if (type_of(s, &type) && type != SOCK_STREAM) {
-        contact(proto_of(to->sa_family, type), result, to, (size_t)length);
+        contact(proto_of(to->sa_family, type), result, to, t->length);
     }
     SetLastError(error);
 }
 
 static int WSAAPI on_sendto(SOCKET s, const char *data, int size, int flags,
                             const struct sockaddr *to, int length) {
+    target t;
+    read_target(&t, to, length);
     int result = ws.sendto(s, data, size, flags, to, length);
-    sent_to(s, to, length, result != SOCKET_ERROR);
+    sent_to(s, &t, result != SOCKET_ERROR);
     return result;
 }
 
 static int WSAAPI on_wsa_sendto(SOCKET s, WSABUF *data, DWORD count, DWORD *sent, DWORD flags,
                                 const struct sockaddr *to, int length, WSAOVERLAPPED *o,
                                 completion_routine done) {
+    target t;
+    read_target(&t, to, length);
     int result = ws.wsa_sendto(s, data, count, sent, flags, to, length, o, done);
-    sent_to(s, to, length, result == 0);
+    sent_to(s, &t, result == 0);
     return result;
 }
 
 static int WSAAPI on_sendmsg(SOCKET s, WSAMSG *message, DWORD flags, DWORD *sent, WSAOVERLAPPED *o,
                              completion_routine done) {
-    const struct sockaddr *to = message ? message->name : NULL;
-    int length = message ? message->namelen : 0;
+    target t;
+    read_target_of(&t, message);
     int result = ws.sendmsg(s, message, flags, sent, o, done);
-    sent_to(s, to, length, result == 0);
+    sent_to(s, &t, result == 0);
     return result;
 }
 
 static int PASCAL on_sendmsg_ex(SOCKET s, WSAMSG *message, DWORD flags, DWORD *sent,
                                 WSAOVERLAPPED *o, completion_routine done) {
-    const struct sockaddr *to = message ? message->name : NULL;
-    int length = message ? message->namelen : 0;
+    target t;
+    read_target_of(&t, message);
     int result = sendmsg_ex(s, message, flags, sent, o, done);
-    sent_to(s, to, length, result == 0);
+    sent_to(s, &t, result == 0);
     return result;
 }
 
