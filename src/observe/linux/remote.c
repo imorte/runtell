@@ -136,6 +136,9 @@ bool rt_remote_stat(pid_t tid, const char *name, struct stat *st) {
     return ok;
 }
 
+#define NO_LINKS 0x04 /* RESOLVE_NO_SYMLINKS */
+#define IN_ROOT 0x10  /* RESOLVE_IN_ROOT */
+
 /* What is at the end of the path, not following a last link. Opens it without effect. */
 static bool identify(int dir, const char *path, uint64_t resolve, struct stat *st) {
     struct {
@@ -149,17 +152,22 @@ static bool identify(int dir, const char *path, uint64_t resolve, struct stat *s
     return ok;
 }
 
-bool rt_remote_same_file(pid_t tid, const char *name, const char *base, const char *path) {
+static int open_link(pid_t tid, const char *name) {
     char link[64];
     snprintf(link, sizeof link, "/proc/%d/%s", (int)tid, name);
-    int there = open(link, O_PATH | O_CLOEXEC);
-    if (there < 0 && act_as_owner(tid)) {
-        there = open(link, O_PATH | O_CLOEXEC);
+    int fd = open(link, O_PATH | O_CLOEXEC);
+    if (fd < 0 && act_as_owner(tid)) {
+        fd = open(link, O_PATH | O_CLOEXEC);
         act_as_myself();
     }
+    return fd;
+}
+
+bool rt_remote_same_file(pid_t tid, const char *name, const char *base, const char *path) {
+    int there = open_link(tid, name);
     int here = open(base, O_PATH | O_CLOEXEC);
     /* Links to absolute paths must not lead out of its root. */
-    uint64_t resolve = strcmp(name, "root") == 0 ? 0x10 /* RESOLVE_IN_ROOT */ : 0;
+    uint64_t resolve = strcmp(name, "root") == 0 ? IN_ROOT : 0;
     while (*path == '/') path++;
     char *rest = strdup(path);
     bool same = false;
@@ -179,6 +187,62 @@ bool rt_remote_same_file(pid_t tid, const char *name, const char *base, const ch
     if (there >= 0) close(there);
     if (here >= 0) close(here);
     return same;
+}
+
+/* Like identify, but from the link `name` on. With `resolve` 0 one call is enough. */
+static bool look(pid_t tid, const char *name, const char *path, uint64_t resolve,
+                 struct stat *st) {
+    char full[RT_LINK_SIZE];
+    if (resolve) {
+        int start = open_link(tid, name);
+        if (start < 0) return false;
+        bool found = identify(start, path + strspn(path, "/"), resolve, st);
+        int error = errno;
+        close(start);
+        errno = error;
+        return found;
+    }
+    if (path[0] != '/') {
+        snprintf(full, sizeof full, "/proc/%d/%s/%s", (int)tid, name, path);
+        path = full;
+    }
+    bool found = lstat(path, st) == 0;
+    if (!found && act_as_owner(tid)) {
+        found = lstat(path, st) == 0;
+        act_as_myself();
+    }
+    return found;
+}
+
+/*
+ * Some paths lead every process to its own files, /dev/fd/3 for instance. They all go
+ * through /proc, where a program cannot create anything.
+ */
+static bool is_in_proc(const struct stat *st) {
+    static struct stat proc;
+    if (!proc.st_ino) stat("/proc", &proc);
+    return st->st_dev == proc.st_dev;
+}
+
+rt_existed rt_remote_existed(pid_t tid, const char *name, const char *path, bool own_view,
+                             bool below) {
+    char parent[PATH_MAX + 1];
+    struct stat st;
+    /*
+     * A link to an absolute path must be followed from its root and not from ours. Where
+     * that cannot be done we do not follow any.
+     */
+    uint64_t resolve = 0;
+    if (below || (own_view && strcmp(name, "root") == 0)) resolve = IN_ROOT;
+    else if (own_view) resolve = NO_LINKS;
+    if (look(tid, name, path, resolve, &st)) return RT_EXISTED_YES;
+    if (errno != ENOENT) return RT_EXISTED_UNKNOWN;
+
+    const char *slash = strrchr(path, '/');
+    int length = slash ? (int)(slash + 1 - path) : 0;
+    snprintf(parent, sizeof parent, "%.*s.", length, path);
+    if (!look(tid, name, parent, resolve, &st) || is_in_proc(&st)) return RT_EXISTED_UNKNOWN;
+    return RT_EXISTED_NO;
 }
 
 bool rt_remote_is_directory(pid_t tid, int fd) {

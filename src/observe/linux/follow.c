@@ -68,20 +68,27 @@ static void gap(rt_tracer *t, rt_process *process, rt_gap_reason reason, unsigne
 }
 
 static uint64_t file_at(rt_tracer *t, rt_process *process, uint64_t time_us, rt_file_op op,
-                        rt_result result, const char *path, const char *to) {
+                        rt_result result, const char *path, const char *to, rt_existed existed) {
     if (!path || (op == RT_FILE_RENAME && !to)) return 0;
     rt_event e = {.type = RT_EVENT_FILE, .proc = (uint64_t)process->pid, .time_us = time_us};
     e.u.file.op = op;
     e.u.file.result = result;
     e.u.file.path = path;
     e.u.file.to = to;
+    if (result == RT_RESULT_OK) e.u.file.existed = existed;
     return rt_queue_event(&t->queue, &e);
 }
 
-static void file(rt_tracer *t, rt_process *process, rt_file_op op, rt_result result,
-                 const char *path, const char *to) {
+/* `existed` is about `path`, or about `to` for a rename. */
+static void change(rt_tracer *t, rt_process *process, rt_file_op op, rt_result result,
+                   const char *path, const char *to, rt_existed existed) {
     if (path) announce(t, process);
-    file_at(t, process, rt_shared_now(t->shared), op, result, path, to);
+    file_at(t, process, rt_shared_now(t->shared), op, result, path, to, existed);
+}
+
+static void file(rt_tracer *t, rt_process *process, rt_file_op op, rt_result result,
+                 const char *path) {
+    change(t, process, op, result, path, NULL, RT_EXISTED_UNKNOWN);
 }
 
 /* ---- Paths ---- */
@@ -125,11 +132,11 @@ static void report_hidden(rt_tracer *t, rt_process *process, int error) {
 }
 
 /*
- * Returns the absolute path, or NULL if there is none to report. An empty path means
- * the descriptor itself, which the program has opened before.
+ * Returns the absolute path, or NULL if there is none to report. An empty path means the
+ * descriptor itself, which the program has opened before. If `look` is set,
+ * `task->existed` tells whether something is there.
  */
-static char *argument(rt_tracer *t, rt_task *task, uint64_t address, int dir,
-                      bool below_dir) {
+static char *argument(rt_task *task, uint64_t address, int dir, bool below_dir, bool look) {
     char path[PATH_MAX], base[RT_LINK_SIZE] = "", descriptor[24];
     const char *start = "cwd"; /* where the path starts, in /proc */
     bool own_view = task->process->own_view;
@@ -154,14 +161,10 @@ static char *argument(rt_tracer *t, rt_task *task, uint64_t address, int dir,
         task->hidden = EXDEV;
         return NULL;
     }
+    if (look) task->existed = rt_remote_existed(task->tid, start, path, own_view, below_dir);
     char *joined = join(base, path);
-    if (!joined) t->queue.dropped = true;
+    if (!joined) task->hidden = ENOMEM;
     return joined;
-}
-
-static char *call_path(rt_tracer *t, rt_task *task, const uint64_t *args, int dir, int path) {
-    if (path < 0) return NULL;
-    return argument(t, task, args[path], dir < 0 ? AT_FDCWD : (int)args[dir], false);
 }
 
 /* The file behind a descriptor. False if there is none to report. */
@@ -213,11 +216,28 @@ static void mapped(rt_tracer *t, rt_task *task, rt_result result) {
     }
     char path[RT_LINK_SIZE];
     if (!descriptor_path(t, task, task->fd, path)) return;
-    file(t, process, RT_FILE_LOAD, result, path, NULL);
+    file(t, process, RT_FILE_LOAD, result, path);
     remember(process, task->fd, 0, true);
 }
 
 /* ---- Calls ---- */
+
+/*
+ * The other calls tell it by their result: they work only with something new, or only with
+ * something that is there.
+ */
+static bool must_look(const rt_call *call, uint64_t flags) {
+    switch (call->kind) {
+    case RT_CALL_OPEN:
+    case RT_CALL_OPENAT2:
+    case RT_CALL_CREAT:
+        return (flags & (O_CREAT | O_EXCL | O_PATH)) == O_CREAT;
+    case RT_CALL_RENAME:
+        return !(flags & (RENAME_NOREPLACE | RENAME_EXCHANGE));
+    default:
+        return false;
+    }
+}
 
 bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uint64_t *args) {
     rt_process *process = task->process;
@@ -267,12 +287,13 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
     default:
         break;
     }
-    if (below_dir) {
-        task->path = argument(t, task, args[call->path], (int)args[call->dir], true);
-    } else {
-        task->path = call_path(t, task, args, call->dir, call->path);
+    bool look = must_look(call, task->flags);
+    int dir = call->dir < 0 ? AT_FDCWD : (int)args[call->dir];
+    int to_dir = call->to_dir < 0 ? AT_FDCWD : (int)args[call->to_dir];
+    if (call->path >= 0) {
+        task->path = argument(task, args[call->path], dir, below_dir, look && call->to < 0);
     }
-    task->to = call_path(t, task, args, call->to_dir, call->to);
+    if (call->to >= 0) task->to = argument(task, args[call->to], to_dir, false, look);
     task->call = call;
     if (call->kind == RT_CALL_EXEC) return true; /* if it works, the program will be known */
     report_hidden(t, process, task->hidden);
@@ -313,17 +334,20 @@ static void opened(rt_tracer *t, rt_task *task, int64_t value) {
     int flags = (int)task->flags;
     char found[RT_LINK_SIZE];
     const char *path = task->path;
+    rt_existed existed = task->existed;
+    if (!(flags & O_CREAT)) existed = RT_EXISTED_YES;
+    else if (flags & O_EXCL) existed = RT_EXISTED_NO;
     if (fd >= 0) forget(process, fd);
     if (task->call->kind == RT_CALL_OPEN_HANDLE && fd >= 0 &&
         descriptor_path(t, task, fd, found)) {
         path = found;
     }
     if (flags & O_PATH) {
-        file(t, process, RT_FILE_PROBE, result, path, NULL);
+        file(t, process, RT_FILE_PROBE, result, path);
         return;
     }
     if ((flags & O_TMPFILE) == O_TMPFILE) { /* a file without a name in this directory */
-        file(t, process, RT_FILE_WRITE, result, path, NULL);
+        file(t, process, RT_FILE_WRITE, result, path);
         return;
     }
     bool reads = (flags & O_ACCMODE) != O_WRONLY;
@@ -332,14 +356,15 @@ static void opened(rt_tracer *t, rt_task *task, int64_t value) {
         (flags & O_DIRECTORY || (fd >= 0 && rt_remote_is_directory(task->tid, fd)))) {
         /* Here "not a directory" does not mean that there is nothing. */
         if (value == -ENOTDIR) result = RT_RESULT_ERROR;
-        file(t, process, RT_FILE_LIST, result, path, NULL);
+        file(t, process, RT_FILE_LIST, result, path);
         return;
     }
     if (path) announce(t, process);
     uint64_t now = rt_shared_now(t->shared);
-    if (writes) file_at(t, process, now, RT_FILE_WRITE, result, path, NULL);
+    if (writes) file_at(t, process, now, RT_FILE_WRITE, result, path, NULL, existed);
     if (reads) {
-        uint64_t position = file_at(t, process, now, RT_FILE_READ, result, path, NULL);
+        uint64_t position =
+            file_at(t, process, now, RT_FILE_READ, result, path, NULL, RT_EXISTED_UNKNOWN);
         if (fd >= 0 && !writes) remember(process, fd, position, false);
     }
 }
@@ -364,32 +389,34 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         opened(t, task, value);
         break;
     case RT_CALL_PROBE:
-        file(t, process, RT_FILE_PROBE, to_probe_result(value), task->path, NULL);
+        file(t, process, RT_FILE_PROBE, to_probe_result(value), task->path);
         break;
     case RT_CALL_CHDIR: /* otherwise it shows in the paths that follow */
         if (value == -ENOTDIR) result = RT_RESULT_ERROR; /* it may be a file */
-        if (result != RT_RESULT_OK) file(t, process, RT_FILE_PROBE, result, task->path, NULL);
+        if (result != RT_RESULT_OK) file(t, process, RT_FILE_PROBE, result, task->path);
         break;
-    case RT_CALL_WRITE:
-        file(t, process, RT_FILE_WRITE, result, task->path, NULL);
+    case RT_CALL_CREATE:
+        change(t, process, RT_FILE_WRITE, result, task->path, NULL, RT_EXISTED_NO);
+        break;
+    case RT_CALL_CHANGE:
+        change(t, process, RT_FILE_WRITE, result, task->path, NULL, RT_EXISTED_YES);
         break;
     case RT_CALL_MKDIR:
-        file(t, process, RT_FILE_MKDIR, result, task->path, NULL);
+        file(t, process, RT_FILE_MKDIR, result, task->path);
         break;
     case RT_CALL_DELETE:
-        file(t, process, RT_FILE_DELETE, result, task->path, NULL);
+        file(t, process, RT_FILE_DELETE, result, task->path);
         break;
     case RT_CALL_RENAME:
-        file(t, process, RT_FILE_RENAME, result, task->path, task->to);
+        if (task->flags & RENAME_EXCHANGE) task->existed = RT_EXISTED_YES;
+        if (task->flags & RENAME_NOREPLACE) task->existed = RT_EXISTED_NO;
+        change(t, process, RT_FILE_RENAME, result, task->path, task->to, task->existed);
         if (task->flags & RENAME_EXCHANGE) {
-            file(t, process, RT_FILE_RENAME, result, task->to, task->path);
+            change(t, process, RT_FILE_RENAME, result, task->to, task->path, task->existed);
         }
         break;
-    case RT_CALL_LINK: /* a second name for the file */
-        file(t, process, RT_FILE_WRITE, result, task->to, NULL);
-        break;
     case RT_CALL_CHROOT:
-        file(t, process, RT_FILE_PROBE, result, task->path, NULL);
+        file(t, process, RT_FILE_PROBE, result, task->path);
         if (result == RT_RESULT_OK) process->own_view = true;
         break;
     case RT_CALL_VIEW:
@@ -397,7 +424,7 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         break;
     case RT_CALL_EXEC: /* it failed, or the thread would not have come back */
         report_hidden(t, process, task->hidden);
-        file(t, process, RT_FILE_PROBE, result, task->path, NULL);
+        file(t, process, RT_FILE_PROBE, result, task->path);
         break;
     case RT_CALL_MAP:
         mapped(t, task, result);
@@ -434,8 +461,8 @@ static bool may_write(const rt_call *call, uint64_t flags) {
     case RT_CALL_CREAT:
     case RT_CALL_OPEN_HANDLE:
         return !(flags & O_PATH) && (flags & (O_ACCMODE | O_CREAT | O_TRUNC)) != O_RDONLY;
-    case RT_CALL_WRITE:
-    case RT_CALL_LINK:
+    case RT_CALL_CREATE:
+    case RT_CALL_CHANGE:
     case RT_CALL_MKDIR:
     case RT_CALL_DELETE:
     case RT_CALL_RENAME:

@@ -235,6 +235,8 @@ static void show(void) {
                   rt_result_name(e->u.file.result));
             print_path(e->u.file.path);
             if (e->u.file.to) print_path(e->u.file.to);
+            if (e->u.file.existed == RT_EXISTED_NO) print(" new");
+            if (e->u.file.existed == RT_EXISTED_YES) print(" old");
             print("\n");
             break;
         case RT_EVENT_GAP:
@@ -305,17 +307,17 @@ static void copy_actor(const char *name, mode_t mode) {
 
 /* ---- Files ---- */
 
-static const char files_events[] = "1 write ok @/a\n"
-                                   "1 write ok @/a\n"
+static const char files_events[] = "1 write ok @/a new\n"
+                                   "1 write ok @/a old\n"
                                    "1 read ok @/a\n"
                                    "1 read ok @/a\n"
                                    "1 read missing @/none\n"
                                    "1 read missing @/a/b\n"
                                    "1 write error @/a\n"
-                                   "1 write ok @/a\n"
+                                   "1 write ok @/a old\n"
                                    "1 read ok @/a\n"
-                                   "1 write ok @/b\n"
-                                   "1 write ok @/b\n"
+                                   "1 write ok @/b new\n"
+                                   "1 write ok @/b old\n"
                                    "1 mkdir ok @/d\n"
                                    "1 mkdir error @/d\n"
                                    "1 list ok @/d\n"
@@ -327,14 +329,14 @@ static const char files_events[] = "1 write ok @/a\n"
                                    "1 probe ok @/a\n"
                                    "1 probe missing @/none\n"
                                    "1 probe ok @/a\n"
-                                   "1 write ok @/s\n"
+                                   "1 write ok @/s new\n"
                                    "1 probe ok @/s\n"
-                                   "1 write ok @/h\n"
+                                   "1 write ok @/h new\n"
                                    "1 write missing @/h2\n"
-                                   "1 rename ok @/b @/c\n"
+                                   "1 rename ok @/b @/c new\n"
                                    "1 rename missing @/none @/x\n"
-                                   "1 write ok @/a\n"
-                                   "1 write ok @/a\n"
+                                   "1 write ok @/a old\n"
+                                   "1 write ok @/a old\n"
                                    "1 delete ok @/c\n"
                                    "1 delete missing @/none\n"
                                    "1 delete ok @/d\n"
@@ -378,23 +380,67 @@ static void test_descriptors(void) {
                            "1 probe ok @/d (deleted)\n"
                            "1 probe ok @/gone\n"
                            "1 delete ok @/gone\n"
-                           "1 write ok @/d/f\n"
-                           "1 write ok @/d (deleted)/f\n"
+                           "1 write ok @/d/f new\n"
+                           "1 write ok @/d (deleted)/f new\n"
                            "1 read missing @/gone/f\n"
                            "1 probe ok @/d/f\n"
                            "1 read ok @/d/../d/f\n"
                            "1 probe ok @/d/f\n"
                            "1 read ok @/d/f\n"
-                           "1 rename ok @/d/f @/g\n"
-                           "1 write ok @/x\n"
-                           "1 rename ok @/g @/d/../x\n"
-                           "1 rename ok @/d/../x @/g\n"
+                           "1 rename ok @/d/f @/g new\n"
+                           "1 write ok @/x new\n"
+                           "1 rename ok @/g @/d/../x old\n"
+                           "1 rename ok @/d/../x @/g old\n"
                            "1 mkdir ok @/d/e\n"
                            "1 delete ok @/d/e\n"
                            "1 write ok @\n"
-                           "1 write ok @/d/named\n"
+                           "1 write ok @/d/named new\n"
                            "1 exit 0\n";
     if (strcmp(out, expected) != 0) fail("expected:\n%s\ngot:\n%s", expected, out);
+}
+
+static void test_existed(void) {
+    play("existed", "1 start actor by 0: actor existed @\n"
+                    "1 mkdir ok @/d\n"
+                    "1 mkdir ok @/d/sub\n"
+                    "1 list ok @/d\n"
+                    "1 write ok @/here new\n"
+                    "1 write ok @/d/there new\n"
+                    "1 write ok @/d/here new\n"
+                    "1 write ok @/d/there old\n"
+                    "1 write ok @/d/../here old\n"
+                    "1 write ok @/excl new\n"
+                    "1 write ok @/excl old\n"
+                    "1 write ok @/link new\n"
+                    "1 write ok @/dangling new\n"
+                    "1 write ok @/link old\n"
+                    "1 write ok @/dangling old\n"
+                    "1 write ok @/linked new\n"
+                    "1 write ok @/linked/there old\n"
+                    "1 write ok @/linked/new new\n"
+                    "1 write ok @/d/up new\n"
+                    "1 write ok @/d/sub/deep new\n"
+                    "1 write ok @/d/up/deep old\n"
+                    "1 write ok @/d/up/deeper new\n"
+                    "1 write ok @/a new\n"
+                    "1 write ok @/b new\n"
+                    "1 rename ok @/a @/b old\n"
+                    "1 rename ok @/b @/c new\n"
+                    "1 rename ok @/c @/d/here old\n"
+                    "1 rename ok @/d/here @/d/nowhere new\n"
+                    "1 rename ok @/dangling @/link old\n"
+                    "1 rename ok @/d/nowhere @/d/moved new\n"
+                    "1 write ok @/here old\n"
+                    "1 rename ok @/d @/e new\n"
+                    "1 rename ok @/e/../e @/e/../f new\n"
+                    "1 write ok @/f/there old\n"
+                    "1 write ok @/f/late new\n"
+                    "1 exit 0\n");
+    for (size_t i = 0; i < record.count; i++) {
+        const rt_event *e = &record.events[i];
+        if (e->type != RT_EVENT_FILE || !strstr(e->u.file.path, "/fd/77")) continue;
+        if (e->u.file.existed == RT_EXISTED_NO) fail("%s was there", e->u.file.path);
+    }
 }
 
 static void test_addresses(void) {
@@ -430,8 +476,8 @@ static void test_own_root(void) {
            "1 mkdir ok @/root\n"
            "1 mkdir ok @/same\n"
            "1 gap dropped files actor\n"
-           "1 write ok @/same/file\n"
-           "1 write ok @/same/again\n"
+           "1 write ok @/same/file new\n"
+           "1 write ok @/same/again new\n"
            "1 exit 0\n");
     for (size_t i = 0; i < record.count; i++) {
         const rt_event *e = &record.events[i];
@@ -446,8 +492,8 @@ static void test_own_root(void) {
 static void test_denied(void) {
     run(become_nobody, COMMAND(actor, "denied", scene));
     expect("1 start actor by 0: actor denied @\n"
-           "1 write ok @/locked\n"
-           "1 write ok @/locked\n"
+           "1 write ok @/locked new\n"
+           "1 write ok @/locked old\n"
            "1 write denied @/locked\n"
            "1 read denied @/locked\n"
            "1 exit 0\n");
@@ -479,7 +525,7 @@ static void test_library(void) {
 static void test_interrupted(void) {
     run(NULL, COMMAND(actor, "interrupted", scene));
     show();
-    if (count_lines("1 read ok @/pipe\n") != 1 || count_lines("2 write ok @/pipe\n") != 1 ||
+    if (count_lines("1 read ok @/pipe\n") != 1 || count_lines("2 write ok @/pipe old\n") != 1 ||
         count_lines("read") != 1) {
         fail("got:\n%s", out);
     }
@@ -488,7 +534,7 @@ static void test_interrupted(void) {
 
 static void test_no_descriptors(void) {
     play("no-descriptors", "1 start actor by 0: actor no-descriptors @\n"
-                           "1 write ok @/still here\n"
+                           "1 write ok @/still here new\n"
                            "1 exit 0\n");
 }
 
@@ -500,14 +546,14 @@ static void test_raw(void) {
     show();
     expect_code(0, 0);
 #ifdef __x86_64__
-    if (count_lines("1 write ok @/old\n1 delete ok @/old\n") != 1) fail("got:\n%s", out);
+    if (count_lines("1 write ok @/old new\n1 delete ok @/old\n") != 1) fail("got:\n%s", out);
     char path[256];
     in_scene(path, sizeof path, "i386");
     if ((access(path, F_OK) == 0) != (count_lines("1 gap arch files raw\n") == 1)) {
         fail("got:\n%s", out);
     }
 #endif
-    if (count_lines("1 write ok @/raw\n") != 1) fail("got:\n%s", out);
+    if (count_lines("1 write ok @/raw new\n") != 1) fail("got:\n%s", out);
 }
 
 static void test_raw_32(void) {
@@ -528,7 +574,7 @@ static void test_forks(void) {
                   "2 start actor by 1: actor forks @\n"
                   "3 start actor by 2: actor forks @\n"
                   "3 exit 6\n"
-                  "2 write ok @/child\n"
+                  "2 write ok @/child new\n"
                   "2 exit 5\n"
                   "1 exit 0\n");
 }
@@ -707,10 +753,10 @@ static void test_threads(void) {
     show();
     if (count_lines("1 write ok @/t") != 800 || count_lines("\n") != 802) fail("got:\n%s", out);
     play("first-thread-ends", "1 start actor by 0: actor first-thread-ends @\n"
-                              "1 write ok @/late\n"
+                              "1 write ok @/late new\n"
                               "1 exit 4\n");
     play("exec-thread", "1 start actor by 0: actor exec-thread @\n"
-                        "1 write ok @/before\n"
+                        "1 write ok @/before new\n"
                         "1 start actor by 0: '' exit .\n"
                         "1 exit 3\n");
 }
@@ -731,7 +777,7 @@ static void test_many(void) {
 static void test_untraced(void) {
     play("untraced", "1 start actor by 0: actor untraced @\n"
                      "2 start actor by 1: actor untraced @\n"
-                     "2 write ok @/escaped\n"
+                     "2 write ok @/escaped new\n"
                      "2 exit 0\n"
                      "1 exit 0\n");
 }
@@ -997,8 +1043,8 @@ static void test_terminal(void) {
     code = in_terminal("suspends", NULL, "");
     if (code != 20) fail("SIGSTOP: %d", code);
     expect("1 start actor by 0: actor suspends @\n"
-           "1 write ok @/ready\n"
-           "1 write ok @/continued\n"
+           "1 write ok @/ready new\n"
+           "1 write ok @/continued new\n"
            "1 exit 0\n");
 }
 
@@ -1018,9 +1064,9 @@ static void test_ring(void) {
     show();
     if (record.code == 77) skip("io_uring is not available");
     expect("1 start actor by 0: actor ring @\n"
-           "1 write ok @/after nothing\n"
+           "1 write ok @/after nothing new\n"
            "1 gap trace files net actor\n"
-           "1 write ok @/after open\n"
+           "1 write ok @/after open new\n"
            "1 probe ok @/by ring\n"
            "1 exit 0\n");
 }
@@ -1102,7 +1148,7 @@ static void test_low_memory(void) {
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) fail("the observer: %#x", status);
     show();
     expect_code(3, 0);
-    if (!strstr(out, "2 start actor by 1:\n2 exit 3\n1 write ok @/after\n1 exit 3\n"
+    if (!strstr(out, "2 start actor by 1:\n2 exit 3\n1 write ok @/after new\n1 exit 3\n"
                      "1 gap dropped files net env children\n")) {
         fail("got:\n%s", out);
     }
@@ -1150,7 +1196,7 @@ static void test_other_user(void) {
     need_root();
     run(NULL, COMMAND(actor, "other-user", scene, scene));
     expect_files("1 start actor by 0: actor other-user @ @\n"
-                 "1 write ok @\n"
+                 "1 write ok @ old\n"
                  "1 start actor by 0: other files @\n");
 }
 
@@ -1193,6 +1239,7 @@ static const struct {
     {"files", test_files},
     {"static", test_static},
     {"descriptors", test_descriptors},
+    {"existed", test_existed},
     {"addresses", test_addresses},
     {"deep", test_deep},
     {"own-root", test_own_root},

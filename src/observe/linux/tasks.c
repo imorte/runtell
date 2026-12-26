@@ -29,6 +29,7 @@ void rt_task_forget_call(rt_task *task) {
     task->path = NULL;
     task->to = NULL;
     task->hidden = 0;
+    task->existed = RT_EXISTED_UNKNOWN;
     task->call = NULL;
 }
 

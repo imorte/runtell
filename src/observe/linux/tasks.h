@@ -51,6 +51,7 @@ typedef struct rt_task {
     char *path;
     char *to;
     int hidden; /* errno: why we could not find out a path, 0 if we could */
+    rt_existed existed; /* whether there was something where the call puts a file */
     uint64_t flags;
     uint64_t first; /* the first argument */
     int fd;

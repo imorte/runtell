@@ -22,11 +22,11 @@ typedef enum rt_call_kind {
     RT_CALL_OPEN_HANDLE, /* has no path, only the new descriptor tells */
     RT_CALL_PROBE,
     RT_CALL_CHDIR,
-    RT_CALL_WRITE, /* changes a file by its path */
+    RT_CALL_CREATE, /* makes something new, and fails if something is there */
+    RT_CALL_CHANGE, /* something that is there */
     RT_CALL_MKDIR,
     RT_CALL_DELETE,
     RT_CALL_RENAME,
-    RT_CALL_LINK,
     RT_CALL_CHROOT,
     RT_CALL_VIEW, /* afterwards paths may lead to other files than before */
     RT_CALL_EXEC,

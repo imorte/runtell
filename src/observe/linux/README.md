@@ -42,6 +42,9 @@ program has ended, even if Runtell is killed.
   another program right away, and only that one is reported.
 - Opening a directory is `list`. Changing a file by its path (`chmod`, `chown`,
   `utimensat`, extended attributes) is `write`, and so is a new link.
+- `existed` is looked up right before the call, unless its result tells it anyway. It is
+  about the path itself: a link that leads nowhere is there. Left open if we may not look,
+  or if the path leads each process to its own files, like `/dev/fd/3`.
 - `chdir` is reported only if it fails. A failed attempt to start a program is a `probe`.
 - Changes through a descriptor that is already open are not reported again. Mounting is
   not reported.

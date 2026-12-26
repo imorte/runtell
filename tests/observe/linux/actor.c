@@ -144,6 +144,46 @@ static int descriptors(void) {
     return 0;
 }
 
+/* Whether something was there before, seen from places where that is easily mistaken. */
+static int existed(void) {
+    struct {
+        unsigned long long flags, mode, resolve;
+    } how = {O_WRONLY | O_CREAT, 0644, 0x10 /* RESOLVE_IN_ROOT */};
+    check(mkdir("d", 0755) == 0 && mkdir("d/sub", 0755) == 0, "mkdir");
+    int d = open("d", O_RDONLY | O_DIRECTORY);
+    /* The same name here and there. */
+    check(touch("here") && touch("d/there"), "touch");
+    close(openat(d, "here", O_WRONLY | O_CREAT, 0644));
+    close(openat(d, "there", O_WRONLY | O_CREAT, 0644));
+    close(openat(d, "../here", O_WRONLY | O_CREAT | O_TRUNC, 0644));
+    close(open("excl", O_WRONLY | O_CREAT | O_EXCL, 0644));
+    close(open("excl", O_WRONLY));
+    /* A link is something, wherever it leads. */
+    check(symlink("here", "link") == 0 && symlink("nowhere", "dangling") == 0, "symlink");
+    check(touch("link") && touch("dangling"), "touch");
+    check(symlink("d", "linked") == 0 && touch("linked/there") && touch("linked/new"), "touch");
+    /* Down there this is not the root directory. */
+    check(symlink("/sub", "d/up") == 0 && touch("d/sub/deep"), "symlink");
+    close((int)syscall(SYS_openat2, d, "/up/deep", &how, sizeof how));
+    close((int)syscall(SYS_openat2, d, "/up/deeper", &how, sizeof how));
+
+    check(touch("a") && touch("b"), "touch");
+    check(rename("a", "b") == 0 && rename("b", "c") == 0, "rename");
+    check(renameat(AT_FDCWD, "c", d, "here") == 0, "renameat");
+    check(renameat(d, "here", d, "nowhere") == 0, "renameat");
+    check(rename("dangling", "link") == 0, "rename links");
+    check(syscall(SYS_renameat2, d, "nowhere", d, "moved", RENAME_NOREPLACE) == 0, "renameat2");
+
+    /* Ours has this number, but whoever looks from outside may not. */
+    check(dup2(open("here", O_WRONLY), 77) == 77, "dup2");
+    check(touch("/dev/fd/77") && touch("/proc/self/fd/77"), "touch by number");
+
+    /* A directory that is somewhere else by now. */
+    check(rename("d", "e") == 0 && chdir("e") == 0 && rename("../e", "../f") == 0, "rename d");
+    check(touch("there") && touch("late"), "touch");
+    return 0;
+}
+
 /* Paths that cannot be read in full, or at all. */
 static int addresses(void) {
     long page = sysconf(_SC_PAGESIZE);
@@ -622,6 +662,7 @@ static const struct {
 } scenes[] = {
     {"files", files},
     {"descriptors", descriptors},
+    {"existed", existed},
     {"addresses", addresses},
     {"deep", deep},
     {"own-root", own_root},

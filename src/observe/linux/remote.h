@@ -2,6 +2,8 @@
 #ifndef RUNTELL_LINUX_REMOTE_H
 #define RUNTELL_LINUX_REMOTE_H
 
+#include "runtell/event.h"
+
 #include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -32,6 +34,13 @@ bool rt_remote_link(pid_t tid, const char *name, char *to);
  * file as us. The path starts at the link `name`, which reads as `base`.
  */
 bool rt_remote_same_file(pid_t tid, const char *name, const char *base, const char *path);
+
+/*
+ * Whether there is something at the path, itself a link or not. The path starts at the link
+ * `name`. `own_view` as above; `below`: nothing in the path leads out of where it starts.
+ */
+rt_existed rt_remote_existed(pid_t tid, const char *name, const char *path, bool own_view,
+                             bool below);
 
 /* Describes the file that the link leads to. */
 bool rt_remote_stat(pid_t tid, const char *name, struct stat *st);
