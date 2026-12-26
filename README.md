@@ -1,12 +1,11 @@
 # Runtell
 
-Runtell runs a command and tells you what it did: which files it read and wrote, which
-hosts it talked to, which environment variables it looked at and which programs it
-started. Record two runs and compare them to find out why something works on one
-machine and fails on another.
+Runtell runs a command and tells you what it did: which files it read, changed or looked
+for in vain, and which programs it started.
 
-> **Early development.** This version shows files and started programs. Network,
-> environment variables and comparing records are still to come.
+> **Early development.** Still to come: which hosts a command talked to, which environment
+> variables it looked at, and comparing two records to find out why something works on one
+> machine and fails on another.
 
 ```sh
 runtell npm install              # see what a command does
@@ -35,23 +34,32 @@ Looked for, but not found
   ./.env.local
 Other files read
   ./test.js
-Left out (--all shows everything)
-  1 system file
+Left out (--all shows everything): 1 system file
 ```
 
 It fits on a screen even if the command touched thousands of files: they are grouped by
 directory, and system files and caches are only counted. If something could not be
-observed, the summary says so under "Not seen".
+observed, the line below the exit code says "Incomplete", and "Not seen" gives the reasons.
 
-Put `--` before the command if its name is `show` or starts with a dash.
+A file that is listed as "wrote" is new, or Runtell cannot tell whether it was there
+before. One that is listed as "changed" was there before, and maybe only its permissions
+are different now.
+
+Put `--` before the command if its name is `show` or `diff` or starts with a dash.
 
 ## Records and secrets
 
 A record says which files a person has and which programs they run, so only you can read
 the file that `-o` creates. Passwords and tokens in command lines and paths are replaced by
-`***`, the home, project and temporary directories by `~`, `$PROJECT` and `$TMP`.
-Recognising a secret is guesswork, though: look through a record before you give it to
-somebody. File contents are never recorded.
+`***`, the home, project and temporary directories by `~`, `$PROJECT` and `$TMP`. File
+contents are never recorded.
+
+Look through a record before you give it to somebody. Recognising a secret is guesswork,
+and these stay in it as they are:
+
+- host names and `user@host` in arguments;
+- the names of your other projects and of everything else in the home directory;
+- paths outside the home directory.
 
 ## Exit codes
 
@@ -68,7 +76,7 @@ No root or administrator rights are needed. What cannot be seen differs between 
 
 | System | Not seen from the inside |
 | --- | --- |
-| [macOS](src/observe/macos/README.md) | Programs that come with macOS, such as `cat` or `zsh`, and apps that are signed to refuse libraries. `sh` and `bash` are seen |
+| [macOS](src/observe/macos/README.md) | Programs that come with macOS, among them `cp`, `rm`, `mkdir`, `cat`, `make`, `curl`, `python3` and `zsh`, and apps that are signed to refuse libraries. `sh` and `bash` are seen, and so are programs from Homebrew |
 | [Linux](src/observe/linux/README.md) | 32-bit programs. `sudo` inside a script fails, as it does under `strace` |
 | [Windows](src/observe/windows/README.md) | Programs started by a service, for example with "Run as administrator". ARM64 is not supported yet |
 
@@ -88,10 +96,19 @@ There are no packages yet. You need CMake 3.20 or newer and a C compiler, on Win
 Visual Studio 2022 or newer.
 
 ```sh
+git clone https://github.com/imorte/runtell.git
+cd runtell
 cmake -B build
 cmake --build build --config Release
 cmake --install build --config Release --prefix ~/.local
 ~/.local/bin/runtell --help
+```
+
+To run it as `runtell`, `~/.local/bin` must be in your `PATH`. If it is not, add this line
+to `~/.zshrc` or `~/.bashrc` and open a new terminal:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 To try it without installing, use `build/bin/runtell`. The program needs the files in
