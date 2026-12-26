@@ -154,7 +154,8 @@ static void check_summary(const char *where, const char *form, const rt_record *
 
 static void test_events(const char *form, const char *const *argv) {
     rt_event events[64];
-    rt_header header = {RT_FORMAT_VERSION, "t", "linux", "arm64", "now", form, argv};
+    rt_header header = {RT_FORMAT_VERSION, "t", "linux", "arm64", "now", RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV,
+                        form, argv};
     memset(events, 0, sizeof events);
     size_t count = make_events(form, argv, events);
 

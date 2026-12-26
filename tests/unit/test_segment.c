@@ -164,6 +164,88 @@ static void test_all_types(void) {
     free(b);
 }
 
+/* The lists and what goes with them; what does not fit is left out, the least important first. */
+static const rt_event *kept;
+static char kept_text[512];
+
+static void keep_last(void *context, const rt_event *e) {
+    static rt_event copy;
+    (void)context;
+    copy = *e;
+    kept = &copy;
+    kept_text[0] = '\0';
+    if (e->type == RT_EVENT_NET) {
+        for (size_t i = 0; e->u.net.addrs && e->u.net.addrs[i]; i++) {
+            strcat(strcat(kept_text, e->u.net.addrs[i]), ";");
+        }
+    } else if (e->type == RT_EVENT_PROCESS) {
+        strcat(kept_text, e->u.process.argv ? "argv " : "- ");
+        strcat(kept_text, e->u.process.script ? e->u.process.script : "-");
+        for (size_t i = 0; e->u.process.env && e->u.process.env[i] && i < 3; i++) {
+            strcat(strcat(kept_text, " "), e->u.process.env[i]);
+        }
+    } else if (e->type == RT_EVENT_EXIT) {
+        strcat(kept_text, e->u.exit.signal ? e->u.exit.signal : "-");
+    }
+}
+
+static const char *round_trip(const rt_event *e) {
+    rt_sink sink = {keep_last, NULL};
+    void *s = new_segment();
+    kept = NULL;
+    CHECK(rt_segment_append(s, e));
+    save("one.ev", s, RT_SEGMENT_SIZE);
+    CHECK(rt_segments_replay(dir, 1000, 7, sink, NULL) == RT_OK);
+    discard("one.ev");
+    free(s);
+    return kept ? kept_text : "nothing";
+}
+
+static void test_lists(void) {
+    static const char *const addresses[] = {"10.0.0.1", "::1", NULL};
+    static const char *const argv[] = {"sh", NULL};
+    static const char *const env[] = {"A", "CI=1", NULL};
+    char *huge = malloc(RT_SEGMENT_SIZE + 1);
+    if (!huge) abort();
+    memset(huge, 'x', RT_SEGMENT_SIZE);
+    huge[RT_SEGMENT_SIZE] = '\0';
+    const char *const long_list[] = {huge, NULL};
+    rt_event e = file_event(2000, "/x");
+
+    e.type = RT_EVENT_NET;
+    memset(&e.u, 0, sizeof e.u);
+    e.u.net.op = RT_NET_RESOLVE;
+    e.u.net.host = "a.example";
+    e.u.net.addrs = addresses;
+    CHECK(strcmp(round_trip(&e), "10.0.0.1;::1;") == 0);
+    e.u.net.result = RT_RESULT_UNREACHABLE;
+    e.u.net.addrs = NULL;
+    CHECK(strcmp(round_trip(&e), "") == 0 && kept->u.net.result == RT_RESULT_UNREACHABLE);
+
+    e.type = RT_EVENT_EXIT;
+    memset(&e.u, 0, sizeof e.u);
+    CHECK(strcmp(round_trip(&e), "-") == 0);
+    e.u.exit.signal = "SIGKILL";
+    CHECK(strcmp(round_trip(&e), "SIGKILL") == 0);
+
+    e.type = RT_EVENT_PROCESS;
+    memset(&e.u, 0, sizeof e.u);
+    e.u.process.path = "/bin/sh";
+    e.u.process.argv = argv;
+    CHECK(strcmp(round_trip(&e), "argv -") == 0 && !kept->u.process.same_env);
+    e.u.process.same_env = true;
+    CHECK(strcmp(round_trip(&e), "argv -") == 0 && kept->u.process.same_env);
+    e.u.process.same_env = false;
+    e.u.process.script = "/run.sh";
+    e.u.process.env = env;
+    CHECK(strcmp(round_trip(&e), "argv /run.sh A CI=1") == 0);
+    e.u.process.argv = long_list;
+    CHECK(strcmp(round_trip(&e), "- /run.sh A CI=1") == 0);
+    e.u.process.env = long_list;
+    CHECK(strcmp(round_trip(&e), "- /run.sh") == 0);
+    free(huge);
+}
+
 static void test_full(void) {
     void *s = new_segment();
     rt_event e = file_event(1000, "/some/file");
@@ -347,6 +429,7 @@ int main(int argc, char **argv) {
     dir = argv[1];
     discard("1.ev"); /* a run that waited for ever has left it */
     test_all_types();
+    test_lists();
     test_full();
     test_reserved();
     test_damage();

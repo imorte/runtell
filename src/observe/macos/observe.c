@@ -230,7 +230,7 @@ static void add_exit(rt_timeline *t, pid_t pid, uint64_t time_us, int64_t code, 
     e.proc = (uint64_t)pid;
     e.time_us = time_us;
     e.u.exit.code = code | RT_EXIT_WAITED;
-    e.u.exit.signal = signal;
+    e.u.exit.signal = rt_signal_name(signal);
     rt_timeline_add(t, &e);
 }
 
@@ -335,6 +335,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
 }
 
 const rt_observer *rt_observer_native(void) {
-    static const rt_observer observer = {"dyld", run_command};
+    static const rt_observer observer = {"dyld", RT_LOST_FILES | RT_LOST_CHILDREN,
+                                         run_command};
     return &observer;
 }

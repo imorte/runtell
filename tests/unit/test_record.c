@@ -1,5 +1,6 @@
 #include "runtell/record.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,8 +16,8 @@ static int failures;
     } while (0)
 
 #define HEADER                                                                                     \
-    "{\"type\":\"header\",\"format\":1,\"tool\":\"t\",\"os\":\"linux\",\"arch\":\"arm64\","        \
-    "\"started\":\"s\",\"cwd\":\"/\",\"argv\":[\"x\"]}\n"
+    "{\"type\":\"header\",\"format\":2,\"tool\":\"t\",\"os\":\"linux\",\"arch\":\"arm64\","        \
+    "\"started\":\"s\",\"cwd\":\"/\",\"argv\":[\"x\"],\"watched\":[\"files\"]}\n"
 #define END0 "{\"type\":\"end\",\"events\":0,\"code\":0}\n"
 #define ENV(rest) "{\"type\":\"env\",\"proc\":1,\"t\":0," rest "}\n"
 
@@ -100,17 +101,19 @@ static void test_contents(const char *dir) {
     rt_record r;
     text t = load_fixture(dir, "gaps.rec");
     CHECK(rt_record_parse(t.data, t.length, &r, NULL) == RT_OK);
-    CHECK(r.count == 12);
-    if (r.count == 12) {
+    CHECK(r.count == 11);
+    if (r.count == 11) {
         CHECK(strcmp(r.header.os, "macos") == 0);
         CHECK(strcmp(r.header.argv[1], "--fast") == 0 && r.header.argv[2] == NULL);
         CHECK(r.events[1].u.gap.lost == (RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV));
-        CHECK(r.events[2].u.process.argv == NULL);
-        CHECK(r.events[5].u.gap.what == NULL);
-        CHECK(strcmp(r.events[7].u.file.path, "$PROJECT/bad\xff\xfe" "bytes\n.txt") == 0);
-        CHECK(r.events[7].u.file.result == RT_RESULT_DENIED);
-        CHECK(strcmp(r.events[8].u.file.to, "$PROJECT/out.js") == 0);
-        CHECK(r.signal == 9);
+        CHECK(strcmp(r.events[0].u.process.script, "$PROJECT/build.sh") == 0);
+        CHECK(r.events[2].u.process.argv == NULL && r.events[2].u.process.env == NULL);
+        CHECK(strcmp(r.events[6].u.file.path, "$PROJECT/bad\xff\xfe" "bytes\n.txt") == 0);
+        CHECK(r.events[6].u.file.result == RT_RESULT_DENIED);
+        CHECK(strcmp(r.events[7].u.file.to, "$PROJECT/out.js") == 0);
+        CHECK(strcmp(r.signal, "SIGKILL") == 0);
+        CHECK(r.header.watched ==
+              (RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN));
     }
     rt_record_free(&r);
     free(t.data);
@@ -141,7 +144,8 @@ static void test_bad_input(void) {
     expect("hello\n", RT_ERR_FORMAT, 1);
     expect("{}\n", RT_ERR_FORMAT, 1);
     expect(END0, RT_ERR_FORMAT, 1);
-    expect("{\"type\":\"header\",\"format\":2}\n", RT_ERR_VERSION, 1);
+    expect("{\"type\":\"header\",\"format\":3}\n", RT_ERR_VERSION, 1);
+    expect("{\"type\":\"header\",\"format\":1}\n", RT_ERR_VERSION, 1);
     expect("{\"type\":\"header\",\"format\":0}\n", RT_ERR_FORMAT, 1);
     expect(HEADER HEADER, RT_ERR_FORMAT, 2);
     expect(HEADER END0 END0, RT_ERR_FORMAT, 3);
@@ -167,6 +171,34 @@ static void test_bad_input(void) {
     "{\"type\":\"file\",\"proc\":1,\"t\":0,\"op\":\"write\",\"result\":\"ok\",\"path\":\"a\"" rest "}\n"
     expect(HEADER WRITE(",\"existed\":true"), RT_OK, 0);
     expect(HEADER WRITE(",\"existed\":1"), RT_ERR_FORMAT, 2);
+}
+
+/* What newer versions add must not get in the way, and no event may have too little. */
+static void test_new_fields(void) {
+#define NET(rest) "{\"type\":\"net\",\"proc\":1,\"t\":0," rest "}\n"
+#define START(rest)                                                                                \
+    "{\"type\":\"process\",\"proc\":1,\"t\":0,\"parent\":0,\"path\":\"/a\"" rest "}\n"
+    expect(HEADER NET("\"op\":\"resolve\",\"result\":\"ok\",\"host\":\"a\""), RT_OK, 0);
+    expect(HEADER NET("\"op\":\"resolve\",\"result\":\"ok\""), RT_ERR_FORMAT, 2);
+    expect(HEADER NET("\"op\":\"resolve\",\"result\":\"ok\",\"host\":\"a\",\"addrs\":\"b\""),
+           RT_ERR_FORMAT, 2);
+    expect(HEADER NET("\"op\":\"connect\",\"result\":\"ok\",\"proto\":\"tcp\""), RT_OK, 0);
+    expect(HEADER NET("\"op\":\"connect\",\"result\":\"ok\""), RT_ERR_FORMAT, 2);
+    expect(HEADER START(",\"env\":[],\"script\":\"/b\""), RT_OK, 0);
+    expect(HEADER START(",\"env\":true"), RT_ERR_FORMAT, 2);
+    expect(HEADER START(",\"same_env\":1"), RT_ERR_FORMAT, 2);
+    expect("{\"type\":\"header\",\"format\":2,\"tool\":\"t\",\"os\":\"linux\",\"arch\":\"arm64\","
+           "\"started\":\"s\",\"cwd\":\"/\",\"argv\":[\"x\"]}\n",
+           RT_ERR_FORMAT, 1);
+
+    /* Neither of the two is something this version knows. */
+    static const char newer[] =
+        HEADER "{\"type\":\"file\",\"proc\":1,\"t\":0,\"op\":\"read\",\"result\":\"refused\","
+               "\"path\":\"/a\"}\n" NET("\"op\":\"accept\",\"result\":\"ok\"");
+    rt_record r;
+    CHECK(rt_record_parse(newer, sizeof newer - 1, &r, NULL) == RT_OK);
+    CHECK(r.count == 0 && r.skipped == 2);
+    rt_record_free(&r);
 }
 
 /* What could change the look of a terminal is written as an escape and read back the same. */
@@ -259,6 +291,14 @@ static void test_names(void) {
     CHECK(strcmp(rt_net_op_name(RT_NET_LISTEN), "listen") == 0);
     CHECK(strcmp(rt_net_proto_name(RT_PROTO_OTHER), "other") == 0);
     CHECK(strcmp(rt_gap_reason_name(RT_GAP_RUNNING), "running") == 0);
+    CHECK(strcmp(rt_result_name(RT_RESULT_PENDING), "pending") == 0);
+    CHECK(rt_result_fits(RT_EVENT_NET, RT_RESULT_REFUSED));
+    CHECK(!rt_result_fits(RT_EVENT_FILE, RT_RESULT_REFUSED));
+    CHECK(!rt_result_fits(RT_EVENT_NET, (rt_result)99));
+    CHECK(rt_env_value_is_harmless("CI", 2) && rt_env_value_is_harmless("NODE_ENV=x", 8));
+    CHECK(!rt_env_value_is_harmless("CITY", 4) && !rt_env_value_is_harmless("C", 1));
+    CHECK(!rt_env_value_is_harmless("ci", 2) && !rt_env_value_is_harmless("", 0));
+    CHECK(rt_signal_name(0) == NULL && strcmp(rt_signal_name(SIGTERM), "SIGTERM") == 0);
     CHECK(rt_lost_from_name("children", &lost) && lost == RT_LOST_CHILDREN);
     CHECK(rt_file_op_name((rt_file_op)99) == NULL);
     CHECK(!rt_file_op_from_name("chmod", &op));
@@ -277,6 +317,7 @@ int main(int argc, char **argv) {
     }
     test_contents(argv[1]);
     test_bad_input();
+    test_new_fields();
     test_escapes();
     test_nesting();
     test_cut_short(argv[1]);

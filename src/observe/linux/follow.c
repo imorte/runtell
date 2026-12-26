@@ -674,7 +674,7 @@ void rt_follow_exit(rt_tracer *t, rt_process *process, int64_t code, int signal)
     announce(t, process);
     rt_event e = {.type = RT_EVENT_EXIT};
     e.u.exit.code = code;
-    e.u.exit.signal = signal;
+    e.u.exit.signal = rt_signal_name(signal);
     send_event(t, process, &e);
 }
 

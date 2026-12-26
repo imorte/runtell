@@ -26,12 +26,6 @@ typedef struct rt_run_options {
 
     /* Directory with the libraries that are loaded into observed programs. */
     const char *library_dir;
-
-    /*
-     * If false, values of environment variables must not leave the observed
-     * process, not even into session_dir.
-     */
-    bool env_values;
 } rt_run_options;
 
 typedef struct rt_run_result {
@@ -41,6 +35,7 @@ typedef struct rt_run_result {
 
 typedef struct rt_observer {
     const char *name;
+    unsigned watches; /* rt_lost bits. The core forgets that anything else was lost. */
 
     /*
      * Runs the command and returns when it has ended.

@@ -114,11 +114,12 @@ static rt_status record_command(const rt_observer *observer, const char *const *
     bool has_session = status == RT_OK;
     if (status == RT_OK) {
         rt_header header = {RT_FORMAT_VERSION, RUNTELL_VERSION, rt_os_name(), rt_arch_name(),
-                            started, cwd ? cwd : ".", argv}; /* it may have been deleted */
+                            started, observer->watches,
+                            cwd ? cwd : ".", argv}; /* it may have been deleted */
         status = rt_cleaner_begin(&cleaner, record, &header, &paths, session.path, library, err);
     }
     if (status == RT_OK) {
-        rt_run_options options = {argv, session.directory, library, false};
+        rt_run_options options = {argv, session.directory, library};
         rt_error late = {RT_OK, 0, ""};
         status = observer->run(&options, rt_cleaner_sink(&cleaner), result, err);
         if (status == RT_OK) rt_survive_write_errors();

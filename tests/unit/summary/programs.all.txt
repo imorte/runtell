@@ -6,7 +6,7 @@ Changed
 Programs started
   sh build.sh  [/bin/sh]
     env node a.js  [/usr/bin/env]  then  node a.js --token ***  [/usr/bin/node]
-    tool xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  [/usr/bin/tool]  -> killed by signal 11 (SEGV)
+    tool xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  [/usr/bin/tool]  -> killed by SIGSEGV
     sh build.sh  [/bin/sh]
     daemon ./conf "it's \"quoted\""  [/usr/bin/daemon]
   (a program whose start was not seen)

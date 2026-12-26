@@ -1,4 +1,4 @@
-{"type":"header","format":1,"tool":"0.1.0","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["db"]}
+{"type":"header","format":2,"tool":"0.1.0","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["db"],"watched":["files","children"]}
 {"type":"process","proc":1,"t":0,"parent":0,"path":"/usr/bin/db","argv":["db"]}
 {"type":"file","proc":1,"t":10,"op":"probe","result":"ok","path":"$PROJECT/x.db"}
 {"type":"file","proc":1,"t":20,"op":"write","result":"ok","path":"$PROJECT/x.db"}

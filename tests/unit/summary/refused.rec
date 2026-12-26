@@ -1,4 +1,4 @@
-{"type":"header","format":1,"tool":"0.1.1","os":"macos","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["go","build"]}
+{"type":"header","format":2,"tool":"0.1.1","os":"macos","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["go","build"],"watched":["files","children"]}
 {"type":"process","proc":1,"t":1000,"parent":0,"path":"/usr/local/go/bin/go","argv":["go","build"]}
 {"type":"file","proc":1,"t":2000,"op":"mkdir","result":"ok","path":"$TMP/go-build1"}
 {"type":"file","proc":1,"t":3000,"op":"write","result":"ok","path":"$TMP/go-build1/x.o","existed":false}

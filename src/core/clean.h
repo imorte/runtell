@@ -14,7 +14,7 @@
 #include "runtell/record.h"
 
 typedef struct rt_cleaner {
-    rt_record *record;
+    rt_record *record; /* its header says what is watched */
     const rt_paths *paths;
     rt_arena arena;
     rt_text scratch;

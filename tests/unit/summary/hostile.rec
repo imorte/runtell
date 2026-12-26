@@ -1,4 +1,4 @@
-{"type":"header","format":1,"tool":"\u009b31m","os":"linux\u001b]0;x\u0007","arch":"x86_64","started":"\r\n","cwd":"$PROJECT","argv":["run\u001b[2J","a\nb","","it's","say \"hi\"","\u202egnp.exe"]}
+{"type":"header","format":2,"tool":"\u009b31m","os":"linux\u001b]0;x\u0007","arch":"x86_64","started":"\r\n","cwd":"$PROJECT","argv":["run\u001b[2J","a\nb","","it's","say \"hi\"","\u202egnp.exe"],"watched":["files","children"]}
 {"type":"process","proc":7,"t":1000,"parent":7,"path":"/bin/\u001b[31mred","argv":["\u001b[31mred"]}
 {"type":"process","proc":8,"t":2000,"parent":9,"path":"/bin/a","argv":["a"]}
 {"type":"process","proc":9,"t":3000,"parent":8,"path":"/bin/b","argv":["b"]}
@@ -21,4 +21,4 @@
 {"type":"gap","proc":8,"t":20000,"reason":"static","lost":["files"],"what":"/bin/\u001b[2J"}
 {"type":"gap","proc":77,"t":21000,"reason":"dropped","lost":["children"]}
 {"type":"exit","proc":8,"t":22000,"code":3221225477}
-{"type":"exit","proc":9,"t":23000,"code":0,"signal":64}
+{"type":"exit","proc":9,"t":23000,"code":0,"signal":"\u001b[31mSIGUSR1\n"}

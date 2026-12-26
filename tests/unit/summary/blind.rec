@@ -1,4 +1,4 @@
-{"type":"header","format":1,"tool":"0.1.1","os":"macos","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["./deploy.sh"]}
+{"type":"header","format":2,"tool":"0.1.1","os":"macos","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["./deploy.sh"],"watched":["files","children"]}
 {"type":"process","proc":1,"t":1000,"parent":0,"path":"/bin/bash","argv":["bash","./deploy.sh"]}
 {"type":"process","proc":2,"t":2000,"parent":1,"path":"/usr/bin/uname","argv":["uname"]}
 {"type":"gap","proc":2,"t":3000,"reason":"protected","lost":["files","net","env","children"],"what":"/usr/bin/uname"}
@@ -16,7 +16,6 @@
 {"type":"process","proc":6,"t":15000,"parent":1,"path":"/usr/bin/env","argv":["env","node","x.js"]}
 {"type":"gap","proc":6,"t":16000,"reason":"protected","lost":["files","net","env"],"what":"/usr/bin/env"}
 {"type":"process","proc":6,"t":17000,"parent":1,"path":"/opt/node/bin/node","argv":["node","x.js"]}
-{"type":"gap","proc":6,"t":18000,"reason":"env-bulk","lost":["env"]}
 {"type":"gap","proc":6,"t":19000,"reason":"dropped","lost":["children"]}
 {"type":"exit","proc":6,"t":20000,"code":0}
 {"type":"process","proc":7,"t":21000,"parent":1,"path":"/usr/bin/touch","argv":["touch","x"]}
@@ -27,4 +26,4 @@
 {"type":"exit","proc":8,"t":26000,"code":0}
 {"type":"gap","proc":1,"t":27000,"reason":"running","lost":["files","net","env","children"],"what":"/opt/node/bin/node"}
 {"type":"exit","proc":1,"t":28000,"code":0}
-{"type":"end","events":28,"code":0}
+{"type":"end","events":27,"code":0}

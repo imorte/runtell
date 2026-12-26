@@ -82,7 +82,7 @@ static void report_untraced_exit(run *r, pid_t command) {
     rt_event e = {.type = RT_EVENT_EXIT, .proc = (uint64_t)command};
     e.time_us = rt_shared_now(r->shared);
     e.u.exit.code = WIFSIGNALED(r->status) ? 0 : WEXITSTATUS(r->status);
-    e.u.exit.signal = WIFSIGNALED(r->status) ? WTERMSIG(r->status) : 0;
+    e.u.exit.signal = rt_signal_name(WIFSIGNALED(r->status) ? WTERMSIG(r->status) : 0);
     r->sink.event(r->sink.context, &e);
 }
 
@@ -240,6 +240,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
 }
 
 const rt_observer *rt_observer_native(void) {
-    static const rt_observer observer = {"linux", run_command};
+    static const rt_observer observer = {"linux", RT_LOST_FILES | RT_LOST_CHILDREN,
+                                         run_command};
     return &observer;
 }

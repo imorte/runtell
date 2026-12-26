@@ -1,13 +1,13 @@
 runtell: ./build.sh --fast
 recorded 2026-12-25T10:00:00Z on macos arm64 with Runtell 0.0.1
-killed by signal 9 (KILL) after 20 ms, 3 processes
+killed by SIGKILL after 20 ms, 3 processes
 Incomplete: Runtell could not see everything that sh and grep did
 Changed
   renamed  ./out.tmp -> ./out.js
 Programs started
   /bin/sh ./build.sh --fast  [/bin/sh]
     /usr/bin/grep
-    node build.js  [/opt/homebrew/bin/node]  -> killed by signal 9 (KILL)
+    node build.js  [/opt/homebrew/bin/node]  -> killed by SIGKILL
 Not allowed
   read     ./bad\xff\xfebytes\n.txt
 Other files read

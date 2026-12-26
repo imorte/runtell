@@ -10,7 +10,7 @@ Changed
 Programs started
   \x1b[31mred
   a  -> exit code 0xC0000005
-    b  -> killed by signal 64
+    b  -> killed by \x1b[31mSIGUSR1\n
     "" ""
 Not allowed
   read     ./secret\x1b[8m

@@ -2,9 +2,13 @@
 #include "check.h"
 #include "clean.h"
 
+#include <signal.h>
 #include <time.h>
 
 static const char *const no_argv[] = {"x", NULL};
+
+/* Everything but the programs that were started. */
+#define WATCHED ((unsigned)(RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV))
 
 static rt_event event(rt_event_type type, uint64_t proc) {
     rt_event e;
@@ -48,7 +52,7 @@ static void file(rt_cleaner *c, uint64_t proc, rt_file_op op, const char *path, 
 }
 
 static void begin(rt_cleaner *c, rt_record *r, rt_paths *paths, const char *const *argv) {
-    rt_header header = {0, "1.2.3", "linux", "arm64", "now", "/home/me/app", argv};
+    rt_header header = {0, "1.2.3", "linux", "arm64", "now", WATCHED, "/home/me/app", argv};
     memset(paths, 0, sizeof *paths);
     rt_paths_add(paths, RT_PLACE_HOME, "/home/me");
     rt_paths_add(paths, RT_PLACE_PROJECT, "/home/me/app");
@@ -103,7 +107,7 @@ static void test_numbers(void) {
         fprintf(stderr, "event %zu has the wrong process: %d\n", i, (int)r.events[i].proc);
         failures++;
     }
-    CHECK(r.complete && r.code == 3 && r.signal == 0);
+    CHECK(r.complete && r.code == 3 && !r.signal);
     rt_record_free(&r);
 }
 
@@ -161,13 +165,14 @@ static void test_contents(void) {
     e.u.gap.lost = RT_LOST_FILES;
     e.u.gap.what = "/home/me/bin/go";
     send(&c, &e);
-    end(&c, &paths, 0, 15);
+    end(&c, &paths, 0, SIGTERM);
 
     CHECK_TEXT(r.header.cwd, "$PROJECT");
     CHECK_TEXT(r.header.argv[2], "***");
     CHECK_TEXT(r.header.argv[3], "-o$PROJECT/x");
     CHECK(r.header.argv[4] == NULL);
-    CHECK(r.count == 6 && r.signal == 15);
+    CHECK_TEXT(r.signal, "SIGTERM");
+    CHECK(r.count == 6);
     if (r.count == 6) {
         CHECK_TEXT(r.events[0].u.process.path, "~/bin/curl");
         CHECK_TEXT(r.events[0].u.process.argv[2], "***");
@@ -179,6 +184,145 @@ static void test_contents(void) {
         CHECK(r.events[4].u.net.port == 80);
         CHECK_TEXT(r.events[5].u.gap.what, "~/bin/go");
     }
+    rt_record_free(&r);
+}
+
+/* ---- Environment ---- */
+
+static void start_with(rt_cleaner *c, uint64_t proc, uint64_t parent, const char *const *env) {
+    rt_event e = event(RT_EVENT_PROCESS, proc);
+    e.u.process.parent = parent;
+    e.u.process.path = "/bin/a";
+    e.u.process.script = "/home/me/app/run.sh";
+    e.u.process.env = env;
+    send(c, &e);
+}
+
+/* "A B" for a list, "same", or "unknown" */
+static const char *environment_of(const rt_event *e) {
+    static char text[256];
+    text[0] = '\0';
+    if (e->u.process.same_env) return e->u.process.env ? "both" : "same";
+    if (!e->u.process.env) return "unknown";
+    for (size_t i = 0; e->u.process.env[i]; i++) {
+        size_t n = strlen(text);
+        snprintf(text + n, sizeof text - n, "%s%s", i ? " " : "", e->u.process.env[i]);
+    }
+    return text;
+}
+
+static void test_environment(void) {
+    static const char *const first[] = {"TZ=UTC", "PASSWORD=hunter2", "HOME", "CI=", "HOME=/x",
+                                        "=C:=C:\\x", "", "CITY=Rome", "NODE_ENV=test", NULL};
+    static const char *const other_order[] = {"HOME", "CI=", "CITY", "NODE_ENV=test", "PASSWORD",
+                                              "TZ=UTC", NULL};
+    static const char *const other_value[] = {"HOME", "CI=1", "CITY", "NODE_ENV=test", "PASSWORD",
+                                              "TZ=UTC", NULL};
+    static const char *const nothing[] = {NULL};
+    static const char *const expected[] = {
+        "CI= CITY HOME NODE_ENV=test PASSWORD TZ=UTC",  /* 1 starts */
+        "same",                                         /* 2, a child of 1 */
+        "CI=1 CITY HOME NODE_ENV=test PASSWORD TZ=UTC", /* 3, a child of 2 */
+        "same",                                         /* 4, a child of 3 */
+        "CI= CITY HOME NODE_ENV=test PASSWORD TZ=UTC",  /* 3 becomes another program */
+        "same",                                         /* and once more */
+        "unknown",                                      /* 5, a child of 3 */
+        "",                                             /* 6, a child of 5 */
+        "same",                                         /* 7, a child of 6 */
+        "CI= CITY HOME NODE_ENV=test PASSWORD TZ=UTC",  /* 3 again, but a new process */
+    };
+    rt_cleaner c;
+    rt_record r;
+    rt_paths paths;
+    begin(&c, &r, &paths, no_argv);
+    start_with(&c, 1, 0, first);
+    start_with(&c, 2, 1, other_order);
+    start_with(&c, 3, 2, other_value);
+    start_with(&c, 4, 3, other_value);
+    start_with(&c, 3, 2, first);
+    start_with(&c, 3, 2, other_order);
+    start_with(&c, 5, 3, NULL);
+    start_with(&c, 6, 5, nothing);
+    start_with(&c, 7, 6, nothing);
+    stop(&c, 3);
+    start_with(&c, 3, 5, first);
+    end(&c, &paths, 0, 0);
+    size_t n = 0;
+    for (size_t i = 0; i < r.count; i++) {
+        if (r.events[i].type != RT_EVENT_PROCESS) continue;
+        CHECK_TEXT(r.events[i].u.process.script, "$PROJECT/run.sh");
+        if (n < sizeof expected / sizeof *expected) {
+            CHECK_TEXT(environment_of(&r.events[i]), expected[n]);
+        }
+        n++;
+    }
+    CHECK(n == sizeof expected / sizeof *expected);
+    rt_record_free(&r);
+}
+
+/* A forked child has the environment of its parent, whatever that is. */
+static void test_same_environment(void) {
+    static const char *const variables[] = {"A", NULL};
+    rt_cleaner c;
+    rt_record r;
+    rt_paths paths;
+    begin(&c, &r, &paths, no_argv);
+    start_with(&c, 1, 0, variables);
+    rt_event e = event(RT_EVENT_PROCESS, 2);
+    e.u.process.parent = 1;
+    e.u.process.path = "/bin/a";
+    e.u.process.same_env = true;
+    send(&c, &e);
+    start_with(&c, 3, 2, variables);
+    end(&c, &paths, 0, 0);
+    CHECK_TEXT(environment_of(&r.events[0]), "A");
+    CHECK_TEXT(environment_of(&r.events[1]), "same");
+    CHECK_TEXT(environment_of(&r.events[2]), "same");
+    rt_record_free(&r);
+}
+
+static void test_lookups(void) {
+    static const char *const addresses[] = {"10.0.0.1", "/home/me", NULL};
+    rt_cleaner c;
+    rt_record r;
+    rt_paths paths;
+    begin(&c, &r, &paths, no_argv);
+    rt_event e = event(RT_EVENT_ENV, 9);
+    e.u.env.is_set = true;
+    e.u.env.name = "CI";
+    e.u.env.value = "yes";
+    send(&c, &e);
+    e.u.env.name = "CI2";
+    send(&c, &e);
+    e = event(RT_EVENT_NET, 9);
+    e.u.net.op = RT_NET_RESOLVE;
+    e.u.net.host = "a.example";
+    e.u.net.addrs = addresses;
+    send(&c, &e);
+    end(&c, &paths, 0, 0);
+    CHECK(r.count == 3);
+    CHECK_TEXT(r.events[0].u.env.value, "yes");
+    CHECK(!r.events[1].u.env.value);
+    CHECK(r.events[2].u.net.addrs != addresses);
+    CHECK_TEXT(r.events[2].u.net.addrs[1], "/home/me"); /* not a path */
+    CHECK(!r.events[2].u.net.addrs[2]);
+    rt_record_free(&r);
+}
+
+/* What this observer does not watch is not worth a gap. */
+static void test_lost(void) {
+    rt_cleaner c;
+    rt_record r;
+    rt_paths paths;
+    begin(&c, &r, &paths, no_argv);
+    rt_event e = event(RT_EVENT_GAP, 9);
+    e.u.gap.lost = RT_LOST_CHILDREN;
+    send(&c, &e);
+    e.u.gap.lost = RT_LOST_CHILDREN | RT_LOST_NET;
+    send(&c, &e);
+    end(&c, &paths, 0, 0);
+    CHECK(r.header.watched == WATCHED);
+    CHECK(r.count == 1 && r.events[0].u.gap.lost == RT_LOST_NET);
     rt_record_free(&r);
 }
 
@@ -221,6 +365,10 @@ int main(void) {
     test_many_processes();
     test_chosen_numbers();
     test_contents();
+    test_environment();
+    test_same_environment();
+    test_lookups();
+    test_lost();
     test_own_files();
     test_out_of_memory();
     return failures ? 1 : 0;

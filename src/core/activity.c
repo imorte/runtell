@@ -159,12 +159,11 @@ static unsigned flags_of(rt_file_op op, rt_result result) {
         if (op == RT_FILE_DELETE || op == RT_FILE_RENAME) return RT_USED_DELETE_DENIED;
         if (op == RT_FILE_PROBE) return RT_USED_CHECK_DENIED;
         return change ? RT_USED_WRITE_DENIED : RT_USED_READ_DENIED;
-    case RT_RESULT_ERROR:
+    default:
         /* Something is there: a directory to be made, or not a link when asked for one. */
         if (op == RT_FILE_MKDIR || op == RT_FILE_PROBE) return RT_USED_CHECKED;
         return change ? RT_USED_WRITE_FAILED : RT_USED_READ_FAILED;
     }
-    return 0;
 }
 
 /*

@@ -42,7 +42,8 @@ add_library(runtell_library SHARED
   plan.c
   program.c
   support.c
-  ../common/segment_write.c)
+  ../common/segment_write.c
+  ../../core/signal_names.c)
 target_include_directories(runtell_library PRIVATE . ../common ${PROJECT_SOURCE_DIR}/include)
 # Not linked with runtell_options: sanitizers do not work in a library that is loaded
 # into programs built without them. It runs on every macOS we support, not only on the

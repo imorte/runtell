@@ -195,6 +195,11 @@ static void compare_files(const char *a, const char *b) {
     free(y);
 }
 
+/* Either can be NULL. */
+static bool is_same(const char *a, const char *b) {
+    return a && b ? strcmp(a, b) == 0 : a == b;
+}
+
 /* The heart of it: nothing may change when we watch. */
 static void run_both(const char *const *command) {
     prepare_directory();
@@ -211,10 +216,11 @@ static void run_both(const char *const *command) {
     compare_files("plain.out", "observed.out");
     compare_files("plain.err", "observed.err");
     int code = WIFEXITED(plain) ? WEXITSTATUS(plain) : 0;
-    int signal_number = WIFSIGNALED(plain) ? WTERMSIG(plain) : 0;
-    if (record.code != code || record.signal != signal_number) {
-        fail("ended with %d, signal %d; without Runtell %d, signal %d", (int)record.code,
-             record.signal, code, signal_number);
+    const char *signal_name = rt_signal_name(WIFSIGNALED(plain) ? WTERMSIG(plain) : 0);
+    if (record.code != code || !is_same(record.signal, signal_name)) {
+        fail("ended with %d, %s; without Runtell %d, %s", (int)record.code,
+             record.signal ? record.signal : "no signal", code,
+             signal_name ? signal_name : "no signal");
     }
 }
 
@@ -268,7 +274,7 @@ static bool describe(const rt_event *e, unsigned what, char *out, size_t size) {
         }
         return what & STARTS;
     case RT_EVENT_EXIT:
-        if (e->u.exit.signal) snprintf(out, size, "%d killed %d", proc, e->u.exit.signal);
+        if (e->u.exit.signal) snprintf(out, size, "%d killed %s", proc, e->u.exit.signal);
         else snprintf(out, size, "%d exit %d", proc, (int)e->u.exit.code);
         return what & STARTS;
     case RT_EVENT_GAP:
@@ -630,7 +636,7 @@ static void test_spawn(void) {
            "3 start 1 BIN/actor | actor exit 300\n"
            "3 exit 44\n"
            "4 start 1 BIN/actor | actor die\n"
-           "4 killed 9\n"
+           "4 killed SIGKILL\n"
            "5 start 1 BIN/actor | actor names\n"
            "5 exit 0\n"
            "1 probe missing nosuch\n"
@@ -1115,7 +1121,7 @@ static void test_never_ran(void) {
     expect(STARTS | FILES | GAPS, "1 start 0 BIN/actor | BIN/actor never-ran\n"
                                   "2 start 1 BIN/actor | actor touch one\n"
                                   "2 gap inject files,net,env,children BIN/actor\n"
-                                  "2 killed 9\n"
+                                  "2 killed SIGKILL\n"
                                   "1 exit 0\n");
 }
 
@@ -1165,7 +1171,7 @@ static void test_end_busy(void) {
                                   "1 exit 0\n");
     RUN(actor, "end-busy", "kill");
     expect_count(2, "1 gap dropped files BIN/actor");
-    expect_count(1, "1 killed 9");
+    expect_count(1, "1 killed SIGKILL");
 }
 
 /* A child that was killed and that nobody has waited for. */
@@ -1173,14 +1179,14 @@ static void test_kill_unnoticed(void) {
     RUN(actor, "kill-unnoticed", "child");
     expect(STARTS | GAPS, "1 start 0 BIN/actor | BIN/actor kill-unnoticed child\n"
                           "2 start 1 BIN/actor | actor wait-for-signal\n"
-                          "2 killed 9\n"
+                          "2 killed SIGKILL\n"
                           "1 exit 0\n");
     RUN(actor, "kill-unnoticed", "grandchild");
     expect(STARTS | GAPS, "1 start 0 BIN/actor | BIN/actor kill-unnoticed grandchild\n"
                           "2 start 1 BIN/actor | actor start-and-leave\n"
                           "3 start 2 BIN/actor | actor wait-for-signal\n"
                           "2 exit 0\n"
-                          "3 killed 9\n"
+                          "3 killed SIGKILL\n"
                           "1 exit 0\n");
     /* Its parent was killed as well and could not tell. */
     RUN(actor, "kill-unnoticed", "both");
@@ -1188,7 +1194,7 @@ static void test_kill_unnoticed(void) {
                           "2 start 1 BIN/actor | actor start-and-stay\n"
                           "3 start 2 BIN/actor | actor wait-for-signal\n"
                           "3 gap dropped files,net,env,children BIN/actor\n"
-                          "2 killed 9\n"
+                          "2 killed SIGKILL\n"
                           "1 exit 0\n");
 }
 
@@ -1413,7 +1419,7 @@ static void test_signals(void) {
     kill(pid, SIGTERM);
     if (finish(pid) != 0) fail("Runtell did not survive SIGTERM");
     read_record();
-    expect(STARTS, "1 start 0 BIN/actor | BIN/actor wait-for-signal\n1 killed 15\n");
+    expect(STARTS, "1 start 0 BIN/actor | BIN/actor wait-for-signal\n1 killed SIGTERM\n");
 }
 
 /* Scripts look like this whether they are already running. pgrep leaves out its parents. */

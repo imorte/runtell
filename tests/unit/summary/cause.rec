@@ -1,4 +1,4 @@
-{"type":"header","format":1,"tool":"0.1.1","os":"linux","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["app"]}
+{"type":"header","format":2,"tool":"0.1.1","os":"linux","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["app"],"watched":["files","children"]}
 {"type":"process","proc":1,"t":1000,"parent":0,"path":"/usr/local/bin/app","argv":["app"]}
 {"type":"file","proc":1,"t":2000,"op":"read","result":"missing","path":"$PROJECT/part0.txt"}
 {"type":"file","proc":1,"t":3000,"op":"read","result":"missing","path":"$PROJECT/part1.txt"}

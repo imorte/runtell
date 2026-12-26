@@ -1,4 +1,4 @@
 main runs start-killed
 main starts child killed
 then child write ok last-words.txt
-then child exits signal 9
+then child exits signal SIGKILL

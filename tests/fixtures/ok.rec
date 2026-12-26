@@ -1,20 +1,21 @@
-{"type":"header","format":1,"tool":"0.0.1","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["npm","test"]}
-{"type":"process","proc":1,"t":0,"parent":0,"path":"/usr/bin/node","argv":["node","/usr/bin/npm","test"]}
+{"type":"header","format":2,"tool":"0.0.1","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["npm","test"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":0,"parent":0,"path":"/usr/bin/node","argv":["node","/usr/bin/npm","test"],"env":["DATABASE_URL","HOME","LANG=en_US.UTF-8","PATH"]}
 {"type":"file","proc":1,"t":910,"op":"load","result":"ok","path":"/usr/lib/x86_64-linux-gnu/libssl.so.3"}
 {"type":"env","proc":1,"t":1200,"name":"HOME","set":true}
 {"type":"env","proc":1,"t":1240,"name":"PATH","set":true}
 {"type":"file","proc":1,"t":2100,"op":"read","result":"ok","path":"~/.npmrc"}
 {"type":"file","proc":1,"t":2300,"op":"read","result":"ok","path":"$PROJECT/package.json"}
 {"type":"file","proc":1,"t":2900,"op":"write","result":"ok","path":"~/.npm/_logs/2026-12-25T09_00_00_102Z-debug-0.log"}
-{"type":"process","proc":2,"t":41000,"parent":1,"path":"/usr/bin/dash","argv":["sh","-c","node test.js"]}
-{"type":"process","proc":2,"t":43000,"parent":1,"path":"/usr/bin/node","argv":["node","test.js"]}
+{"type":"process","proc":2,"t":41000,"parent":1,"path":"/usr/bin/dash","argv":["sh","-c","node test.js"],"env":["DATABASE_URL","HOME","LANG=en_US.UTF-8","NODE","PATH","npm_lifecycle_event"]}
+{"type":"process","proc":2,"t":43000,"parent":1,"path":"/usr/bin/node","argv":["node","test.js"],"same_env":true}
 {"type":"file","proc":2,"t":61000,"op":"read","result":"ok","path":"$PROJECT/test.js"}
 {"type":"file","proc":2,"t":62000,"op":"read","result":"ok","path":"$PROJECT/.env.local"}
 {"type":"env","proc":2,"t":63000,"name":"DATABASE_URL","set":true}
 {"type":"file","proc":2,"t":64000,"op":"write","result":"ok","path":"$TMP/test-8f3a1c","existed":false}
-{"type":"net","proc":2,"t":65000,"op":"resolve","proto":"other","result":"ok","host":"db.internal","addr":"10.0.0.5"}
-{"type":"net","proc":2,"t":66000,"op":"connect","proto":"tcp","result":"ok","host":"db.internal","addr":"10.0.0.5","port":5432}
+{"type":"net","proc":2,"t":65000,"op":"resolve","result":"ok","host":"db.internal","addrs":["10.0.0.5","fd00::5"]}
+{"type":"net","proc":2,"t":66000,"op":"connect","proto":"tcp","result":"pending","addr":"10.0.0.5","port":5432}
+{"type":"net","proc":2,"t":67000,"op":"connect","proto":"tcp","result":"ok","addr":"10.0.0.5","port":5432}
 {"type":"file","proc":2,"t":90000,"op":"delete","result":"ok","path":"$TMP/test-8f3a1c"}
 {"type":"exit","proc":2,"t":91000,"code":0}
 {"type":"exit","proc":1,"t":97000,"code":0}
-{"type":"end","events":18,"code":0}
+{"type":"end","events":19,"code":0}

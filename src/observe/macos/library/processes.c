@@ -363,7 +363,7 @@ static pid_t waited(pid_t pid, int status) {
         e.type = RT_EVENT_EXIT;
         e.proc = (uint64_t)pid;
         e.u.exit.code = RT_EXIT_WAITED | (WIFEXITED(status) ? WEXITSTATUS(status) : 0);
-        e.u.exit.signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+        e.u.exit.signal = rt_signal_name(WIFSIGNALED(status) ? WTERMSIG(status) : 0);
         rt_emit(&e);
     }
     return pid;

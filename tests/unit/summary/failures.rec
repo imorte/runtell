@@ -1,4 +1,4 @@
-{"type":"header","format":1,"tool":"0.1.0","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["app"]}
+{"type":"header","format":2,"tool":"0.1.0","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["app"],"watched":["files","children"]}
 {"type":"process","proc":1,"t":1000,"parent":0,"path":"/usr/local/bin/app","argv":["app"]}
 {"type":"file","proc":1,"t":2000,"op":"load","result":"missing","path":"/usr/local/lib/libz.so"}
 {"type":"file","proc":1,"t":3000,"op":"load","result":"ok","path":"/usr/lib/libz.so"}

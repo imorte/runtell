@@ -117,26 +117,15 @@ void rt_show_duration(rt_text *out, uint64_t us) {
     }
 }
 
-void rt_show_exit(rt_text *out, int64_t code, int signal) {
-    /* Only those that have the same number everywhere. */
-    static const struct {
-        int number;
-        const char *name;
-    } signals[] = {{1, "HUP"},  {2, "INT"},   {3, "QUIT"},  {4, "ILL"},   {5, "TRAP"}, {6, "ABRT"},
-                   {8, "FPE"},  {9, "KILL"},  {11, "SEGV"}, {13, "PIPE"}, {14, "ALRM"},
-                   {15, "TERM"}};
-    if (!signal) {
+void rt_show_exit(rt_text *out, int64_t code, const char *signal) {
+    if (signal) {
+        rt_text_put(out, "killed by ");
+        rt_text_escape(out, signal, strlen(signal));
+    } else if (code > 0xFFFF && code <= 0xFFFFFFFF) {
         /* Crashes on Windows are codes such as 0xC0000005. */
-        if (code > 0xFFFF && code <= 0xFFFFFFFF) {
-            rt_text_format(out, "exit code 0x%" PRIX64, (uint64_t)code);
-        } else {
-            rt_text_format(out, "exit code %" PRId64, code);
-        }
-        return;
-    }
-    rt_text_format(out, "killed by signal %d", signal);
-    for (size_t i = 0; i < sizeof signals / sizeof *signals; i++) {
-        if (signals[i].number == signal) rt_text_format(out, " (%s)", signals[i].name);
+        rt_text_format(out, "exit code 0x%" PRIX64, (uint64_t)code);
+    } else {
+        rt_text_format(out, "exit code %" PRId64, code);
     }
 }
 

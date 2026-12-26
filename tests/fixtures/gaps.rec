@@ -1,14 +1,13 @@
-{"type":"header","format":1,"tool":"0.0.1","os":"macos","arch":"arm64","started":"2026-12-25T10:00:00Z","cwd":"$PROJECT","argv":["./build.sh","--fast"]}
-{"type":"process","proc":1,"t":0,"parent":0,"path":"/bin/sh","argv":["/bin/sh","./build.sh","--fast"]}
+{"type":"header","format":2,"tool":"0.0.1","os":"macos","arch":"arm64","started":"2026-12-25T10:00:00Z","cwd":"$PROJECT","argv":["./build.sh","--fast"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":0,"parent":0,"path":"/bin/sh","argv":["/bin/sh","./build.sh","--fast"],"script":"$PROJECT/build.sh"}
 {"type":"gap","proc":1,"t":0,"reason":"protected","lost":["files","net","env"],"what":"/bin/sh"}
 {"type":"process","proc":2,"t":8000,"parent":1,"path":"/usr/bin/grep"}
 {"type":"gap","proc":2,"t":8000,"reason":"protected","lost":["files","net","env","children"],"what":"/usr/bin/grep"}
 {"type":"process","proc":3,"t":9000,"parent":1,"path":"/opt/homebrew/bin/node","argv":["node","build.js"]}
-{"type":"gap","proc":3,"t":9900,"reason":"env-bulk","lost":["env"]}
 {"type":"file","proc":3,"t":10000,"op":"read","result":"ok","path":"$PROJECT/имя с \"кавычками\" 🙂.txt"}
 {"type":"file","proc":3,"t":10100,"op":"read","result":"denied","path":"$PROJECT/bad\udcff\udcfebytes\n.txt"}
 {"type":"file","proc":3,"t":10200,"op":"rename","result":"ok","path":"$PROJECT/out.tmp","to":"$PROJECT/out.js"}
 {"type":"net","proc":3,"t":10300,"op":"listen","proto":"unix","result":"ok","addr":"$TMP/build.sock"}
-{"type":"env","proc":3,"t":10400,"name":"MODE","set":true,"value":"release"}
-{"type":"exit","proc":3,"t":20000,"code":0,"signal":9}
-{"type":"end","events":12,"code":0,"signal":9}
+{"type":"env","proc":3,"t":10400,"name":"NODE_ENV","set":true,"value":"production"}
+{"type":"exit","proc":3,"t":20000,"code":0,"signal":"SIGKILL"}
+{"type":"end","events":11,"code":0,"signal":"SIGKILL"}

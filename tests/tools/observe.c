@@ -40,8 +40,9 @@ int main(int argc, char **argv) {
         return 125;
     }
     const char *const *command = (const char *const *)(argv + 4);
-    rt_header header = {RT_FORMAT_VERSION, "test", "raw", "raw", "raw", ".", command};
-    rt_run_options options = {command, argv[2], argv[1], false};
+    rt_header header = {RT_FORMAT_VERSION, "test", "raw", "raw", "raw", observer->watches, ".",
+                        command};
+    rt_run_options options = {command, argv[2], argv[1]};
     rt_run_result result = {0, 0};
     output o = {{NULL, 0}, RT_OK, {RT_OK, 0, ""}};
     rt_sink sink = {save, &o};
@@ -56,7 +57,9 @@ int main(int argc, char **argv) {
             return status == RT_ERR_NOT_FOUND ? 127 : status == RT_ERR_NOT_RUNNABLE ? 126 : 125;
         }
     }
-    if (o.status == RT_OK) o.status = rt_writer_end(&o.writer, result.code, result.signal, &o.err);
+    if (o.status == RT_OK) {
+        o.status = rt_writer_end(&o.writer, result.code, rt_signal_name(result.signal), &o.err);
+    }
     fclose(f);
     if (o.status != RT_OK) fprintf(stderr, "observe: %s\n", o.err.message);
     return o.status == RT_OK ? 0 : 125;

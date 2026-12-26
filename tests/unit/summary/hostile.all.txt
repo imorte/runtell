@@ -18,7 +18,7 @@ Changed
 Programs started
   \x1b[31mred  [/bin/\x1b[31mred]
   a  [/bin/a]  -> exit code 0xC0000005
-    b  [/bin/b]  -> killed by signal 64
+    b  [/bin/b]  -> killed by \x1b[31mSIGUSR1\n
     "" ""  [""]
   (a program whose start was not seen)
   (a program whose start was not seen)

@@ -40,7 +40,7 @@ endfunction()
 
 # A raw record as observe writes it, and the same as runtell does.
 set(raw [[
-{"type":"header","format":1,"tool":"test","os":"raw","arch":"raw","started":"raw","cwd":".","argv":["/bin/dir/parent"]}
+{"type":"header","format":2,"tool":"test","os":"raw","arch":"raw","started":"raw","cwd":".","argv":["/bin/dir/parent"],"watched":["files","children"]}
 {"type":"process","proc":700,"t":0,"parent":0,"path":"/bin/dir/parent","argv":["/bin/dir/parent"]}
 {"type":"file","proc":700,"t":5,"op":"load","result":"ok","path":"/usr/lib/libc.so"}
 {"type":"env","proc":700,"t":6,"name":"HOME","set":true}
@@ -152,8 +152,8 @@ spoil(clean header-cwd "wrong header:        cwd is /" "\"cwd\":\"$PROJECT\"" "\
 
 spoil(clean argument "path not shortened:  /w/dir/x in the arguments" "\"two words\"" "\"/w/dir/x\"")
 spoil(clean header-argument "path not shortened:  --file=/h/dir/x in the arguments"
-  "\"argv\":[\"/bin/dir/parent\"]}NEWLINE{\"type\":\"process\",\"proc\":1"
-  "\"argv\":[\"x\",\"--file=/h/dir/x\"]}NEWLINE{\"type\":\"process\",\"proc\":1")
+  "\"argv\":[\"/bin/dir/parent\"],\"watched\":[\"files\",\"children\"]}NEWLINE{\"type\":\"process\",\"proc\":1"
+  "\"argv\":[\"x\",\"--file=/h/dir/x\"],\"watched\":[\"files\",\"children\"]}NEWLINE{\"type\":\"process\",\"proc\":1")
 
 # Directories in arguments: real ones in raw events, short names in a record of runtell.
 file(WRITE ${ROOT}/arguments.expect "others allowed
@@ -185,7 +185,7 @@ main read ok a.txt
 main starts child child
 then child write ok x.txt
 ")
-set(head "{\"type\":\"header\",\"format\":1,\"tool\":\"t\",\"os\":\"raw\",\"arch\":\"raw\",\"started\":\"raw\",\"cwd\":\".\",\"argv\":[\"x\"]}
+set(head "{\"type\":\"header\",\"format\":2,\"tool\":\"t\",\"os\":\"raw\",\"arch\":\"raw\",\"started\":\"raw\",\"cwd\":\".\",\"argv\":[\"x\"],\"watched\":[\"files\"]}
 {\"type\":\"process\",\"proc\":1,\"t\":0,\"parent\":0,\"path\":\"/bin/dir/parent\"}\n")
 set(tail "{\"type\":\"exit\",\"proc\":1,\"t\":9,\"code\":0}\n@END@")
 function(gap_case name code wanted gaps)

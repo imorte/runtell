@@ -8,7 +8,7 @@ The first line is the header, the last line is the end, everything between them 
 events in time order.
 
 ```json
-{"type":"header","format":1,"tool":"0.0.1","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["npm","test"]}
+{"type":"header","format":2,"tool":"0.0.1","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["npm","test"],"watched":["files","net","env","children"]}
 {"type":"process","proc":1,"t":0,"parent":0,"path":"/usr/bin/node","argv":["node","/usr/bin/npm","test"]}
 {"type":"file","proc":1,"t":2100,"op":"read","result":"ok","path":"~/.npmrc"}
 {"type":"exit","proc":1,"t":97000,"code":0}
@@ -19,13 +19,14 @@ events in time order.
 
 | Field | Meaning |
 | --- | --- |
-| `format` | Format version, now 1 |
+| `format` | Format version, now 2 |
 | `tool` | Version of Runtell that made the record |
 | `os` | `macos`, `linux` or `windows` |
 | `arch` | `arm64` or `x86_64` |
 | `started` | Start time, UTC, ISO 8601 |
 | `cwd` | Directory the command ran in |
 | `argv` | The command and its arguments |
+| `watched` | What Runtell looked at: `files`, `net`, `env`, `children`. If one is not here, the record says nothing about it |
 
 ## Events
 
@@ -35,11 +36,19 @@ be compared between runs. System process ids are not stored.
 
 **`process`**: a program started.
 `parent` is the process that started it, 0 for the command itself. `path` is the
-program, `argv` its arguments (optional). A second `process` event for a process
-that has not exited means it replaced itself with another program (exec).
+program that runs, `argv` the arguments it got (optional). If the system was asked to run a
+script, `path` is the interpreter and `script` the script. A second `process` event for a
+process that has not exited means it replaced itself with another program (exec).
+
+`env` lists the environment variables the program was started with, sorted. They are only
+names, except for those in [Secrets](#secrets) that have their value: `"NODE_ENV=test"`.
+Instead of the same list again there is `"same_env":true`. It means the list of the program
+before this one in the same process, or else that of the parent. If neither is there, the
+variables are unknown.
 
 **`exit`**: a process ended.
-`code` is the exit code. `signal` is present if a signal killed it.
+`code` is the exit code. `signal` is present if a signal killed it: `"SIGKILL"`. It is a name
+because the numbers differ between systems. `SIGRT` is any of those without a name.
 
 **`file`**: a file was used.
 `op` is one of `read`, `write`, `list` (reading a directory), `probe` (only checking
@@ -52,12 +61,32 @@ was already something at `path`, or at `to` for `rename`. Two files that change 
 step are a `write` of each.
 
 **`net`**: the network was used.
-`op` is `resolve`, `connect` or `listen`. `proto` is `tcp`, `udp`, `unix` or
-`other`. `host`, `addr` and `port` are present when known.
+`op` is one of:
 
-**`env`**: an environment variable was looked up.
-`name` is the variable, `set` says whether it existed. `value` is present only if the
-user asked for values.
+- `resolve`: the address of a `host` was looked up. `addrs` lists what was found.
+- `connect`: the program contacted `addr` and `port`. For `udp` it is enough that it sent
+  something there or chose it as the only address to talk to.
+- `listen`: the program waited for others at `addr` and `port`, or tried to.
+
+`proto`, for the last two, is `tcp`, `udp`, `unix` or `other`. `addr` is an IP address, the path
+of a socket, or `@name` for a socket of Linux that has no file. `host` is only present for
+`connect` if the program gave the name itself. Otherwise look for the last `resolve` that
+found this address.
+
+`result` can also be `refused` (nobody listens there), `timeout` (no answer), `unreachable` (no
+way to get there, or no name server that answers), `in-use` (another program has this address)
+or `pending`. A connection that takes a while is `pending` first, and there is a second event
+with the outcome as soon as the program asks for it. If it never asks, the outcome is unknown.
+`missing` means that there is no such host, or no such socket.
+
+What is sent and received is not recorded, and neither are the connections that others make to
+the program.
+
+**`env`**: a program looked up an environment variable.
+`name` is the variable, `set` says whether it existed. `value` is present only for those in
+[Secrets](#secrets). A program is reported once per name. Many programs read all variables at
+once, so if a lookup is not here, the program may still have used the variable. On Windows,
+where `Path` and `PATH` are the same, all names are in upper case.
 
 **`gap`**: something could not be seen.
 `lost` lists what is missing from the record: `files`, `net`, `env`, `children`.
@@ -70,11 +99,11 @@ user asked for values.
 | `arch` | The program is built for an architecture we have no library for |
 | `inject` | Our library should have loaded but did not |
 | `trace` | System call tracing is not available |
-| `env-bulk` | The program read the whole environment at once |
 | `dropped` | Events were lost on the way |
 | `running` | The program was still running when the command had ended |
 
-`result`, used by `file` and `net`, is `ok`, `missing`, `denied` or `error`.
+`result`, used by `file` and `net`, is `ok`, `missing`, `denied` or `error`. `net` has more, see
+there.
 
 ## End
 
@@ -104,8 +133,9 @@ change the direction of the text are written as `\u` escapes, so a record is saf
 
 ## Secrets
 
-Values of environment variables are not stored unless the user asks for them. Secrets in
-`argv`, paths and all other strings are masked before the record is written. File
+The values of environment variables are not stored, with four exceptions that hold no secrets
+and often explain why two runs differ: `NODE_ENV`, `CI`, `LANG` and `TZ`. Secrets in `argv`,
+paths and all other strings are masked before the record is written. File
 contents and network traffic are never recorded.
 
 ## Compatibility

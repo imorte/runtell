@@ -89,7 +89,10 @@ static void put_strings(encoder *e, const char *const *list) {
     for (uint32_t i = 0; i < count && !e->overflow; i++) put_string(e, list[i]);
 }
 
-static void encode(encoder *e, const rt_event *ev, bool with_argv) {
+/* What is left out of the start of a program so that the rest fits. */
+typedef enum shortening { COMPLETE, WITHOUT_ARGV, WITHOUT_LISTS, SHORTENINGS } shortening;
+
+static void encode(encoder *e, const rt_event *ev, shortening leave_out) {
     put_u32(e, (uint32_t)ev->type);
     put_u64(e, ev->proc);
     put_u64(e, ev->time_us);
@@ -97,11 +100,14 @@ static void encode(encoder *e, const rt_event *ev, bool with_argv) {
     case RT_EVENT_PROCESS:
         put_u64(e, ev->u.process.parent);
         put_string(e, ev->u.process.path);
-        put_strings(e, with_argv ? ev->u.process.argv : NULL);
+        put_strings(e, leave_out < WITHOUT_ARGV ? ev->u.process.argv : NULL);
+        put_string(e, ev->u.process.script);
+        put_strings(e, leave_out < WITHOUT_LISTS ? ev->u.process.env : NULL);
+        put_u32(e, ev->u.process.same_env ? 1 : 0);
         break;
     case RT_EVENT_EXIT:
         put_u64(e, (uint64_t)ev->u.exit.code);
-        put_u32(e, (uint32_t)ev->u.exit.signal);
+        put_string(e, ev->u.exit.signal);
         break;
     case RT_EVENT_FILE:
         put_u32(e, (uint32_t)ev->u.file.op);
@@ -117,6 +123,7 @@ static void encode(encoder *e, const rt_event *ev, bool with_argv) {
         put_u32(e, (uint32_t)ev->u.net.port);
         put_string(e, ev->u.net.host);
         put_string(e, ev->u.net.addr);
+        put_strings(e, ev->u.net.addrs);
         break;
     case RT_EVENT_ENV:
         put_u32(e, ev->u.env.is_set ? 1 : 0);
@@ -131,9 +138,9 @@ static void encode(encoder *e, const rt_event *ev, bool with_argv) {
     }
 }
 
-static size_t record_size(const rt_event *event, bool with_argv) {
+static size_t record_size(const rt_event *event, shortening leave_out) {
     encoder e = {NULL, 0, RT_SEGMENT_SIZE - RT_SEGMENT_HEADER - RT_RECORD_HEADER, false};
-    encode(&e, event, with_argv);
+    encode(&e, event, leave_out);
     return e.overflow ? 0 : (RT_RECORD_HEADER + e.size + 7) / 8 * 8;
 }
 
@@ -141,13 +148,12 @@ static size_t record_size(const rt_event *event, bool with_argv) {
 static char *add_record(void *segment, const rt_event *event, uint32_t state) {
     char *base = segment;
     volatile uint32_t *used = (volatile uint32_t *)segment;
-    bool with_argv = true;
-    size_t size = record_size(event, true);
-    if (size == 0) {
-        with_argv = false;
-        size = record_size(event, false);
-        if (size == 0) return NULL;
+    size_t size = 0;
+    int leave_out = COMPLETE;
+    while (leave_out < SHORTENINGS && !(size = record_size(event, (shortening)leave_out))) {
+        leave_out++;
     }
+    if (size == 0) return NULL;
 
     uint32_t at = load(used), start;
     do {
@@ -158,7 +164,7 @@ static char *add_record(void *segment, const rt_event *event, uint32_t state) {
     volatile uint32_t *record = (volatile uint32_t *)(base + start);
     store(&record[0], (uint32_t)size);
     encoder e = {base + start + RT_RECORD_HEADER, 0, size - RT_RECORD_HEADER, false};
-    encode(&e, event, with_argv);
+    encode(&e, event, (shortening)leave_out);
     if (!e.overflow) store(&record[1], state);
     return base + start;
 }

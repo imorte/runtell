@@ -5,7 +5,6 @@
 
 #include <errno.h>
 #include <inttypes.h>
-#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -30,6 +29,16 @@ static void put_strings(FILE *out, const char *key, const char *const *list) {
     putc(']', out);
 }
 
+static void put_parts(FILE *out, const char *key, unsigned parts) {
+    const char *names[5];
+    size_t n = 0;
+    for (unsigned bit = 1; bit <= RT_LOST_CHILDREN; bit <<= 1) {
+        if (parts & bit) names[n++] = rt_lost_name((rt_lost)bit);
+    }
+    names[n] = NULL;
+    put_strings(out, key, names);
+}
+
 static rt_status finish_line(rt_writer *w, rt_error *err) {
     putc('\n', w->out);
     if (ferror(w->out)) return rt_fail(err, RT_ERR_IO, 0, "cannot write the record: %s", strerror(errno));
@@ -46,6 +55,7 @@ rt_status rt_writer_begin(rt_writer *w, FILE *out, const rt_header *h, rt_error 
     put_string(out, "started", h->started);
     put_string(out, "cwd", h->cwd);
     put_strings(out, "argv", h->argv);
+    put_parts(out, "watched", h->watched);
     putc('}', out);
     return finish_line(w, err);
 }
@@ -59,10 +69,13 @@ rt_status rt_writer_event(rt_writer *w, const rt_event *e, rt_error *err) {
         fprintf(out, ",\"parent\":%" PRIu64, e->u.process.parent);
         put_string(out, "path", e->u.process.path);
         put_strings(out, "argv", e->u.process.argv);
+        put_string(out, "script", e->u.process.script);
+        put_strings(out, "env", e->u.process.env);
+        if (e->u.process.same_env) fputs(",\"same_env\":true", out);
         break;
     case RT_EVENT_EXIT:
         fprintf(out, ",\"code\":%" PRId64, e->u.exit.code);
-        if (e->u.exit.signal) fprintf(out, ",\"signal\":%d", e->u.exit.signal);
+        put_string(out, "signal", e->u.exit.signal);
         break;
     case RT_EVENT_FILE:
         put_string(out, "op", rt_file_op_name(e->u.file.op));
@@ -75,10 +88,13 @@ rt_status rt_writer_event(rt_writer *w, const rt_event *e, rt_error *err) {
         break;
     case RT_EVENT_NET:
         put_string(out, "op", rt_net_op_name(e->u.net.op));
-        put_string(out, "proto", rt_net_proto_name(e->u.net.proto));
+        if (e->u.net.op != RT_NET_RESOLVE) {
+            put_string(out, "proto", rt_net_proto_name(e->u.net.proto));
+        }
         put_string(out, "result", rt_result_name(e->u.net.result));
         put_string(out, "host", e->u.net.host);
         put_string(out, "addr", e->u.net.addr);
+        put_strings(out, "addrs", e->u.net.addrs);
         if (e->u.net.port) fprintf(out, ",\"port\":%d", e->u.net.port);
         break;
     case RT_EVENT_ENV:
@@ -86,27 +102,20 @@ rt_status rt_writer_event(rt_writer *w, const rt_event *e, rt_error *err) {
         fprintf(out, ",\"set\":%s", e->u.env.is_set ? "true" : "false");
         put_string(out, "value", e->u.env.value);
         break;
-    case RT_EVENT_GAP: {
-        const char *lost[5];
-        size_t n = 0;
-        for (unsigned bit = 1; bit <= RT_LOST_CHILDREN; bit <<= 1) {
-            if (e->u.gap.lost & bit) lost[n++] = rt_lost_name((rt_lost)bit);
-        }
-        lost[n] = NULL;
+    case RT_EVENT_GAP:
         put_string(out, "reason", rt_gap_reason_name(e->u.gap.reason));
-        put_strings(out, "lost", lost);
+        put_parts(out, "lost", e->u.gap.lost);
         put_string(out, "what", e->u.gap.what);
         break;
-    }
     }
     putc('}', out);
     w->events++;
     return finish_line(w, err);
 }
 
-rt_status rt_writer_end(rt_writer *w, int64_t code, int signal, rt_error *err) {
+rt_status rt_writer_end(rt_writer *w, int64_t code, const char *signal, rt_error *err) {
     fprintf(w->out, "{\"type\":\"end\",\"events\":%" PRIu64 ",\"code\":%" PRId64, w->events, code);
-    if (signal) fprintf(w->out, ",\"signal\":%d", signal);
+    put_string(w->out, "signal", signal);
     putc('}', w->out);
     rt_status status = finish_line(w, err);
     if (status == RT_OK && fflush(w->out) != 0) {
@@ -148,6 +157,11 @@ static const char *const *strings_field(reader *r, const char *key, bool require
     return v ? v->strings : NULL;
 }
 
+static bool bool_field(reader *r, const char *key, bool required) {
+    const rt_json_value *v = field(r, key, RT_JSON_BOOL, required);
+    return v && v->boolean;
+}
+
 static int64_t int_field(reader *r, const char *key, bool required, int64_t min, int64_t max) {
     const rt_json_value *v = field(r, key, RT_JSON_INT, required);
     if (!v) return min > 0 ? min : 0;
@@ -163,6 +177,18 @@ static rt_status check_fields(reader *r) {
     return rt_fail(r->err, RT_ERR_FORMAT, r->line, "field \"%s\" is missing or wrong", r->bad_field);
 }
 
+/* False if there is a part this version does not know. */
+static bool parts_field(reader *r, const char *key, unsigned *parts) {
+    const char *const *names = strings_field(r, key, true);
+    bool known = true;
+    for (size_t i = 0; names && names[i]; i++) {
+        rt_lost bit;
+        if (rt_lost_from_name(names[i], &bit)) *parts |= (unsigned)bit;
+        else known = false;
+    }
+    return known;
+}
+
 static rt_status read_header(reader *r) {
     rt_header *h = &r->record->header;
     const rt_json_value *format = field(r, "format", RT_JSON_INT, true);
@@ -171,7 +197,11 @@ static rt_status read_header(reader *r) {
                        "the record was made by a newer Runtell (format %" PRId64 ", this one reads %d)",
                        format->integer, RT_FORMAT_VERSION);
     }
-    h->format = (int)int_field(r, "format", true, 1, RT_FORMAT_VERSION);
+    if (format && format->integer == 1) {
+        return rt_fail(r->err, RT_ERR_VERSION, r->line,
+                       "the record was made by Runtell 0.1, whose format is not read any more");
+    }
+    h->format = (int)int_field(r, "format", true, RT_FORMAT_VERSION, RT_FORMAT_VERSION);
     h->tool = string_field(r, "tool", true);
     h->os = string_field(r, "os", true);
     h->arch = string_field(r, "arch", true);
@@ -179,6 +209,7 @@ static rt_status read_header(reader *r) {
     h->cwd = string_field(r, "cwd", true);
     h->argv = strings_field(r, "argv", true);
     if (h->argv && !h->argv[0]) r->bad_field = "argv";
+    parts_field(r, "watched", &h->watched);
     r->has_header = true;
     return check_fields(r);
 }
@@ -215,15 +246,19 @@ static rt_status read_event(reader *r, const char *type_name) {
         e.u.process.parent = (uint64_t)int_field(r, "parent", true, 0, INT64_MAX);
         e.u.process.path = string_field(r, "path", true);
         e.u.process.argv = strings_field(r, "argv", false);
+        e.u.process.script = string_field(r, "script", false);
+        e.u.process.env = strings_field(r, "env", false);
+        e.u.process.same_env = !e.u.process.env && bool_field(r, "same_env", false);
         break;
     case RT_EVENT_EXIT:
         e.u.exit.code = int_field(r, "code", true, INT64_MIN, INT64_MAX);
-        e.u.exit.signal = (int)int_field(r, "signal", false, 0, INT_MAX);
+        e.u.exit.signal = string_field(r, "signal", false);
         break;
     case RT_EVENT_FILE: {
         const rt_json_value *existed = field(r, "existed", RT_JSON_BOOL, false);
         KNOWN(r, "op", rt_file_op_from_name, &e.u.file.op);
         KNOWN(r, "result", rt_result_from_name, &e.u.file.result);
+        if (!rt_result_fits(e.type, e.u.file.result)) known = false;
         e.u.file.path = string_field(r, "path", true);
         e.u.file.to = string_field(r, "to", known && e.u.file.op == RT_FILE_RENAME);
         if (existed) e.u.file.existed = existed->boolean ? RT_EXISTED_YES : RT_EXISTED_NO;
@@ -231,31 +266,26 @@ static rt_status read_event(reader *r, const char *type_name) {
     }
     case RT_EVENT_NET:
         KNOWN(r, "op", rt_net_op_from_name, &e.u.net.op);
-        KNOWN(r, "proto", rt_net_proto_from_name, &e.u.net.proto);
+        if (known && e.u.net.op != RT_NET_RESOLVE) {
+            KNOWN(r, "proto", rt_net_proto_from_name, &e.u.net.proto);
+        }
         KNOWN(r, "result", rt_result_from_name, &e.u.net.result);
-        e.u.net.host = string_field(r, "host", false);
+        e.u.net.host = string_field(r, "host", known && e.u.net.op == RT_NET_RESOLVE);
         e.u.net.addr = string_field(r, "addr", false);
+        e.u.net.addrs = strings_field(r, "addrs", false);
         e.u.net.port = (int)int_field(r, "port", false, 0, 65535);
         break;
-    case RT_EVENT_ENV: {
-        const rt_json_value *set = field(r, "set", RT_JSON_BOOL, true);
+    case RT_EVENT_ENV:
         e.u.env.name = string_field(r, "name", true);
-        e.u.env.is_set = set && set->boolean;
+        e.u.env.is_set = bool_field(r, "set", true);
         e.u.env.value = string_field(r, "value", false);
         break;
-    }
-    case RT_EVENT_GAP: {
-        const char *const *lost = strings_field(r, "lost", true);
+    case RT_EVENT_GAP:
         KNOWN(r, "reason", rt_gap_reason_from_name, &e.u.gap.reason);
-        for (size_t i = 0; lost && lost[i]; i++) {
-            rt_lost bit;
-            if (rt_lost_from_name(lost[i], &bit)) e.u.gap.lost |= (unsigned)bit;
-            else known = false;
-        }
-        if (lost && !lost[0]) r->bad_field = "lost";
+        if (!parts_field(r, "lost", &e.u.gap.lost)) known = false;
+        else if (!e.u.gap.lost && !r->bad_field) r->bad_field = "lost";
         e.u.gap.what = string_field(r, "what", false);
         break;
-    }
     }
 
     rt_status status = check_fields(r);
@@ -282,7 +312,7 @@ static rt_status read_end(reader *r) {
     rt_record *record = r->record;
     int64_t events = int_field(r, "events", true, 0, INT64_MAX);
     record->code = int_field(r, "code", true, INT64_MIN, INT64_MAX);
-    record->signal = (int)int_field(r, "signal", false, 0, INT_MAX);
+    record->signal = string_field(r, "signal", false);
     record->complete = (uint64_t)events == (uint64_t)record->count + record->skipped;
     r->has_end = true;
     return check_fields(r);

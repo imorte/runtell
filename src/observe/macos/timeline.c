@@ -3,6 +3,7 @@
 #include "segment.h"
 #include "support.h"
 
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,7 +41,7 @@ typedef struct process {
     bool ended;
     bool waited; /* the parent saw it end, which settles the code */
     int64_t code;
-    int signal;
+    const char *signal;
 } process;
 
 struct rt_timeline {
@@ -250,6 +251,14 @@ static void add_start(rt_timeline *t, const rt_event *event) {
     p->last_us = event->time_us;
 }
 
+/* The strings of an event are gone when the timeline is replayed. */
+static const char *lasting_signal(const char *name) {
+    for (int i = 1; name && i < NSIG; i++) {
+        if (strcmp(rt_signal_name(i), name) == 0) return rt_signal_name(i);
+    }
+    return NULL;
+}
+
 static void add_exit(rt_timeline *t, const rt_event *event) {
     process *p = find(t, event->proc);
     bool waited = event->u.exit.code & RT_EXIT_WAITED;
@@ -257,7 +266,7 @@ static void add_exit(rt_timeline *t, const rt_event *event) {
     if (!p->ended) p->end_us = event->time_us;
     if (!p->ended || (waited && !p->waited)) {
         p->code = event->u.exit.code & ~RT_EXIT_WAITED;
-        p->signal = event->u.exit.signal;
+        p->signal = lasting_signal(event->u.exit.signal);
     }
     p->ended = true;
     p->waited |= waited;

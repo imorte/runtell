@@ -14,8 +14,9 @@
 #include <stdlib.h>
 
 #define HEADER                                                                                     \
-    "{\"type\":\"header\",\"format\":1,\"tool\":\"0.1.0\",\"os\":\"linux\",\"arch\":\"arm64\","    \
-    "\"started\":\"2026-12-25T09:00:00Z\",\"cwd\":\"$PROJECT\",\"argv\":[\"make\"]}\n"
+    "{\"type\":\"header\",\"format\":2,\"tool\":\"0.1.0\",\"os\":\"linux\",\"arch\":\"arm64\","    \
+    "\"started\":\"2026-12-25T09:00:00Z\",\"cwd\":\"$PROJECT\",\"argv\":[\"make\"],"           \
+    "\"watched\":[\"files\"]}\n"
 
 static const char *expected_directory;
 static bool update;

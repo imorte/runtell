@@ -49,8 +49,9 @@ into `RUNTELL_LIBRARY_DIR` and installed to `lib/runtell`.
 1. **Do not disturb the command.** Its output and exit code stay as they are. Runtell
    prints to stderr.
 2. **Admit what was not seen.** Report it as a `gap` event. A silent gap is a bug.
-3. **Do not leak secrets.** Values of environment variables stay inside the observed
-   process unless the user asked for them.
+3. **Do not leak secrets.** Values of environment variables stay inside the observed process,
+   except for the few that `rt_env_value_is_harmless` allows. They must not even be in a
+   temporary file.
 4. **One format everywhere.** The core never checks which system a record came from.
 
 ## Code

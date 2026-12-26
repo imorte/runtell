@@ -97,12 +97,22 @@ static const char **take_strings(decoder *d) {
     return list;
 }
 
-/* On success the caller frees *argv, which may be NULL. */
-static bool decode(const item *it, rt_event *ev, const char ***argv) {
+typedef struct lists {
+    const char **first, **second; /* may be NULL */
+} lists;
+
+static void free_lists(lists *l) {
+    free((void *)l->first);
+    free((void *)l->second);
+    l->first = l->second = NULL;
+}
+
+/* On success the caller frees the lists. */
+static bool decode(const item *it, rt_event *ev, lists *l) {
     decoder d = {it->payload, it->size, false};
     bool known = true;
     memset(ev, 0, sizeof *ev);
-    *argv = NULL;
+    l->first = l->second = NULL;
     ev->type = (rt_event_type)take_u32(&d);
     ev->proc = take_u64(&d);
     ev->time_us = take_u64(&d);
@@ -111,12 +121,14 @@ static bool decode(const item *it, rt_event *ev, const char ***argv) {
     case RT_EVENT_PROCESS:
         ev->u.process.parent = take_u64(&d);
         ev->u.process.path = take_string(&d, true);
-        *argv = take_strings(&d);
-        ev->u.process.argv = *argv;
+        ev->u.process.argv = l->first = take_strings(&d);
+        ev->u.process.script = take_string(&d, false);
+        ev->u.process.env = l->second = take_strings(&d);
+        ev->u.process.same_env = take_u32(&d) != 0;
         break;
     case RT_EVENT_EXIT:
         ev->u.exit.code = (int64_t)take_u64(&d);
-        ev->u.exit.signal = (int)take_u32(&d);
+        ev->u.exit.signal = take_string(&d, false);
         break;
     case RT_EVENT_FILE: {
         ev->u.file.op = (rt_file_op)take_u32(&d);
@@ -124,7 +136,7 @@ static bool decode(const item *it, rt_event *ev, const char ***argv) {
         uint32_t existed = take_u32(&d);
         ev->u.file.path = take_string(&d, true);
         ev->u.file.to = take_string(&d, ev->u.file.op == RT_FILE_RENAME);
-        known = rt_file_op_name(ev->u.file.op) && rt_result_name(ev->u.file.result) &&
+        known = rt_file_op_name(ev->u.file.op) && rt_result_fits(ev->type, ev->u.file.result) &&
                 existed <= RT_EXISTED_YES;
         ev->u.file.existed = (rt_existed)existed;
         break;
@@ -136,8 +148,10 @@ static bool decode(const item *it, rt_event *ev, const char ***argv) {
         ev->u.net.port = (int)take_u32(&d);
         ev->u.net.host = take_string(&d, false);
         ev->u.net.addr = take_string(&d, false);
+        ev->u.net.addrs = l->first = take_strings(&d);
         known = rt_net_op_name(ev->u.net.op) && rt_net_proto_name(ev->u.net.proto) &&
-                rt_result_name(ev->u.net.result) && ev->u.net.port >= 0 && ev->u.net.port <= 65535;
+                rt_result_name(ev->u.net.result) && ev->u.net.port >= 0 &&
+                ev->u.net.port <= 65535 && (ev->u.net.host || ev->u.net.op != RT_NET_RESOLVE);
         break;
     case RT_EVENT_ENV:
         ev->u.env.is_set = take_u32(&d) != 0;
@@ -153,8 +167,7 @@ static bool decode(const item *it, rt_event *ev, const char ***argv) {
         break;
     }
     if (d.bad || !known) {
-        free((void *)*argv);
-        *argv = NULL;
+        free_lists(l);
         return false;
     }
     return true;
@@ -342,15 +355,15 @@ rt_status rt_segments_replay(const char *session_dir, uint64_t start_us, uint64_
     if (r.count) qsort(r.items, r.count, sizeof *r.items, by_time);
     for (size_t i = 0; i < r.count; i++) {
         rt_event ev;
-        const char **argv;
-        if (!decode(&r.items[i], &ev, &argv)) {
+        lists strings;
+        if (!decode(&r.items[i], &ev, &strings)) {
             r.lost = true;
             continue;
         }
         ev.time_us = ev.time_us > start_us ? ev.time_us - start_us : 0;
         last = ev.time_us;
         sink.event(sink.context, &ev);
-        free((void *)argv);
+        free_lists(&strings);
     }
     if (r.lost) {
         rt_event gap;

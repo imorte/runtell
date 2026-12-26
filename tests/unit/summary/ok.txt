@@ -14,4 +14,4 @@ Other files read
   ./test.js
 Left out (--all shows everything): 1 system file
 In the record, but this version cannot show it
-  2 network events, 3 environment lookups
+  3 network events, 3 environment lookups

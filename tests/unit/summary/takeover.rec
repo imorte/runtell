@@ -1,4 +1,4 @@
-{"type":"header","format":1,"tool":"0.1.1","os":"linux","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["bash","-c","mkdir z; cp a z; rm -r z"]}
+{"type":"header","format":2,"tool":"0.1.1","os":"linux","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["bash","-c","mkdir z; cp a z; rm -r z"],"watched":["files","children"]}
 {"type":"process","proc":1,"t":1000,"parent":0,"path":"/usr/bin/bash","argv":["bash","-c","mkdir z; cp a z; rm -r z"]}
 {"type":"process","proc":2,"t":2000,"parent":1,"path":"/usr/bin/mkdir","argv":["mkdir","z"]}
 {"type":"exit","proc":2,"t":3000,"code":0}

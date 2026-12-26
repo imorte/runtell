@@ -16,4 +16,4 @@ Other files read
 Libraries loaded
   /usr/lib/x86_64-linux-gnu/libssl.so.3
 In the record, but this version cannot show it
-  2 network events, 3 environment lookups
+  3 network events, 3 environment lookups

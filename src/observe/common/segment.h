@@ -32,7 +32,8 @@
  * event->proc is the system process id. event->time_us must come from a clock
  * that all processes share; rt_segments_replay turns it into time since start.
  *
- * Arguments that would fill a whole segment are left out of a PROCESS event.
+ * Arguments, and then variables, that would fill a whole segment are left out of a PROCESS
+ * event.
  */
 bool rt_segment_append(void *segment, const rt_event *event);
 

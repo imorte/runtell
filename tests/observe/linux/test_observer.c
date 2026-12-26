@@ -229,7 +229,7 @@ static void show(void) {
             break;
         case RT_EVENT_EXIT:
             print("%zu exit %d", proc, (int)e->u.exit.code);
-            print(e->u.exit.signal ? " signal %d\n" : "\n", e->u.exit.signal);
+            print(e->u.exit.signal ? " %s\n" : "\n", e->u.exit.signal);
             break;
         case RT_EVENT_FILE:
             if (e->u.file.path[0] != '/') fail("relative path %s", e->u.file.path);
@@ -268,8 +268,11 @@ static void expect(const char *expected) {
 }
 
 static void expect_code(int64_t code, int signal) {
-    if (record.code != code || record.signal != signal) {
-        fail("the command ended with %d, signal %d", (int)record.code, record.signal);
+    const char *name = rt_signal_name(signal);
+    if (record.code != code || !record.signal != !name ||
+        (name && strcmp(record.signal, name) != 0)) {
+        fail("the command ended with %d, %s", (int)record.code,
+             record.signal ? record.signal : "no signal");
     }
 }
 
@@ -678,12 +681,12 @@ static void test_killed_children(void) {
     run(NULL, COMMAND(actor, "ignores-children", scene));
     expect("1 start actor by 0: actor ignores-children @\n"
            "2 start actor by 1: actor ignores-children @\n"
-           "2 exit 0 signal 9\n"
+           "2 exit 0 SIGKILL\n"
            "1 exit 0\n");
     run(NULL, COMMAND(actor, "forks", scene));
     expect("1 start actor by 0: actor forks @\n"
            "2 start actor by 1: actor forks @\n"
-           "2 exit 0 signal 9\n"
+           "2 exit 0 SIGKILL\n"
            "1 exit 99\n");
 }
 
@@ -694,7 +697,7 @@ static void test_killed_parents(void) {
     show();
     expect_code(0, SIGKILL);
     if (count_lines(" start actor by ") != 3 || count_lines(": actor forks @\n") != 3 ||
-        count_lines(" exit 0 signal 9\n") != 2 || count_lines(" exit 6\n") != 1 ||
+        count_lines(" exit 0 SIGKILL\n") != 2 || count_lines(" exit 6\n") != 1 ||
         count_lines("gap") != 0) {
         fail("got:\n%s", out);
     }
@@ -727,9 +730,9 @@ static void test_executes(void) {
 }
 
 static void test_signaled(void) {
-    play("killed", "1 start actor by 0: actor killed @\n1 exit 0 signal 9\n");
+    play("killed", "1 start actor by 0: actor killed @\n1 exit 0 SIGKILL\n");
     expect_code(0, SIGKILL);
-    play("crashes", "1 start actor by 0: actor crashes @\n1 exit 0 signal 11\n");
+    play("crashes", "1 start actor by 0: actor crashes @\n1 exit 0 SIGSEGV\n");
     expect_code(0, SIGSEGV);
 }
 
@@ -846,7 +849,7 @@ static void test_many(void) {
         fail("%d starts, %d exits, %d gaps", count_lines(" start "), count_lines(" exit "),
              count_lines("gap"));
     }
-    if (count_lines(" exit 0 signal 9\n") != 30) fail("not all killed processes were seen");
+    if (count_lines(" exit 0 SIGKILL\n") != 30) fail("not all killed processes were seen");
 }
 
 static void test_untraced(void) {

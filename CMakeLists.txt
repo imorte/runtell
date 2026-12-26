@@ -61,6 +61,7 @@ add_library(runtell_core STATIC
   src/core/secret_tools.c
   src/core/secrets.c
   src/core/shell.c
+  src/core/signal_names.c
   src/core/summary.c
   src/core/text.c
   src/core/tree.c

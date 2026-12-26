@@ -332,7 +332,8 @@ static void show_title(summary *s) {
     }
     const rt_run_result *result = s->options->result;
     if (r->complete || result) {
-        rt_show_exit(&s->out, result ? result->code : r->code, result ? result->signal : r->signal);
+        if (result) rt_show_exit(&s->out, result->code, rt_signal_name(result->signal));
+        else rt_show_exit(&s->out, r->code, r->signal);
         rt_text_put(&s->out, " after ");
         rt_show_duration(&s->out, end);
         rt_text_put(&s->out, ", ");
@@ -429,7 +430,6 @@ static const char *const gap_reasons[] = {
     [RT_GAP_ARCH] = "Built for another processor architecture",
     [RT_GAP_INJECT] = "Runtell could not get into",
     [RT_GAP_TRACE] = "Tracing system calls is not available for",
-    [RT_GAP_ENV_BULK] = "Read all environment variables at once",
     [RT_GAP_DROPPED] = "Events were lost on the way from",
     [RT_GAP_RUNNING] = "Still running, so what it does from now on is unknown",
 };

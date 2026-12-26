@@ -1,4 +1,4 @@
-{"type":"header","format":1,"tool":"0.1.0","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["./update.sh","my file"]}
+{"type":"header","format":2,"tool":"0.1.0","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["./update.sh","my file"],"watched":["files","children"]}
 {"type":"process","proc":1,"t":1000,"parent":0,"path":"$PROJECT/update.sh","argv":["./update.sh","my file"]}
 {"type":"file","proc":1,"t":2000,"op":"write","result":"ok","path":"$PROJECT/dist/app.js.tmp"}
 {"type":"file","proc":1,"t":3000,"op":"rename","result":"ok","path":"$PROJECT/dist/app.js.tmp","to":"$PROJECT/dist/app.js"}

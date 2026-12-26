@@ -102,10 +102,79 @@ static const char *const *clean_arguments(rt_cleaner *c, const char *const *argv
     return list;
 }
 
+static const char *const *clean_strings(rt_cleaner *c, const char *const *strings) {
+    size_t count = 0;
+    if (!strings) return NULL;
+    while (strings[count]) count++;
+    const char **list = allocate(c, (count + 1) * sizeof *list);
+    if (!list) return NULL;
+    for (size_t i = 0; i < count; i++) list[i] = clean_string(c, strings[i]);
+    list[count] = NULL;
+    return list;
+}
+
+/* ---- Environment ---- */
+
+/* What a program was started with. */
+typedef struct rt_environment {
+    const char *const *list; /* sorted; NULL if unknown */
+    size_t count;
+} rt_environment;
+
+/*
+ * `NAME=value` if the value may be kept, otherwise `NAME`. Observers should not even pass on
+ * other values, so this is the second lock on the same door.
+ */
+static const char *clean_variable(rt_cleaner *c, const char *variable) {
+    const char *equals = strchr(variable, '=');
+    size_t length = equals ? (size_t)(equals - variable) : strlen(variable);
+    if (equals && rt_env_value_is_harmless(variable, length)) return clean_string(c, variable);
+    rt_text name = {0};
+    rt_text_add(&name, variable, length);
+    if (name.failed) c->failed = true;
+    const char *kept = clean_string(c, rt_text_string(&name));
+    rt_text_free(&name);
+    return kept;
+}
+
+static int by_text(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* Sorted, because the order says nothing and differs between runs. */
+static rt_environment clean_environment(rt_cleaner *c, const char *const *variables) {
+    rt_environment none = {NULL, 0};
+    size_t count = 0, kept = 0;
+    while (variables[count]) count++;
+    const char **list = allocate(c, (count + 1) * sizeof *list);
+    if (!list) return none;
+    for (size_t i = 0; i < count; i++) {
+        char start = variables[i][0]; /* Windows has variables like `=C:`, its own business */
+        if (start && start != '=') list[kept++] = clean_variable(c, variables[i]);
+    }
+    if (kept) qsort((void *)list, kept, sizeof *list, by_text);
+    count = 0;
+    for (size_t i = 0; i < kept; i++) {
+        if (!count || strcmp(list[count - 1], list[i]) != 0) list[count++] = list[i];
+    }
+    list[count] = NULL;
+    rt_environment result = {list, count};
+    return result;
+}
+
+/* Each string is stored only once, so there is no need to look into them. */
+static bool is_same_environment(rt_environment a, rt_environment b) {
+    return a.list && b.list && a.count == b.count &&
+           (a.count == 0 || memcmp((const void *)a.list, (const void *)b.list,
+                                   a.count * sizeof *a.list) == 0);
+}
+
 /* ---- Processes ---- */
 
 typedef struct rt_known_process {
     uint64_t number;
+    rt_environment environment; /* of the program that it runs now */
+    bool started; /* the start of a program in it was seen */
     bool exited;
 } rt_known_process;
 
@@ -134,9 +203,42 @@ static rt_known_process *process_of(rt_cleaner *c, uint64_t id, bool starts) {
     }
     *slot = c->process_count++;
     rt_known_process *process = &c->numbers[*slot];
+    memset(process, 0, sizeof *process);
     process->number = c->process_count;
-    process->exited = false;
     return process;
+}
+
+/*
+ * A record would be mostly names of variables if every program had its own list. `before` is
+ * the environment of the program before this one in the process, or else of the parent.
+ */
+static rt_environment set_environment(rt_cleaner *c, rt_event *e, rt_environment before) {
+    rt_environment now = before;
+    if (!e->u.process.env) return e->u.process.same_env ? before : (rt_environment){NULL, 0};
+    now = clean_environment(c, e->u.process.env);
+    e->u.process.same_env = is_same_environment(now, before);
+    e->u.process.env = e->u.process.same_env ? NULL : now.list;
+    return now;
+}
+
+static void on_start(rt_cleaner *c, rt_event *e, const rt_event *raw) {
+    rt_environment environment = {NULL, 0};
+    /* The parent first: it was there before its child. */
+    if (raw->u.process.parent) {
+        const rt_known_process *parent = process_of(c, raw->u.process.parent, false);
+        e->u.process.parent = parent->number;
+        environment = parent->environment;
+    }
+    rt_known_process *process = process_of(c, raw->proc, true);
+    if (process->started) environment = process->environment;
+    e->proc = process->number;
+    e->u.process.path = clean_path(c, raw->u.process.path);
+    e->u.process.argv = clean_arguments(c, raw->u.process.argv);
+    e->u.process.script = clean_path(c, raw->u.process.script);
+    environment = set_environment(c, e, environment);
+    if (c->failed) return; /* then this is not a process of the table */
+    process->environment = environment;
+    process->started = true;
 }
 
 /* ---- Events ---- */
@@ -179,18 +281,13 @@ static void on_event(void *context, const rt_event *raw) {
     if (c->failed) return;
     switch (e.type) {
     case RT_EVENT_PROCESS:
-        /* The parent first: it was there before its child. */
-        if (raw->u.process.parent) {
-            e.u.process.parent = process_of(c, raw->u.process.parent, false)->number;
-        }
-        e.proc = process_of(c, raw->proc, true)->number;
-        e.u.process.path = clean_path(c, raw->u.process.path);
-        e.u.process.argv = clean_arguments(c, raw->u.process.argv);
+        on_start(c, &e, raw);
         break;
     case RT_EVENT_EXIT: {
         rt_known_process *process = process_of(c, raw->proc, false);
         process->exited = true;
         e.proc = process->number;
+        e.u.exit.signal = clean_string(c, raw->u.exit.signal);
         break;
     }
     case RT_EVENT_FILE:
@@ -202,13 +299,17 @@ static void on_event(void *context, const rt_event *raw) {
         e.u.net.host = clean_string(c, raw->u.net.host);
         if (raw->u.net.proto == RT_PROTO_UNIX) e.u.net.addr = clean_path(c, raw->u.net.addr);
         else e.u.net.addr = clean_string(c, raw->u.net.addr);
+        e.u.net.addrs = clean_strings(c, raw->u.net.addrs);
         break;
     case RT_EVENT_ENV:
         e.u.env.name = clean_string(c, raw->u.env.name);
-        /* Observers are never asked for values yet, so one here is a mistake. */
-        e.u.env.value = NULL;
+        e.u.env.value = rt_env_value_is_harmless(raw->u.env.name, strlen(raw->u.env.name))
+                            ? clean_string(c, raw->u.env.value)
+                            : NULL;
         break;
     case RT_EVENT_GAP:
+        e.u.gap.lost &= c->record->header.watched;
+        if (!e.u.gap.lost) return;
         e.u.gap.what = clean_path(c, raw->u.gap.what);
         break;
     }
@@ -247,6 +348,7 @@ rt_status rt_cleaner_begin(rt_cleaner *c, rt_record *out, const rt_header *heade
     out->header.started = keep(c, header->started);
     out->header.cwd = clean_path(c, header->cwd);
     out->header.argv = clean_arguments(c, header->argv);
+    out->header.watched = header->watched;
     if (!c->failed) return RT_OK;
     free_helpers(c);
     rt_record_free(out);
@@ -266,6 +368,6 @@ rt_status rt_cleaner_end(rt_cleaner *c, const rt_run_result *result, rt_error *e
     if (failed) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory, the record is incomplete");
     record->complete = true;
     record->code = result->code;
-    record->signal = result->signal;
+    record->signal = rt_signal_name(result->signal);
     return RT_OK;
 }

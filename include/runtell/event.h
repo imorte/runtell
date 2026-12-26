@@ -6,6 +6,7 @@
 #define RUNTELL_EVENT_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef enum rt_event_type {
@@ -13,7 +14,7 @@ typedef enum rt_event_type {
     RT_EVENT_EXIT,    /* a process ended */
     RT_EVENT_FILE,
     RT_EVENT_NET,
-    RT_EVENT_ENV, /* one environment variable was looked up */
+    RT_EVENT_ENV, /* a program looked up one environment variable */
     RT_EVENT_GAP  /* something Runtell knows it could not see */
 } rt_event_type;
 
@@ -21,8 +22,18 @@ typedef enum rt_result {
     RT_RESULT_OK,
     RT_RESULT_MISSING, /* the file or host does not exist */
     RT_RESULT_DENIED,
-    RT_RESULT_ERROR /* any other failure */
+    RT_RESULT_ERROR, /* any other failure */
+
+    /* The rest is only for the network. */
+    RT_RESULT_REFUSED,     /* nobody listens there */
+    RT_RESULT_TIMEOUT,     /* no answer */
+    RT_RESULT_UNREACHABLE, /* no way to get there; no name server answered */
+    RT_RESULT_IN_USE,      /* another program has this address */
+    RT_RESULT_PENDING      /* not known yet, see RT_NET_CONNECT */
 } rt_result;
+
+/* Whether an event of this type can have this result. */
+bool rt_result_fits(rt_event_type type, rt_result result);
 
 /* Opening a file for both reading and writing is two events. */
 typedef enum rt_file_op {
@@ -41,7 +52,18 @@ typedef enum rt_existed { RT_EXISTED_UNKNOWN, RT_EXISTED_NO, RT_EXISTED_YES } rt
 
 typedef enum rt_net_op {
     RT_NET_RESOLVE, /* host name lookup */
-    RT_NET_CONNECT, /* a non-blocking connect in progress counts as ok */
+
+    /*
+     * Of a datagram socket: something was sent to this address, or it is the only one the
+     * socket will talk to.
+     *
+     * A connection that takes a while is reported twice: PENDING at the start, and once more
+     * with what became of it when the program learns that. If it never asks, PENDING is all
+     * there is.
+     */
+    RT_NET_CONNECT,
+
+    /* Waiting for connections, or for datagrams at a port the program chose. Also if it fails. */
     RT_NET_LISTEN
 } rt_net_op;
 
@@ -53,16 +75,18 @@ typedef enum rt_gap_reason {
     RT_GAP_ARCH,      /* built for an architecture we have no library for */
     RT_GAP_INJECT,    /* our library should have loaded but did not */
     RT_GAP_TRACE,     /* system call tracing is not available */
-    RT_GAP_ENV_BULK,  /* the whole environment was read at once */
     RT_GAP_DROPPED,   /* events were lost on the way */
     RT_GAP_RUNNING    /* the program was still running when the command had ended */
 } rt_gap_reason;
 
-/* What a gap hides. Combined as a bit mask in rt_event.u.gap.lost. */
+/*
+ * The parts of what a program does. Combined as a bit mask: in rt_event.u.gap.lost what a gap
+ * hides, in rt_header.watched what Runtell looked at in the first place.
+ */
 typedef enum rt_lost {
     RT_LOST_FILES = 1 << 0,
     RT_LOST_NET = 1 << 1,
-    RT_LOST_ENV = 1 << 2,
+    RT_LOST_ENV = 1 << 2, /* the names a program was started with */
     RT_LOST_CHILDREN = 1 << 3
 } rt_lost;
 
@@ -88,13 +112,26 @@ typedef struct rt_event {
 
     union {
         struct {
-            uint64_t parent;         /* 0 for the command itself */
-            const char *path;        /* absolute path of the program */
-            const char *const *argv; /* NULL-terminated, or NULL if unknown */
+            uint64_t parent;  /* 0 for the command itself */
+            const char *path; /* absolute path of the program that runs: for a script the
+                                 interpreter */
+            const char *const *argv; /* what it got, NULL-terminated, or NULL if unknown */
+
+            /* Absolute path of the script the system was asked to run, or NULL. */
+            const char *script;
+
+            /*
+             * The environment variables it was started with, NULL-terminated: "NAME", or
+             * "NAME=value" if rt_env_value_is_harmless says so. Observers leave out what
+             * Runtell itself has added. NULL if unknown, or if `same_env` is set: then it is
+             * that of the program before this one in the same process, or else of the parent.
+             */
+            const char *const *env;
+            bool same_env;
         } process;
         struct {
             int64_t code;
-            int signal; /* 0 unless the process was killed by a signal */
+            const char *signal; /* "SIGKILL" if that ended the process, else NULL */
         } exit;
         struct {
             rt_file_op op;
@@ -109,16 +146,27 @@ typedef struct rt_event {
         } file;
         struct {
             rt_net_op op;
-            rt_net_proto proto;
+            rt_net_proto proto; /* means nothing for RT_NET_RESOLVE */
             rt_result result;
-            const char *host; /* host name, or NULL if unknown */
-            const char *addr; /* IP address or socket path, or NULL */
-            int port;         /* 0 if there is none */
+
+            /* As the program wrote it. Always there for RT_NET_RESOLVE; for the others only if
+               the program gave the name to the call itself. Never guessed from an address. */
+            const char *host;
+
+            const char *addr; /* IP address, socket path, "@name" for a socket of Linux without
+                                 a file; NULL if unknown and for RT_NET_RESOLVE */
+            const char *const *addrs; /* what RT_NET_RESOLVE found, NULL-terminated, or NULL */
+            int port;                 /* 0 if there is none */
         } net;
+
+        /*
+         * Lookups that were seen. Each program needs to report a name only once. A program can
+         * also read the whole environment at once, so that a lookup was not seen proves nothing.
+         */
         struct {
-            const char *name;
+            const char *name; /* in upper case on Windows, which does not care */
             bool is_set;
-            const char *value; /* NULL unless the user asked for values */
+            const char *value; /* NULL unless rt_env_value_is_harmless */
         } env;
         struct {
             rt_gap_reason reason;
@@ -127,6 +175,24 @@ typedef struct rt_event {
         } gap;
     } u;
 } rt_event;
+
+/*
+ * Whether the value of this variable may leave the program that has it. Values of all others
+ * must not be written anywhere: not into a record, not into a temporary file. `length` is that
+ * of the name. For use everywhere, even in a library without libc.
+ */
+static inline bool rt_env_value_is_harmless(const char *name, size_t length) {
+    static const char harmless[][9] = {"NODE_ENV", "CI", "LANG", "TZ"};
+    for (size_t i = 0; i < sizeof harmless / sizeof *harmless; i++) {
+        size_t n = 0;
+        while (n < length && harmless[i][n] && harmless[i][n] == name[n]) n++;
+        if (n == length && !harmless[i][n]) return true;
+    }
+    return false;
+}
+
+/* The name of a signal of this system, such as "SIGKILL"; NULL for 0. */
+const char *rt_signal_name(int signal);
 
 /*
  * Names used in the record format. The *_name functions return NULL for a value

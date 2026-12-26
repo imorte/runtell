@@ -24,7 +24,7 @@
  *   main starts child x needs-argv 1 the same, but the record must have them
  *   main becomes other               replaces itself with another program (exec)
  *   main exits 3                     every named process must exit; 0 if not stated
- *   main exits signal 9
+ *   main exits signal SIGKILL
  *   any read ok a.txt                "any" is some process, no matter which
  *   any runs x                       some process runs this program
  *
@@ -133,6 +133,11 @@ static const char *inside(const char *path, const char *directory) {
     }
     if (*path == '/') return path + 1;
     return *path ? NULL : path;
+}
+
+/* Either can be NULL. */
+static bool is_same(const char *a, const char *b) {
+    return a && b ? strcmp(a, b) == 0 : a == b;
 }
 
 static bool is_absolute(const char *path) {
@@ -325,7 +330,7 @@ static void put_event(size_t index) {
         put_arguments(e->u.process.argv);
         break;
     case RT_EVENT_EXIT:
-        if (e->u.exit.signal) printf("exits signal %d", e->u.exit.signal);
+        if (e->u.exit.signal) printf("exits signal %s", e->u.exit.signal);
         else printf("exits %lld", (long long)e->u.exit.code);
         break;
     case RT_EVENT_FILE:
@@ -575,7 +580,7 @@ typedef struct statement {
     bool needs_argv;
 
     int64_t code;
-    int signal;
+    const char *signal;
 } statement;
 
 static statement *statements;
@@ -769,7 +774,7 @@ static void read_statement(const char *text, int line) {
         w = read_program(w + 2, &s);
     } else if (is_word(*w, "exits")) {
         s.verb = VERB_EXITS;
-        if (is_word(w[1], "signal")) s.signal = (int)read_number(*(w += 2), line);
+        if (is_word(w[1], "signal")) s.signal = (w += 2)->text;
         else s.code = read_number(*++w, line);
         w++;
     } else {
@@ -913,7 +918,7 @@ static bool matches(const statement *s, size_t index) {
                same_place(s->path, seen->path, s->is_prefix) &&
                (s->op != RT_FILE_RENAME || same_place(s->to, seen->to, false));
     case VERB_EXITS:
-        return e->type == RT_EVENT_EXIT && s->signal == e->u.exit.signal &&
+        return e->type == RT_EVENT_EXIT && is_same(s->signal, e->u.exit.signal) &&
                (s->signal || s->code == e->u.exit.code);
     default:
         if (e->type != RT_EVENT_PROCESS || !same_program(s->program, seen->path)) return false;
@@ -1038,7 +1043,7 @@ static void compare_exits(void) {
 
 static void compare_end(void) {
     int64_t code = 0;
-    int signal = 0;
+    const char *signal = NULL;
     for (size_t i = 0; i < statement_count; i++) {
         const statement *s = &statements[i];
         if (s->verb != VERB_EXITS || !s->who || strcmp(s->who, "main") != 0) continue;
@@ -1048,10 +1053,11 @@ static void compare_end(void) {
     if (!record.complete) {
         problem("cut short:");
         printf("the last line is missing or counts other events\n");
-    } else if (record.signal != signal || (!signal && record.code != code)) {
+    } else if (!is_same(record.signal, signal) || (!signal && record.code != code)) {
         problem("wrong last line:");
-        printf("code %lld, signal %d instead of code %lld, signal %d\n", (long long)record.code,
-               record.signal, (long long)code, signal);
+        printf("code %lld, %s instead of code %lld, %s\n", (long long)record.code,
+               record.signal ? record.signal : "no signal", (long long)code,
+               signal ? signal : "no signal");
     }
     if (record.skipped) {
         problem("unknown events:");

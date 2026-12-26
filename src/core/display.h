@@ -24,8 +24,8 @@ void rt_show_command(rt_text *out, const char *name, const char *const *argv, si
 /* "97 ms", "3.4 s", "2 min 5 s" */
 void rt_show_duration(rt_text *out, uint64_t microseconds);
 
-/* "exit code 1" or "killed by signal 9 (KILL)" */
-void rt_show_exit(rt_text *out, int64_t code, int signal);
+/* "exit code 1" or "killed by SIGKILL". `signal` is NULL if there was none. */
+void rt_show_exit(rt_text *out, int64_t code, const char *signal);
 
 /* "1 file", "2 files". `many` is NULL if it is `one` with an "s". */
 void rt_show_count(rt_text *out, size_t count, const char *one, const char *many);

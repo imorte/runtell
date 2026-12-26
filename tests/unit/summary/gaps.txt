@@ -1,12 +1,12 @@
 runtell: ./build.sh --fast
-killed by signal 9 (KILL) after 20 ms, 3 processes
+killed by SIGKILL after 20 ms, 3 processes
 Incomplete: Runtell could not see everything that sh and grep did
 Changed
   renamed  ./out.tmp -> ./out.js
 Programs started
   sh ./build.sh --fast
     grep
-    node build.js  -> killed by signal 9 (KILL)
+    node build.js  -> killed by SIGKILL
 Not allowed
   read     ./bad\xff\xfebytes\n.txt
 Other files read

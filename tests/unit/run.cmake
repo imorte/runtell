@@ -69,7 +69,7 @@ run(1 --all ${COMMAND} exit 1)
 expect_err("\nrecorded 20[0-9-]+T[0-9:]+Z on ")
 if(NOT WIN32)
   run(143 ${COMMAND} crash)
-  expect_err("\nkilled by signal 15 \\(TERM\\) after")
+  expect_err("\nkilled by SIGTERM after")
 endif()
 
 # Runtell's own exit codes.

@@ -5,7 +5,7 @@ Changed
 Programs started
   sh build.sh
     node a.js --token ***  (via env)
-    tool xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...  -> killed by signal 11 (SEGV)
+    tool xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...  -> killed by SIGSEGV
     sh build.sh
     daemon ./conf "it's \"quoted\""
   orphan  -> exit code 1

@@ -40,7 +40,6 @@ static rt_status check_options(const rt_run_options *o, rt_error *err) {
     static const char library[] = "runtell";
     char inner[4096];
     size_t n = strlen(o->library_dir);
-    if (o->env_values) return rt_fail(err, RT_ERR_IO, 0, "fake: asked for values");
     if (n < sizeof library || strcmp(o->library_dir + n - strlen(library), library) != 0) {
         return rt_fail(err, RT_ERR_IO, 0, "fake: library directory %s", o->library_dir);
     }
@@ -134,7 +133,7 @@ static void report(const rt_run_options *o, const rt_run_result *result, rt_sink
     e.type = RT_EVENT_EXIT;
     e.time_us = 6000;
     e.u.exit.code = result->code;
-    e.u.exit.signal = result->signal;
+    e.u.exit.signal = rt_signal_name(result->signal);
     sink.event(sink.context, &e);
 }
 
@@ -147,6 +146,6 @@ static rt_status run(const rt_run_options *options, rt_sink sink, rt_run_result 
 }
 
 const rt_observer *rt_observer_native(void) {
-    static const rt_observer fake = {"fake", run};
+    static const rt_observer fake = {"fake", RT_LOST_FILES | RT_LOST_CHILDREN, run};
     return &fake;
 }
