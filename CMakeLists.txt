@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
+
+# Otherwise the result only runs on the version of macOS it is built on. The builder can
+# choose another one; other systems ignore this. It has to be known before project().
+if(NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Oldest macOS that can run the result")
+endif()
 project(runtell VERSION 0.1.0 LANGUAGES C)
 
 option(RUNTELL_WERROR "Treat compiler warnings as errors" OFF)
