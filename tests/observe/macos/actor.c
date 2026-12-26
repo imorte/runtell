@@ -397,6 +397,8 @@ static int do_syscall(void) {
     TRY(syscall(SYS_openat, dir, "y", O_RDONLY));
     TRY(syscall(SYS_renameat, dir, "x", dir, "z"));
     TRY(syscall(SYS_rename, "a/z", "x"));
+    touch("y");
+    TRY(syscall(SYS_renameatx_np, AT_FDCWD, "x", AT_FDCWD, "y", RENAME_SWAP));
     TRY(syscall(SYS_stat64, "x", &st));
     TRY(syscall(SYS_unlink, "x"));
     dir = open("dir", O_RDONLY);

@@ -152,7 +152,7 @@ static const char *second_path(const call *c, const long *a) {
 
 static rt_change before_call(int number, const long *a) {
     const call *c = &calls[number];
-    const rt_change nothing = {RT_EXISTED_UNKNOWN, NULL};
+    const rt_change nothing = {RT_EXISTED_UNKNOWN, NULL, false};
     if (c->kind == CALL_OPEN) {
         return rt_before_open(directory_of(c, a), text(a[c->path]), (int)a[c->path + 1]);
     }
@@ -208,7 +208,7 @@ static long hook_syscall(int number, ...) {
         rt_report_lost(calls[number].lost);
         errno = saved;
     }
-    rt_change change = {RT_EXISTED_UNKNOWN, NULL};
+    rt_change change = {RT_EXISTED_UNKNOWN, NULL, false};
     if (interesting) change = before_call(number, a);
     long rc = real_syscall(number, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
     if (interesting) {

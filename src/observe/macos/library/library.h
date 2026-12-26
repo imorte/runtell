@@ -60,6 +60,7 @@ void rt_report_probe(const char *path, int error);
 typedef struct rt_change {
     rt_existed existed;
     void *mark; /* see rt_change_begin */
+    bool swaps; /* two files change places */
 } rt_change;
 
 rt_change rt_before_change(rt_existed existed);

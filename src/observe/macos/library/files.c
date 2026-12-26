@@ -137,6 +137,11 @@ static void report_rename(int from_fd, const char *from, int to_fd, const char *
 
 static int renamed(rt_change change, int from_fd, const char *from, int to_fd, const char *to,
                    int rc) {
+    if (rc == 0 && change.swaps) {
+        /* Both are still there, each with what was in the other one. */
+        report_at(RT_FILE_WRITE, from_fd, from, 0, RT_EXISTED_YES, rt_clock_us());
+        return changed(change, RT_FILE_WRITE, to_fd, to, rc);
+    }
     report_rename(from_fd, from, to_fd, to, change.existed, rc);
     rt_change_end(change.mark);
     return rc;
@@ -158,7 +163,7 @@ static rt_existed look(int dir, const char *path, bool follow) {
 
 /* `existed` is what will have been true if the call succeeds. */
 rt_change rt_before_change(rt_existed existed) {
-    rt_change change = {existed, rt_change_begin()};
+    rt_change change = {existed, rt_change_begin(), false};
     return change;
 }
 
@@ -169,13 +174,17 @@ rt_existed rt_look_before_open(int dir, const char *path, int flags) {
 }
 
 rt_change rt_before_open(int dir, const char *path, int flags) {
-    rt_change nothing = {RT_EXISTED_YES, NULL};
+    rt_change nothing = {RT_EXISTED_YES, NULL, false};
     if (!(flags & (O_CREAT | O_TRUNC))) return nothing;
     return rt_before_change(rt_look_before_open(dir, path, flags));
 }
 
 rt_change rt_before_rename(int to_dir, const char *to, unsigned flags) {
-    if (flags & RENAME_SWAP) return rt_before_change(RT_EXISTED_YES);
+    if (flags & RENAME_SWAP) {
+        rt_change change = rt_before_change(RT_EXISTED_YES);
+        change.swaps = true;
+        return change;
+    }
     if (flags & RENAME_EXCL) return rt_before_change(RT_EXISTED_NO);
     return rt_before_change(look(to_dir, to, false));
 }
@@ -805,24 +814,13 @@ static int hook_renameatx(int from_dir, const char *from, int to_dir, const char
                           unsigned int flags) {
     rt_change change = rt_before_rename(to_dir, to, flags);
     int rc = renameatx_np(from_dir, from, to_dir, to, flags);
-    report_rename(from_dir, from, to_dir, to, change.existed, rc);
-    if (rc == 0 && flags & RENAME_SWAP) {
-        report_rename(to_dir, to, from_dir, from, change.existed, rc);
-    }
-    rt_change_end(change.mark);
-    return rc;
+    return renamed(change, from_dir, from, to_dir, to, rc);
 }
 RT_INTERPOSE(hook_renameatx, renameatx_np);
 
 static int hook_renamex(const char *from, const char *to, unsigned int flags) {
     rt_change change = rt_before_rename(AT_FDCWD, to, flags);
-    int rc = renamex_np(from, to, flags);
-    report_rename(AT_FDCWD, from, AT_FDCWD, to, change.existed, rc);
-    if (rc == 0 && flags & RENAME_SWAP) {
-        report_rename(AT_FDCWD, to, AT_FDCWD, from, change.existed, rc);
-    }
-    rt_change_end(change.mark);
-    return rc;
+    return renamed(change, AT_FDCWD, from, AT_FDCWD, to, renamex_np(from, to, flags));
 }
 RT_INTERPOSE(hook_renamex, renamex_np);
 
