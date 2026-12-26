@@ -565,6 +565,23 @@ static int do_close_all(void) {
     return 0;
 }
 
+/* Waits in the middle of the call: there is nobody who reads. */
+static void *make_forever(void *name) {
+    open(name, O_WRONLY | O_CREAT, 0600);
+    return NULL;
+}
+
+/* Ends, one way or the other, while threads are busy with calls that can make files. */
+static int do_end_busy(const char *how) {
+    pthread_t threads[2];
+    mkfifo("fifo", 0600);
+    for (int i = 0; i < 2; i++) pthread_create(&threads[i], NULL, make_forever, "fifo");
+    usleep(50000);
+    touch("other"); /* a call that is over does not count */
+    if (strcmp(how, "kill") == 0) kill(getpid(), SIGKILL);
+    return 0;
+}
+
 #define THREADS 8
 #define STATS 4000
 
@@ -767,6 +784,7 @@ int main(int argc, char **argv) {
     if (strcmp(what, "sandbox") == 0) return do_sandbox();
     if (strcmp(what, "close-all") == 0) return do_close_all();
     if (strcmp(what, "threads") == 0) return do_threads();
+    if (strcmp(what, "end-busy") == 0) return do_end_busy(argv[2]);
     if (strcmp(what, "no-descriptors") == 0) return do_no_descriptors();
     if (strcmp(what, "outlive") == 0) return do_outlive();
     if (strcmp(what, "background") == 0) return do_background();

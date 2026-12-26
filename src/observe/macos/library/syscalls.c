@@ -150,8 +150,9 @@ static const char *second_path(const call *c, const long *a) {
     return text(a[c->at ? 3 : 1]);
 }
 
-static rt_existed before_call(int number, const long *a) {
+static rt_change before_call(int number, const long *a) {
     const call *c = &calls[number];
+    const rt_change nothing = {RT_EXISTED_UNKNOWN, NULL};
     if (c->kind == CALL_OPEN) {
         return rt_before_open(directory_of(c, a), text(a[c->path]), (int)a[c->path + 1]);
     }
@@ -159,19 +160,20 @@ static rt_existed before_call(int number, const long *a) {
         unsigned flags = number == SYS_renameatx_np ? (unsigned)a[4] : 0;
         return rt_before_rename(second_directory(c, a), second_path(c, a), flags);
     }
-    if (c->op != RT_FILE_WRITE) return RT_EXISTED_UNKNOWN;
-    return c->new ? RT_EXISTED_NO : RT_EXISTED_YES;
+    if (c->kind != CALL_PATH || c->op == RT_FILE_PROBE) return nothing;
+    if (c->op != RT_FILE_WRITE) return rt_before_change(RT_EXISTED_UNKNOWN);
+    return rt_before_change(c->new ? RT_EXISTED_NO : RT_EXISTED_YES);
 }
 
-static void report_call(int number, const long *a, long rc, rt_existed existed) {
+static void report_call(int number, const long *a, long rc, rt_change change) {
     const call *c = &calls[number];
     const char *path = text(a[c->path]);
     int error = rc == -1 ? errno : 0, dir = directory_of(c, a);
     switch ((call_kind)c->kind) {
-    case CALL_PATH: rt_report_file((rt_file_op)c->op, dir, path, error, existed); break;
-    case CALL_OPEN: rt_report_open((int)rc, dir, path, (int)a[c->path + 1], existed); break;
+    case CALL_PATH: rt_report_file(change, (rt_file_op)c->op, dir, path, error); break;
+    case CALL_OPEN: rt_report_open(change, (int)rc, dir, path, (int)a[c->path + 1]); break;
     case CALL_RENAME:
-        rt_report_rename(dir, path, second_directory(c, a), second_path(c, a), error, existed);
+        rt_report_rename(change, dir, path, second_directory(c, a), second_path(c, a), error);
         break;
     case CALL_LIST:
         if (!error) rt_report_listing((int)a[0]);
@@ -203,11 +205,12 @@ static long hook_syscall(int number, ...) {
         rt_report_lost(calls[number].lost);
         errno = saved;
     }
-    rt_existed existed = interesting ? before_call(number, a) : RT_EXISTED_UNKNOWN;
+    rt_change change = {RT_EXISTED_UNKNOWN, NULL};
+    if (interesting) change = before_call(number, a);
     long rc = real_syscall(number, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
     if (interesting) {
         int saved = errno;
-        report_call(number, a, rc, existed);
+        report_call(number, a, rc, change);
         errno = saved;
     }
     return rc;

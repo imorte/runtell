@@ -83,10 +83,9 @@ static void report_at(rt_file_op op, int fd, const char *path, int error, rt_exi
     errno = saved;
 }
 
-/* For what does not make new files: whatever was changed had been there before. */
+/* For calls that change nothing. */
 static void report(rt_file_op op, int fd, const char *path, int error) {
-    rt_existed existed = op == RT_FILE_WRITE ? RT_EXISTED_YES : RT_EXISTED_UNKNOWN;
-    report_at(op, fd, path, error, existed, rt_clock_us());
+    report_at(op, fd, path, error, RT_EXISTED_UNKNOWN, rt_clock_us());
 }
 
 /* For functions that return -1 and set errno. */
@@ -95,14 +94,14 @@ static int reported(rt_file_op op, int fd, const char *path, int rc) {
     return rc;
 }
 
-/* For functions that fail if there is anything at the path. */
-static int reported_new(int fd, const char *path, int rc) {
-    report_at(RT_FILE_WRITE, fd, path, rc == -1 ? errno : 0, RT_EXISTED_NO, rt_clock_us());
+static int changed(rt_change change, rt_file_op op, int fd, const char *path, int rc) {
+    report_at(op, fd, path, rc == -1 ? errno : 0, change.existed, rt_clock_us());
+    rt_change_end(change.mark);
     return rc;
 }
 
-static int reported_rename(int from_fd, const char *from, int to_fd, const char *to,
-                           rt_existed existed, int rc) {
+static void report_rename(int from_fd, const char *from, int to_fd, const char *to,
+                          rt_existed existed, int rc) {
     int saved = errno, error = rc == -1 ? errno : 0;
     if (worth_reporting(from, error) && to && *to) {
         char *a, *b;
@@ -119,6 +118,12 @@ static int reported_rename(int from_fd, const char *from, int to_fd, const char 
         rt_buffer_give(b);
     }
     errno = saved;
+}
+
+static int renamed(rt_change change, int from_fd, const char *from, int to_fd, const char *to,
+                   int rc) {
+    report_rename(from_fd, from, to_fd, to, change.existed, rc);
+    rt_change_end(change.mark);
     return rc;
 }
 
@@ -136,17 +141,24 @@ static rt_existed look(int dir, const char *path, bool follow) {
     return existed;
 }
 
-/* In case the call succeeds. */
-rt_existed rt_before_open(int dir, const char *path, int flags) {
-    if (!(flags & O_CREAT)) return RT_EXISTED_YES;
-    if (flags & O_EXCL) return RT_EXISTED_NO;
-    return look(dir, path, !(flags & (O_NOFOLLOW | O_SYMLINK)));
+/* `existed` is what will have been true if the call succeeds. */
+rt_change rt_before_change(rt_existed existed) {
+    rt_change change = {existed, rt_change_begin()};
+    return change;
 }
 
-rt_existed rt_before_rename(int to_dir, const char *to, unsigned flags) {
-    if (flags & RENAME_SWAP) return RT_EXISTED_YES;
-    if (flags & RENAME_EXCL) return RT_EXISTED_NO;
-    return look(to_dir, to, false);
+rt_change rt_before_open(int dir, const char *path, int flags) {
+    rt_change nothing = {RT_EXISTED_YES, NULL};
+    if (!(flags & (O_CREAT | O_TRUNC))) return nothing;
+    if (!(flags & O_CREAT)) return rt_before_change(RT_EXISTED_YES);
+    if (flags & O_EXCL) return rt_before_change(RT_EXISTED_NO);
+    return rt_before_change(look(dir, path, !(flags & (O_NOFOLLOW | O_SYMLINK))));
+}
+
+rt_change rt_before_rename(int to_dir, const char *to, unsigned flags) {
+    if (flags & RENAME_SWAP) return rt_before_change(RT_EXISTED_YES);
+    if (flags & RENAME_EXCL) return rt_before_change(RT_EXISTED_NO);
+    return rt_before_change(look(to_dir, to, false));
 }
 
 /* ---- Directories ---- */
@@ -204,17 +216,14 @@ RT_INTERPOSE(hook_getattrlistbulk, getattrlistbulk);
         va_end(args);                        \
     }
 
-/*
- * `by_libc`: libc opens directories only to list them, programs also for other things.
- * `existed` comes from rt_before_open.
- */
-static int opened(rt_existed existed, int fd, int dir, const char *path, int flags,
-                  bool by_libc) {
+/* `by_libc`: libc opens directories only to list them, programs also for other things. */
+static void report_open(rt_existed existed, int fd, int dir, const char *path, int flags,
+                        bool by_libc) {
     int error = fd == -1 ? errno : 0, access_mode = flags & O_ACCMODE;
-    if (!worth_reporting(path, error)) return fd;
+    if (!worth_reporting(path, error)) return;
     if (flags & (O_EVTONLY | O_EXEC)) { /* includes O_SEARCH */
         report(RT_FILE_PROBE, dir, path, error);
-        return fd;
+        return;
     }
     bool writes = access_mode != O_RDONLY || flags & (O_CREAT | O_TRUNC);
     if (!writes) {
@@ -226,7 +235,7 @@ static int opened(rt_existed existed, int fd, int dir, const char *path, int fla
         if (directory) {
             if (fd != -1) set_listed(fd, by_libc);
             report(by_libc ? RT_FILE_LIST : RT_FILE_PROBE, dir, path, error);
-            return fd;
+            return;
         }
     }
     uint64_t now = rt_clock_us(); /* one call: both events have the same time */
@@ -234,34 +243,39 @@ static int opened(rt_existed existed, int fd, int dir, const char *path, int fla
     if (access_mode != O_WRONLY) {
         report_at(RT_FILE_READ, dir, path, error, RT_EXISTED_UNKNOWN, now);
     }
+}
+
+static int opened(rt_change change, int fd, int dir, const char *path, int flags, bool by_libc) {
+    report_open(change.existed, fd, dir, path, flags, by_libc);
+    rt_change_end(change.mark);
     return fd;
 }
 
 static int hook_open(const char *path, int flags, ...) {
     READ_MODE(flags)
-    rt_existed existed = rt_before_open(AT_FDCWD, path, flags);
-    return opened(existed, open(path, flags, mode), AT_FDCWD, path, flags, false);
+    rt_change change = rt_before_open(AT_FDCWD, path, flags);
+    return opened(change, open(path, flags, mode), AT_FDCWD, path, flags, false);
 }
 RT_INTERPOSE(hook_open, open);
 
 static int hook_open_nocancel(const char *path, int flags, ...) {
     READ_MODE(flags)
-    rt_existed existed = rt_before_open(AT_FDCWD, path, flags);
-    return opened(existed, open_nocancel(path, flags, mode), AT_FDCWD, path, flags, true);
+    rt_change change = rt_before_open(AT_FDCWD, path, flags);
+    return opened(change, open_nocancel(path, flags, mode), AT_FDCWD, path, flags, true);
 }
 RT_INTERPOSE(hook_open_nocancel, open_nocancel);
 
 static int hook_openat(int dir, const char *path, int flags, ...) {
     READ_MODE(flags)
-    rt_existed existed = rt_before_open(dir, path, flags);
-    return opened(existed, openat(dir, path, flags, mode), dir, path, flags, false);
+    rt_change change = rt_before_open(dir, path, flags);
+    return opened(change, openat(dir, path, flags, mode), dir, path, flags, false);
 }
 RT_INTERPOSE(hook_openat, openat);
 
 static int hook_openat_nocancel(int dir, const char *path, int flags, ...) {
     READ_MODE(flags)
-    rt_existed existed = rt_before_open(dir, path, flags);
-    return opened(existed, openat_nocancel(dir, path, flags, mode), dir, path, flags, true);
+    rt_change change = rt_before_open(dir, path, flags);
+    return opened(change, openat_nocancel(dir, path, flags, mode), dir, path, flags, true);
 }
 RT_INTERPOSE(hook_openat_nocancel, openat_nocancel);
 
@@ -273,9 +287,9 @@ static int hook_open_dprotected(const char *path, int flags, int protection, int
         mode = (mode_t)va_arg(args, int);
         va_end(args);
     }
-    rt_existed existed = rt_before_open(AT_FDCWD, path, flags);
+    rt_change change = rt_before_open(AT_FDCWD, path, flags);
     int fd = open_dprotected_np(path, flags, protection, dp_flags, mode);
-    return opened(existed, fd, AT_FDCWD, path, flags, false);
+    return opened(change, fd, AT_FDCWD, path, flags, false);
 }
 RT_INTERPOSE(hook_open_dprotected, open_dprotected_np);
 
@@ -288,45 +302,45 @@ static int hook_openat_dprotected(int dir, const char *path, int flags, int prot
         mode = (mode_t)va_arg(args, int);
         va_end(args);
     }
-    rt_existed existed = rt_before_open(dir, path, flags);
+    rt_change change = rt_before_open(dir, path, flags);
     int fd = openat_dprotected_np(dir, path, flags, protection, dp_flags, mode);
-    return opened(existed, fd, dir, path, flags, false);
+    return opened(change, fd, dir, path, flags, false);
 }
 RT_INTERPOSE(hook_openat_dprotected, openat_dprotected_np);
 
 /* These two jump into the kernel's part of open, past the hook. */
 #define CREAT_FLAGS (O_WRONLY | O_CREAT | O_TRUNC)
 static int hook_creat(const char *path, mode_t mode) {
-    rt_existed existed = rt_before_open(AT_FDCWD, path, CREAT_FLAGS);
+    rt_change change = rt_before_open(AT_FDCWD, path, CREAT_FLAGS);
     rt_quiet_begin();
     int fd = creat(path, mode);
     rt_quiet_end();
-    return opened(existed, fd, AT_FDCWD, path, CREAT_FLAGS, false);
+    return opened(change, fd, AT_FDCWD, path, CREAT_FLAGS, false);
 }
 RT_INTERPOSE(hook_creat, creat);
 
 static int hook_creat_nocancel(const char *path, mode_t mode) {
-    rt_existed existed = rt_before_open(AT_FDCWD, path, CREAT_FLAGS);
+    rt_change change = rt_before_open(AT_FDCWD, path, CREAT_FLAGS);
     rt_quiet_begin();
     int fd = creat_nocancel(path, mode);
     rt_quiet_end();
-    return opened(existed, fd, AT_FDCWD, path, CREAT_FLAGS, false);
+    return opened(change, fd, AT_FDCWD, path, CREAT_FLAGS, false);
 }
 RT_INTERPOSE(hook_creat_nocancel, creat_nocancel);
 
 static int hook_openx(const char *path, int flags, filesec_t security) {
-    rt_existed existed = rt_before_open(AT_FDCWD, path, flags);
+    rt_change change = rt_before_open(AT_FDCWD, path, flags);
     rt_quiet_begin();
     int fd = openx_np(path, flags, security);
     rt_quiet_end();
-    return opened(existed, fd, AT_FDCWD, path, flags, false);
+    return opened(change, fd, AT_FDCWD, path, flags, false);
 }
 RT_INTERPOSE(hook_openx, openx_np);
 
 static int hook_openat_authenticated(int dir, const char *path, int flags, int like) {
-    rt_existed existed = rt_before_open(dir, path, flags);
+    rt_change change = rt_before_open(dir, path, flags);
     int fd = openat_authenticated_np(dir, path, flags, like);
-    return opened(existed, fd, dir, path, flags, false);
+    return opened(change, fd, dir, path, flags, false);
 }
 RT_INTERPOSE(hook_openat_authenticated, openat_authenticated_np);
 
@@ -336,7 +350,7 @@ static int hook_openbyid(fsid_t *volume, fsobj_id_t *file, int flags) {
     if (!rt_observing()) return fd;
     char *path = rt_buffer_take();
     if (fd >= 0 && path && rt_fcntl(fd, F_GETPATH, path) == 0) {
-        opened(RT_EXISTED_YES, fd, AT_FDCWD, path, flags, false);
+        report_open(RT_EXISTED_YES, fd, AT_FDCWD, path, flags, false);
     } else {
         rt_report_lost(RT_LOST_FILES); /* it does not say which file is missing */
     }
@@ -356,19 +370,19 @@ static int hook_guarded_open_dprotected(const char *path, const uint64_t *guard,
         mode = (mode_t)va_arg(args, int);
         va_end(args);
     }
-    rt_existed existed = rt_before_open(AT_FDCWD, path, flags);
+    rt_change change = rt_before_open(AT_FDCWD, path, flags);
     int fd = guarded_open_dprotected_np(path, guard, guard_flags, flags, protection, dp_flags,
                                         mode);
-    return opened(existed, fd, AT_FDCWD, path, flags, false);
+    return opened(change, fd, AT_FDCWD, path, flags, false);
 }
 RT_INTERPOSE(hook_guarded_open_dprotected, guarded_open_dprotected_np);
 
 static int hook_guarded_open(const char *path, const uint64_t *guard, unsigned guard_flags,
                              int flags, ...) {
     READ_MODE(flags)
-    rt_existed existed = rt_before_open(AT_FDCWD, path, flags);
+    rt_change change = rt_before_open(AT_FDCWD, path, flags);
     int fd = guarded_open_np(path, guard, guard_flags, flags, mode);
-    return opened(existed, fd, AT_FDCWD, path, flags, false);
+    return opened(change, fd, AT_FDCWD, path, flags, false);
 }
 RT_INTERPOSE(hook_guarded_open, guarded_open_np);
 
@@ -400,15 +414,30 @@ RT_INTERPOSE(hook_guarded_open, guarded_open_np);
     }                                                               \
     RT_INTERPOSE(hook_##name, name)
 
-/* `directory` is AT_FDCWD or `dir`. */
-#define NEW_HOOK(name, directory, parameters, arguments)            \
+/* For functions that change something. `directory` is AT_FDCWD or `dir`. */
+#define CHANGE_HOOK(op, existed, name, directory, parameters, arguments) \
     static int hook_##name parameters {                             \
+        rt_change change = rt_before_change(existed);               \
         rt_quiet_begin();                                           \
         int rc = name arguments;                                    \
         rt_quiet_end();                                             \
-        return reported_new(directory, path, rc);                   \
+        return changed(change, op, directory, path, rc);            \
     }                                                               \
     RT_INTERPOSE(hook_##name, name)
+
+/* Changing what is known about a file, not what is in it: a write as well. */
+#define WRITE_HOOK(name, directory, parameters, arguments) \
+    CHANGE_HOOK(RT_FILE_WRITE, RT_EXISTED_YES, name, directory, parameters, arguments)
+
+/* Making something. These fail if there is anything at the path. */
+#define NEW_HOOK(name, directory, parameters, arguments) \
+    CHANGE_HOOK(RT_FILE_WRITE, RT_EXISTED_NO, name, directory, parameters, arguments)
+
+#define MKDIR_HOOK(name, directory, parameters, arguments) \
+    CHANGE_HOOK(RT_FILE_MKDIR, RT_EXISTED_UNKNOWN, name, directory, parameters, arguments)
+
+#define DELETE_HOOK(name, directory, parameters, arguments) \
+    CHANGE_HOOK(RT_FILE_DELETE, RT_EXISTED_UNKNOWN, name, directory, parameters, arguments)
 
 /* Looking */
 PATH_HOOK(RT_FILE_PROBE, stat, (const char *path, struct stat *st), (path, st));
@@ -445,51 +474,50 @@ static int hook_accessx_np(const struct accessx_descriptor *list, size_t size, i
 }
 RT_INTERPOSE(hook_accessx_np, accessx_np);
 
-/* Changing what is known about a file, not what is in it: a write as well. */
-PATH_HOOK(RT_FILE_WRITE, chmod, (const char *path, mode_t mode), (path, mode));
-AT_HOOK(RT_FILE_WRITE, fchmodat, (int dir, const char *path, mode_t mode, int flag),
-        (dir, path, mode, flag));
-QUIET_HOOK(RT_FILE_WRITE, lchmod, (const char *path, mode_t mode), (path, mode));
-QUIET_HOOK(RT_FILE_WRITE, chmodx_np, (const char *path, filesec_t security), (path, security));
-PATH_HOOK(RT_FILE_WRITE, chown, (const char *path, uid_t uid, gid_t gid), (path, uid, gid));
-PATH_HOOK(RT_FILE_WRITE, lchown, (const char *path, uid_t uid, gid_t gid), (path, uid, gid));
-AT_HOOK(RT_FILE_WRITE, fchownat, (int dir, const char *path, uid_t uid, gid_t gid, int flag),
-        (dir, path, uid, gid, flag));
-PATH_HOOK(RT_FILE_WRITE, chflags, (const char *path, __uint32_t flags), (path, flags));
-QUIET_HOOK(RT_FILE_WRITE, lchflags, (const char *path, __uint32_t flags), (path, flags));
+/* Changing */
+WRITE_HOOK(chmod, AT_FDCWD, (const char *path, mode_t mode), (path, mode));
+WRITE_HOOK(fchmodat, dir, (int dir, const char *path, mode_t mode, int flag),
+           (dir, path, mode, flag));
+WRITE_HOOK(lchmod, AT_FDCWD, (const char *path, mode_t mode), (path, mode));
+WRITE_HOOK(chmodx_np, AT_FDCWD, (const char *path, filesec_t security), (path, security));
+WRITE_HOOK(chown, AT_FDCWD, (const char *path, uid_t uid, gid_t gid), (path, uid, gid));
+WRITE_HOOK(lchown, AT_FDCWD, (const char *path, uid_t uid, gid_t gid), (path, uid, gid));
+WRITE_HOOK(fchownat, dir, (int dir, const char *path, uid_t uid, gid_t gid, int flag),
+           (dir, path, uid, gid, flag));
+WRITE_HOOK(chflags, AT_FDCWD, (const char *path, __uint32_t flags), (path, flags));
+WRITE_HOOK(lchflags, AT_FDCWD, (const char *path, __uint32_t flags), (path, flags));
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
-AT_HOOK(RT_FILE_WRITE, fchflagsat, (int dir, const char *path, __uint32_t flags, int flag),
-        (dir, path, flags, flag));
+WRITE_HOOK(fchflagsat, dir, (int dir, const char *path, __uint32_t flags, int flag),
+           (dir, path, flags, flag));
 #endif
-PATH_HOOK(RT_FILE_WRITE, utimes, (const char *path, const struct timeval *times), (path, times));
-QUIET_HOOK(RT_FILE_WRITE, lutimes, (const char *path, const struct timeval *times),
-           (path, times));
-QUIET_HOOK(RT_FILE_WRITE, utime, (const char *path, const struct utimbuf *times), (path, times));
-AT_HOOK(RT_FILE_WRITE, utimensat,
-        (int dir, const char *path, const struct timespec times[2], int flag),
-        (dir, path, times, flag));
-PATH_HOOK(RT_FILE_WRITE, setattrlist,
-          (const char *path, void *list, void *in, size_t size, unsigned int options),
-          (path, list, in, size, options));
-AT_HOOK(RT_FILE_WRITE, setattrlistat,
-        (int dir, const char *path, void *list, void *in, size_t size, uint32_t options),
-        (dir, path, list, in, size, options));
-PATH_HOOK(RT_FILE_WRITE, setxattr,
-          (const char *path, const char *name, const void *value, size_t size, u_int32_t position,
-           int options),
-          (path, name, value, size, position, options));
-PATH_HOOK(RT_FILE_WRITE, removexattr, (const char *path, const char *name, int options),
-          (path, name, options));
-QUIET_HOOK(RT_FILE_WRITE, acl_set_file, (const char *path, acl_type_t type, acl_t acl),
+WRITE_HOOK(utimes, AT_FDCWD, (const char *path, const struct timeval *times), (path, times));
+WRITE_HOOK(lutimes, AT_FDCWD, (const char *path, const struct timeval *times), (path, times));
+WRITE_HOOK(utime, AT_FDCWD, (const char *path, const struct utimbuf *times), (path, times));
+WRITE_HOOK(utimensat, dir,
+           (int dir, const char *path, const struct timespec times[2], int flag),
+           (dir, path, times, flag));
+WRITE_HOOK(setattrlist, AT_FDCWD,
+           (const char *path, void *list, void *in, size_t size, unsigned int options),
+           (path, list, in, size, options));
+WRITE_HOOK(setattrlistat, dir,
+           (int dir, const char *path, void *list, void *in, size_t size, uint32_t options),
+           (dir, path, list, in, size, options));
+WRITE_HOOK(setxattr, AT_FDCWD,
+           (const char *path, const char *name, const void *value, size_t size, u_int32_t position,
+            int options),
+           (path, name, value, size, position, options));
+WRITE_HOOK(removexattr, AT_FDCWD, (const char *path, const char *name, int options),
+           (path, name, options));
+WRITE_HOOK(acl_set_file, AT_FDCWD, (const char *path, acl_type_t type, acl_t acl),
            (path, type, acl));
-QUIET_HOOK(RT_FILE_WRITE, acl_set_link_np, (const char *path, acl_type_t type, acl_t acl),
+WRITE_HOOK(acl_set_link_np, AT_FDCWD, (const char *path, acl_type_t type, acl_t acl),
            (path, type, acl));
 
 /* Creating */
-PATH_HOOK(RT_FILE_MKDIR, mkdir, (const char *path, mode_t mode), (path, mode));
-AT_HOOK(RT_FILE_MKDIR, mkdirat, (int dir, const char *path, mode_t mode), (dir, path, mode));
-QUIET_HOOK(RT_FILE_MKDIR, mkdirx_np, (const char *path, filesec_t security), (path, security));
-PATH_HOOK(RT_FILE_WRITE, truncate, (const char *path, off_t length), (path, length));
+MKDIR_HOOK(mkdir, AT_FDCWD, (const char *path, mode_t mode), (path, mode));
+MKDIR_HOOK(mkdirat, dir, (int dir, const char *path, mode_t mode), (dir, path, mode));
+MKDIR_HOOK(mkdirx_np, AT_FDCWD, (const char *path, filesec_t security), (path, security));
+WRITE_HOOK(truncate, AT_FDCWD, (const char *path, off_t length), (path, length));
 NEW_HOOK(symlink, AT_FDCWD, (const char *target, const char *path), (target, path));
 NEW_HOOK(symlinkat, dir, (const char *target, int dir, const char *path), (target, dir, path));
 NEW_HOOK(link, AT_FDCWD, (const char *from, const char *path), (from, path));
@@ -505,10 +533,10 @@ NEW_HOOK(mknodat, dir, (int dir, const char *path, mode_t mode, dev_t device),
 #endif
 
 /* Deleting. remove looks first whether it is a directory. */
-PATH_HOOK(RT_FILE_DELETE, unlink, (const char *path), (path));
-AT_HOOK(RT_FILE_DELETE, unlinkat, (int dir, const char *path, int flag), (dir, path, flag));
-PATH_HOOK(RT_FILE_DELETE, rmdir, (const char *path), (path));
-QUIET_HOOK(RT_FILE_DELETE, remove, (const char *path), (path));
+DELETE_HOOK(unlink, AT_FDCWD, (const char *path), (path));
+DELETE_HOOK(unlinkat, dir, (int dir, const char *path, int flag), (dir, path, flag));
+DELETE_HOOK(rmdir, AT_FDCWD, (const char *path), (path));
+DELETE_HOOK(remove, AT_FDCWD, (const char *path), (path));
 
 /* ---- The same, returning something else ---- */
 
@@ -605,18 +633,19 @@ void rt_report_probe(const char *path, int error) {
     report(RT_FILE_PROBE, AT_FDCWD, path, error);
 }
 
-void rt_report_file(rt_file_op op, int fd, const char *path, int error, rt_existed existed) {
-    report_at(op, fd, path, error, existed, rt_clock_us());
+void rt_report_file(rt_change change, rt_file_op op, int fd, const char *path, int error) {
+    report_at(op, fd, path, error, change.existed, rt_clock_us());
+    rt_change_end(change.mark);
 }
 
-void rt_report_open(int fd, int dir, const char *path, int flags, rt_existed existed) {
-    opened(existed, fd, dir, path, flags, false);
+void rt_report_open(rt_change change, int fd, int dir, const char *path, int flags) {
+    opened(change, fd, dir, path, flags, false);
 }
 
-void rt_report_rename(int from_dir, const char *from, int to_dir, const char *to, int error,
-                      rt_existed existed) {
+void rt_report_rename(rt_change change, int from_dir, const char *from, int to_dir,
+                      const char *to, int error) {
     errno = error;
-    reported_rename(from_dir, from, to_dir, to, existed, error ? -1 : 0);
+    renamed(change, from_dir, from, to_dir, to, error ? -1 : 0);
 }
 
 #ifdef __x86_64__
@@ -630,74 +659,85 @@ PATH_HOOK(RT_FILE_PROBE, lstat_old, (const char *path, void *st), (path, st));
 /* ---- Renaming ---- */
 
 static int hook_rename(const char *from, const char *to) {
-    rt_existed existed = rt_before_rename(AT_FDCWD, to, 0);
-    return reported_rename(AT_FDCWD, from, AT_FDCWD, to, existed, rename(from, to));
+    rt_change change = rt_before_rename(AT_FDCWD, to, 0);
+    return renamed(change, AT_FDCWD, from, AT_FDCWD, to, rename(from, to));
 }
 RT_INTERPOSE(hook_rename, rename);
 
 static int hook_renameat(int from_dir, const char *from, int to_dir, const char *to) {
-    rt_existed existed = rt_before_rename(to_dir, to, 0);
+    rt_change change = rt_before_rename(to_dir, to, 0);
     int rc = renameat(from_dir, from, to_dir, to);
-    return reported_rename(from_dir, from, to_dir, to, existed, rc);
+    return renamed(change, from_dir, from, to_dir, to, rc);
 }
 RT_INTERPOSE(hook_renameat, renameat);
 
 static int hook_renameatx(int from_dir, const char *from, int to_dir, const char *to,
                           unsigned int flags) {
-    rt_existed existed = rt_before_rename(to_dir, to, flags);
+    rt_change change = rt_before_rename(to_dir, to, flags);
     int rc = renameatx_np(from_dir, from, to_dir, to, flags);
-    reported_rename(from_dir, from, to_dir, to, existed, rc);
-    if (rc == 0 && flags & RENAME_SWAP) reported_rename(to_dir, to, from_dir, from, existed, rc);
+    report_rename(from_dir, from, to_dir, to, change.existed, rc);
+    if (rc == 0 && flags & RENAME_SWAP) {
+        report_rename(to_dir, to, from_dir, from, change.existed, rc);
+    }
+    rt_change_end(change.mark);
     return rc;
 }
 RT_INTERPOSE(hook_renameatx, renameatx_np);
 
 static int hook_renamex(const char *from, const char *to, unsigned int flags) {
-    rt_existed existed = rt_before_rename(AT_FDCWD, to, flags);
+    rt_change change = rt_before_rename(AT_FDCWD, to, flags);
     int rc = renamex_np(from, to, flags);
-    reported_rename(AT_FDCWD, from, AT_FDCWD, to, existed, rc);
+    report_rename(AT_FDCWD, from, AT_FDCWD, to, change.existed, rc);
     if (rc == 0 && flags & RENAME_SWAP) {
-        reported_rename(AT_FDCWD, to, AT_FDCWD, from, existed, rc);
+        report_rename(AT_FDCWD, to, AT_FDCWD, from, change.existed, rc);
     }
+    rt_change_end(change.mark);
     return rc;
 }
 RT_INTERPOSE(hook_renamex, renamex_np);
 
 static int hook_rename_ext(const char *from, const char *to, unsigned int flags) {
-    rt_existed existed = rt_before_rename(AT_FDCWD, to, flags);
-    return reported_rename(AT_FDCWD, from, AT_FDCWD, to, existed, rename_ext(from, to, flags));
+    rt_change change = rt_before_rename(AT_FDCWD, to, flags);
+    return renamed(change, AT_FDCWD, from, AT_FDCWD, to, rename_ext(from, to, flags));
 }
 RT_INTERPOSE(hook_rename_ext, rename_ext);
 
 /* Swaps the contents of two files. */
 static int hook_exchangedata(const char *a, const char *b, unsigned int options) {
-    int rc = exchangedata(a, b, options);
-    reported(RT_FILE_WRITE, AT_FDCWD, a, rc);
-    return reported(RT_FILE_WRITE, AT_FDCWD, b, rc);
+    rt_change change = rt_before_change(RT_EXISTED_YES);
+    int rc = exchangedata(a, b, options), error = rc == -1 ? errno : 0;
+    report_at(RT_FILE_WRITE, AT_FDCWD, a, error, RT_EXISTED_YES, rt_clock_us());
+    return changed(change, RT_FILE_WRITE, AT_FDCWD, b, rc);
 }
 RT_INTERPOSE(hook_exchangedata, exchangedata);
 
 /* ---- Cloning ---- */
 
 /* Like a hard link, a clone is a write on the new path. */
-static int cloned(int to_dir, const char *to, int rc) {
+static int cloned(rt_change change, int to_dir, const char *to, int rc) {
     /* copyfile tries to clone first and copies if that is not possible. */
-    if (rc == -1 && (errno == ENOTSUP || errno == EXDEV || errno == EEXIST)) return rc;
-    return reported_new(to_dir, to, rc);
+    if (rc == -1 && (errno == ENOTSUP || errno == EXDEV || errno == EEXIST)) {
+        rt_change_end(change.mark);
+        return rc;
+    }
+    return changed(change, RT_FILE_WRITE, to_dir, to, rc);
 }
 
 static int hook_clonefile(const char *from, const char *to, uint32_t flags) {
-    return cloned(AT_FDCWD, to, clonefile(from, to, flags));
+    rt_change change = rt_before_change(RT_EXISTED_NO);
+    return cloned(change, AT_FDCWD, to, clonefile(from, to, flags));
 }
 RT_INTERPOSE(hook_clonefile, clonefile);
 
 static int hook_clonefileat(int from_dir, const char *from, int to_dir, const char *to,
                             uint32_t flags) {
-    return cloned(to_dir, to, clonefileat(from_dir, from, to_dir, to, flags));
+    rt_change change = rt_before_change(RT_EXISTED_NO);
+    return cloned(change, to_dir, to, clonefileat(from_dir, from, to_dir, to, flags));
 }
 RT_INTERPOSE(hook_clonefileat, clonefileat);
 
 static int hook_fclonefileat(int from, int to_dir, const char *to, uint32_t flags) {
-    return cloned(to_dir, to, fclonefileat(from, to_dir, to, flags));
+    rt_change change = rt_before_change(RT_EXISTED_NO);
+    return cloned(change, to_dir, to, fclonefileat(from, to_dir, to, flags));
 }
 RT_INTERPOSE(hook_fclonefileat, fclonefileat);

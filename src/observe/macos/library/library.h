@@ -33,6 +33,13 @@ bool rt_observing(void);
 void rt_quiet_begin(void);
 void rt_quiet_end(void);
 
+/*
+ * Around every call that changes the disk: if the process ends before the call could be
+ * reported, the record says that something is missing. Preserve errno.
+ */
+void *rt_change_begin(void);
+void rt_change_end(void *mark);
+
 /* Fills in the process and the time unless they are set. Preserves errno. */
 void rt_emit(rt_event *event);
 
@@ -48,17 +55,22 @@ void rt_report_lost(unsigned lost);
 /* The program found out something about a path. `error` is 0 or errno. In files.c. */
 void rt_report_probe(const char *path, int error);
 
-/*
- * What a direct system call did, for syscalls.c. In files.c. The first two find out before
- * the call whether it is going to replace something.
- */
-rt_existed rt_before_open(int dir, const char *path, int flags);
-rt_existed rt_before_rename(int to_dir, const char *to, unsigned flags);
-void rt_report_file(rt_file_op op, int fd, const char *path, int error, rt_existed existed);
-void rt_report_open(int fd, int dir, const char *path, int flags, rt_existed existed);
+/* What we know before a call. Has to be passed on to a function that reports the result. */
+typedef struct rt_change {
+    rt_existed existed;
+    void *mark; /* see rt_change_begin */
+} rt_change;
+
+rt_change rt_before_change(rt_existed existed);
+rt_change rt_before_open(int dir, const char *path, int flags);
+rt_change rt_before_rename(int to_dir, const char *to, unsigned flags);
+
+/* What a direct system call did, for syscalls.c. In files.c. */
+void rt_report_file(rt_change change, rt_file_op op, int fd, const char *path, int error);
+void rt_report_open(rt_change change, int fd, int dir, const char *path, int flags);
 void rt_report_listing(int fd);
-void rt_report_rename(int from_dir, const char *from, int to_dir, const char *to, int error,
-                      rt_existed existed);
+void rt_report_rename(rt_change change, int from_dir, const char *from, int to_dir,
+                      const char *to, int error);
 
 /* The same in processes.c: the hooks themselves, and the end of a child. */
 int rt_hook_execve(const char *path, char *const *argv, char *const *envp);

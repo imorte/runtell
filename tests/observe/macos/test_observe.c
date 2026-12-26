@@ -986,6 +986,20 @@ static void test_threads(void) {
     free(gaps);
 }
 
+/* Nobody can say what became of the calls in progress. The record has to admit that. */
+static void test_end_busy(void) {
+    RUN(actor, "end-busy", "exit");
+    expect(STARTS | FILES | GAPS, "1 start 0 BIN/actor | BIN/actor end-busy exit\n"
+                                  "1 write ok fifo\n"
+                                  "1 gap dropped files BIN/actor\n"
+                                  "1 gap dropped files BIN/actor\n"
+                                  "1 write ok other\n"
+                                  "1 exit 0\n");
+    RUN(actor, "end-busy", "kill");
+    expect_count(2, "1 gap dropped files BIN/actor");
+    expect_count(1, "1 killed 9");
+}
+
 static void test_no_descriptors(void) {
     RUN(actor, "no-descriptors");
     expect(GAPS, "1 gap dropped files,net,env,children BIN/actor\n");
@@ -1352,6 +1366,7 @@ static const struct {
     {"sandbox", test_sandbox},
     {"close-all", test_close_all},
     {"threads", test_threads},
+    {"end-busy", test_end_busy},
     {"no-descriptors", test_no_descriptors},
     {"file-limit", test_file_limit},
     {"small-stack", test_small_stack},

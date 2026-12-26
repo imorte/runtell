@@ -18,12 +18,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define MARKS 16
+
 static struct {
     _Atomic(bool) ready;
     _Atomic(pid_t) pid;
     _Atomic(void *) segment;
     _Atomic(uint64_t) segments; /* made by this process, for their names */
     _Atomic(unsigned) lost;     /* what has been reported so far */
+    _Atomic(void *) marks[MARKS]; /* for calls in progress, the ones not in use */
     pthread_key_t quiet;        /* unlike __thread it never allocates */
     uint64_t nearest;
     uint64_t runtell;
@@ -80,10 +83,16 @@ static void *map_segment(void) {
     return p == MAP_FAILED ? NULL : p;
 }
 
-static void append(const rt_event *event) {
+/* Returns the place if the event is only reserved, see segment.h. */
+static void *add(const rt_event *event, bool reserved) {
     void *segment = atomic_load(&state.segment);
     for (int fresh = 0; fresh < 2;) {
-        if (segment && rt_segment_append(segment, event)) return;
+        if (segment && reserved) {
+            void *place = rt_segment_reserve(segment, event);
+            if (place) return place;
+        } else if (segment && rt_segment_append(segment, event)) {
+            return NULL;
+        }
         void *next = map_segment();
         if (!next) break;
         /* Another thread may have been faster: use its segment, ours stays empty. */
@@ -95,6 +104,11 @@ static void append(const rt_event *event) {
         }
     }
     mark_lost();
+    return NULL;
+}
+
+static void append(const rt_event *event) {
+    add(event, false);
 }
 
 /* ---- Reporting ---- */
@@ -139,6 +153,8 @@ static void notice_fork(void) {
     if (now == before || !atomic_load(&state.ready)) return;
     int saved = errno;
     atomic_store(&state.lost, 0);
+    /* These speak for the other process. */
+    for (size_t i = 0; i < MARKS; i++) atomic_store(&state.marks[i], NULL);
     rt_report_fork((uint64_t)now, (uint64_t)before, rt_clock_us());
     errno = saved;
 }
@@ -163,6 +179,42 @@ void rt_report_lost(unsigned lost) {
     e.u.gap.lost = lost;
     e.u.gap.what = state.program;
     rt_emit(&e);
+}
+
+/* ---- Calls in progress ---- */
+
+static void *new_mark(void) {
+    rt_event e;
+    memset(&e, 0, sizeof e);
+    e.type = RT_EVENT_GAP;
+    e.proc = (uint64_t)atomic_load(&state.pid);
+    e.u.gap.reason = RT_GAP_DROPPED;
+    e.u.gap.lost = RT_LOST_FILES;
+    e.u.gap.what = state.program;
+    return add(&e, true);
+}
+
+void *rt_change_begin(void) {
+    void *mark = NULL;
+    if (!rt_observing()) return NULL;
+    int saved = errno;
+    notice_fork();
+    for (size_t i = 0; i < MARKS && !mark; i++) {
+        if (atomic_load(&state.marks[i])) mark = atomic_exchange(&state.marks[i], NULL);
+    }
+    if (!mark) mark = new_mark();
+    if (mark) rt_segment_switch_on(mark, rt_clock_us());
+    errno = saved;
+    return mark;
+}
+
+void rt_change_end(void *mark) {
+    if (!mark) return;
+    rt_segment_switch_off(mark);
+    for (size_t i = 0; i < MARKS; i++) {
+        void *none = NULL;
+        if (atomic_compare_exchange_strong(&state.marks[i], &none, mark)) return;
+    }
 }
 
 static bool ask_for_copy(const rt_session *session, const char *source, char out[RT_PATH_SIZE]) {
