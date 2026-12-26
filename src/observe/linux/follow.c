@@ -550,8 +550,30 @@ static bool may_write(const rt_call *call, uint64_t flags) {
     }
 }
 
+/* True if the disk shows that a call was not made: what it does has not happened. */
+static bool was_not_made(const rt_task *task) {
+    struct stat st;
+    if (!task->path) return false;
+    switch (task->call->kind) {
+    case RT_CALL_OPEN:
+    case RT_CALL_OPENAT2:
+    case RT_CALL_CREAT:
+    case RT_CALL_CREATE:
+    case RT_CALL_BIND:
+    case RT_CALL_MKDIR:
+        return lstat(task->path, &st) != 0 && errno == ENOENT;
+    case RT_CALL_RENAME:
+        if (task->flags & RENAME_EXCHANGE) return false;
+        return lstat(task->path, &st) == 0;
+    case RT_CALL_DELETE:
+        return lstat(task->path, &st) == 0;
+    default:
+        return false;
+    }
+}
+
 void rt_follow_lost(rt_tracer *t, rt_task *task) {
-    if (!task->call || !may_write(task->call, task->flags)) return;
+    if (!task->call || !may_write(task->call, task->flags) || was_not_made(task)) return;
     gap(t, task->process, RT_GAP_DROPPED, RT_LOST_FILES);
 }
 

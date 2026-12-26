@@ -795,14 +795,9 @@ static void empty_scene(void) {
     check(system(command) == 0, command);
 }
 
-/*
- * A call may have changed the disk although its thread never came back from it. On a busy
- * system the tracer can miss, once in hundreds of times, that a thread did not even start
- * its call. Then it says that it does not know.
- */
+/* A call may have changed the disk although its thread never came back from it. */
 static void test_ends_busy(void) {
     static const char *const ways[] = {"killed", "exits", "exec"};
-    int gaps = 0;
     for (int round = 0; round < 60; round++) {
         const char *way = ways[round % 3];
         run(NULL, COMMAND(actor, "ends-busy", scene, way));
@@ -810,13 +805,9 @@ static void test_ends_busy(void) {
         expect_code(round % 3 ? 3 : 0, round % 3 ? 0 : SIGKILL);
         size_t wrong = compare_with_disk();
         if (wrong) fail("%s, round %d: %zu changes are wrong", way, round, wrong);
-        int unknown = count_lines("gap dropped files actor\n");
-        if (count_lines("gap") != unknown) fail("%s, round %d: another gap", way, round);
-        gaps += unknown;
+        if (count_lines("gap")) fail("%s, round %d: a gap", way, round);
         empty_scene();
     }
-    if (gaps > 3) fail("%d gaps", gaps);
-    if (gaps) printf("%d gaps\n", gaps);
 }
 
 /* Needs the other `observe`, see order.c. What is not known has to be said. */
@@ -851,9 +842,7 @@ static void test_many(void) {
     run(NULL, COMMAND(actor, "many", scene));
     show();
     expect_code(0, 0);
-    int unknown = count_lines("gap dropped files actor\n"); /* see test_ends_busy */
-    if (count_lines(" start ") != 201 || count_lines(" exit ") != 201 || unknown > 3 ||
-        count_lines("gap") != unknown) {
+    if (count_lines(" start ") != 201 || count_lines(" exit ") != 201 || count_lines("gap")) {
         fail("%d starts, %d exits, %d gaps", count_lines(" start "), count_lines(" exit "),
              count_lines("gap"));
     }

@@ -47,7 +47,7 @@ noreturn void rt_tracer_run(rt_shared *shared, int events, int command);
 bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uint64_t *args);
 void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t result);
 
-/* The thread has ended. If it was inside a call, nobody knows what became of it. */
+/* The thread has ended. If it was inside a call, only the disk can tell what became of it. */
 void rt_follow_lost(rt_tracer *t, rt_task *task);
 
 /* The process now runs a new program. */
