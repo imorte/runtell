@@ -771,9 +771,9 @@ static bool judge_short_option(rt_mask_state *state, const char *p, const char *
     if (!tool->others) return judge_letter(state, p[1], p + 2, end, out);
     /* curl -sSfLu user:password */
     for (const char *at = p + 1; at < end && is_alnum(*at); at++) {
-        if (strchr(tool->login, *at) || strchr(tool->separate, *at) || strchr(tool->attached, *at)) {
-            return judge_letter(state, *at, at + 1, end, out);
-        }
+        bool secret = strchr(tool->login, *at) || strchr(tool->separate, *at) ||
+                      strchr(tool->attached, *at);
+        if (secret) return judge_letter(state, *at, at + 1, end, out);
         if (strchr(tool->others, *at)) break;
     }
     return false;

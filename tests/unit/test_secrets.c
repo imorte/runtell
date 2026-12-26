@@ -268,10 +268,10 @@ static void test_assignments(void) {
            "https://h/?next=%3Fa%3D1%26token%3Dabc%26b%3D2&c=3");
     EXPECT("a%253Ftoken%253D***", "a%253Ftoken%253Dabc");
     /* The name and the value of a secret stand apart. */
-    EXPECT("{\"name\":\"DB_PASSWORD\",\"value\":***}", "{\"name\":\"DB_PASSWORD\",\"value\":\"x\"}");
-    EXPECT("{\"value\":***,\"name\":\"DB_PASSWORD\"}", "{\"value\":\"x\",\"name\":\"DB_PASSWORD\"}");
+    EXPECT("{\"name\":\"DB_PASS\",\"value\":***}", "{\"name\":\"DB_PASS\",\"value\":\"x\"}");
+    EXPECT("{\"value\":***,\"name\":\"DB_PASS\"}", "{\"value\":\"x\",\"name\":\"DB_PASS\"}");
     SAME("{\"name\":\"PORT\",\"value\":\"80\"}");
-    EXPECT("ParameterKey=DbPassword,ParameterValue=***", "ParameterKey=DbPassword,ParameterValue=x");
+    EXPECT("ParameterKey=DbPass,ParameterValue=***", "ParameterKey=DbPass,ParameterValue=x");
     SAME("ParameterKey=Size,ParameterValue=3");
 }
 
@@ -341,8 +341,10 @@ static void test_quotes(void) {
 
 /* `echo x | tool`, if the tool reads a secret. */
 static void test_input(void) {
-    SCRIPT("echo *** | docker login --password-stdin", "echo 'a b' | docker login --password-stdin");
-    SCRIPT("echo *** |\n docker login --password-stdin", "echo pw |\n docker login --password-stdin");
+    SCRIPT("echo *** | docker login --password-stdin",
+           "echo 'a b' | docker login --password-stdin");
+    SCRIPT("echo *** |\n docker login --password-stdin",
+           "echo pw |\n docker login --password-stdin");
     SCRIPT("printf *** | tr a b | gh auth login --with-token",
            "printf '%s' pw | tr a b | gh auth login --with-token");
     SCRIPT("docker login --password-stdin <<< ***", "docker login --password-stdin <<< 'a b'");

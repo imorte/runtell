@@ -218,7 +218,7 @@ static bool starts_path(const rt_paths *paths, const char *argument, const char 
     bool drive = is_letter(at[0]) && at[1] == ':' && paths->style == RT_PATHS_WINDOWS;
     if (*at != '/' && *at != '\\' && !drive) return false;
     if (at == argument) return true;
-    if (at[-1] == ':' && at[0] == '/' && at[1] == '/') return false; /* file:///usr: the last one */
+    if (at[-1] == ':' && at[0] == '/' && at[1] == '/') return false; /* not yet: file:///usr */
     if (is_around_path(at[-1]) || strchr("[{#!@", at[-1])) return true;
     if (drive && !is_letter(at[-1]) && !(at[-1] >= '0' && at[-1] <= '9')) return true;
     if (at - argument > 1 && at[-2] == '\\' && strchr("nrt", at[-1])) return true; /* "a\n/b" */
@@ -259,7 +259,8 @@ void rt_paths_clean(const rt_paths *paths, const char *path, rt_text *out) {
     const char *p = rt_text_string(&whole);
     for (size_t i = 0; i < paths->count; i++) {
         size_t length = paths->roots[i].length;
-        if (!has_prefix(paths, p, paths->roots[i].path) || (p[length] && p[length] != '/')) continue;
+        if (!has_prefix(paths, p, paths->roots[i].path)) continue;
+        if (p[length] && p[length] != '/') continue;
         if (best < 0 || length > paths->roots[best].length ||
             (length == paths->roots[best].length &&
              paths->roots[i].place < paths->roots[best].place)) {
