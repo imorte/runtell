@@ -36,6 +36,10 @@ typedef struct process {
     size_t previous;
     bool previous_dropped;
 
+    /* If that was only a fork: whose program it ran, and from when to when. */
+    uint64_t borrowed_from;
+    uint64_t borrowed_us, returned_us;
+
     uint64_t last_us;
     uint64_t end_us;
     bool ended;
@@ -257,6 +261,7 @@ static void undo_exec(rt_timeline *t, process *p) {
     p->forked = p->previous_dropped;
     p->busy = !p->forked;
     p->start = p->previous;
+    p->borrowed_from = 0;
     p->previous = p->gap = NONE;
     p->expected = false;
 }
@@ -289,7 +294,12 @@ static void add_start(rt_timeline *t, const rt_event *event) {
         clean.u.process.parent = t->steps[p->start].event.u.process.parent;
         /* A fork that does nothing but start a program is one event, not two. */
         p->previous_dropped = p->forked && !p->busy;
-        if (p->previous_dropped) drop(t, p->start);
+        if (p->previous_dropped) {
+            drop(t, p->start);
+            p->borrowed_from = clean.u.process.parent;
+            p->borrowed_us = t->steps[p->start].event.time_us;
+            p->returned_us = event->time_us;
+        }
         p->previous = p->start;
     } else {
         clean.u.process.parent = known_parent(t, event->proc, &start);
@@ -339,7 +349,8 @@ void rt_timeline_add(void *context, const rt_event *event) {
                 p->gap = at;
             }
         } else if (p) {
-            p->busy = true;
+            /* execvp looks up PATH, and libraries look up something whenever there is a fork. */
+            if (event->type != RT_EVENT_ENV) p->busy = true;
             p->last_us = event->time_us;
         }
     }
@@ -420,6 +431,28 @@ static void flush(rt_timeline *t, const rt_event *event) {
     }
 }
 
+/* Whose program this process ran at that time, if it was a fork that only started another. */
+static uint64_t borrowed_from(const rt_timeline *t, uint64_t pid, uint64_t time_us) {
+    for (size_t i = t->buckets[pid % BUCKETS]; i != NONE; i = t->processes[i].older) {
+        const process *p = &t->processes[i];
+        if (p->pid == pid && time_us >= p->borrowed_us && time_us <= p->returned_us) {
+            return p->borrowed_from;
+        }
+    }
+    return 0;
+}
+
+/* Who an event belongs to: such a fork is not in the record. */
+static uint64_t owner(const rt_timeline *t, uint64_t pid, uint64_t time_us) {
+    /* Programs can write anything into their segments, also forks that lead in a circle. */
+    for (int forks = 0; forks < 100; forks++) {
+        uint64_t parent = borrowed_from(t, pid, time_us);
+        if (!parent) break;
+        pid = parent;
+    }
+    return pid;
+}
+
 static void pass_on(void *context, const rt_event *event) {
     rt_timeline *t = context;
     if (event->type == RT_EVENT_PROCESS || event->type == RT_EVENT_EXIT ||
@@ -427,7 +460,9 @@ static void pass_on(void *context, const rt_event *event) {
         return; /* already among the steps */
     }
     flush(t, event);
-    t->sink.event(t->sink.context, event);
+    rt_event own = *event;
+    if (event->type == RT_EVENT_ENV) own.proc = owner(t, event->proc, event->time_us);
+    t->sink.event(t->sink.context, &own);
 }
 
 void rt_timeline_replay(rt_timeline *t, const char *session_dir, uint64_t start_us, rt_sink sink) {

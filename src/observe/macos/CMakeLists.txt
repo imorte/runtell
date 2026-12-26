@@ -35,6 +35,7 @@ unset(CMAKE_REQUIRED_FLAGS)
 
 add_library(runtell_library SHARED
   library/address.c
+  library/environment.c
   library/files.c
   library/library.c
   library/lookups.c

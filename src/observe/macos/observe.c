@@ -336,7 +336,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
 }
 
 const rt_observer *rt_observer_native(void) {
-    static const rt_observer observer = {"dyld", RT_LOST_FILES | RT_LOST_CHILDREN,
-                                         run_command};
+    static const rt_observer observer = {
+        "dyld", RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN, run_command};
     return &observer;
 }
