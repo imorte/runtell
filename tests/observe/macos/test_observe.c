@@ -931,6 +931,16 @@ static void test_file_limit(void) {
     RUN("/bin/sh", "-c", "exit 4");
     expect(STARTS | GAPS, "1 start 0 /bin/sh | /bin/sh -c exit 4\n"
                           "1 gap protected files,net,env,children /bin/sh\n"
+/* The library should have loaded, and nothing else says that it did not. */
+static void test_never_ran(void) {
+    RUN(actor, "never-ran");
+    expect(STARTS | FILES | GAPS, "1 start 0 BIN/actor | BIN/actor never-ran\n"
+                                  "2 start 1 BIN/actor | actor touch one\n"
+                                  "2 gap inject files,net,env,children BIN/actor\n"
+                                  "2 killed 9\n"
+                                  "1 exit 0\n");
+}
+
                           "1 exit 4\n");
     file_limit = 0;
 
@@ -1327,6 +1337,7 @@ int main(int argc, char **argv) {
     setenv("PATH", real && *path ? path : "/usr/bin:/bin:/usr/sbin:/sbin", 1);
     setenv("HOME", home, 1);
     setenv("ACTOR", actor, 1);
+    {"never-ran", test_never_ran},
 
     for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
         if (strcmp(tests[i].name, argv[5]) != 0) continue;

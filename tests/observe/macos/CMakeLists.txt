@@ -46,7 +46,7 @@ foreach(name
     spawn exec fork shell-functions failures
     sh no-copies sh-same bash-same zsh-same dash-same ksh-same scripts-same startup-files
     shell-options signal-to-shell env
-    signed architectures
+    signed architectures never-ran
     sandbox close-all threads no-descriptors file-limit small-stack outlive background background-shell
     wrecked-session killed stopped signals alone stop terminal
     npm git python)

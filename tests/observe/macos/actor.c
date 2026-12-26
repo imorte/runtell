@@ -377,6 +377,19 @@ static int do_fork(void) {
     fflush(stdout);
     if ((pid = fork()) == 0) {
         touch("child");
+/* A program that ends before anything in it has run, our library included. */
+static int do_never_ran(void) {
+    char *plain[] = {"actor", "touch", "one", NULL};
+    posix_spawnattr_t attributes;
+    pid_t pid;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_START_SUSPENDED);
+    if (posix_spawn(&pid, self, NULL, &attributes, plain, environ) != 0) return 1;
+    kill(pid, SIGKILL);
+    wait_for(pid);
+    return 0;
+}
+
         exit(4);
     }
     wait_for(pid);
@@ -703,3 +716,4 @@ int main(int argc, char **argv) {
     fprintf(stderr, "actor: what is %s?\n", what);
     return 99;
 }
+    if (strcmp(what, "never-ran") == 0) return do_never_ran();
