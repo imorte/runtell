@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/capability.h>
 #include <linux/filter.h>
 #include <linux/fs.h>
 #include <linux/io_uring.h>
@@ -806,8 +807,14 @@ static int other_user(void) {
     return 1;
 }
 
-static int effective_user(void) {
-    return geteuid() == 0 ? 0 : 1;
+/* Which rights it has got from its file: 1 of a user, 2 of a group, 4 for raw sockets. */
+static int rights(void) {
+    struct __user_cap_header_struct header = {_LINUX_CAPABILITY_VERSION_3, 0};
+    struct __user_cap_data_struct data[2] = {{0, 0, 0}, {0, 0, 0}};
+    check(syscall(SYS_capget, &header, data) == 0, "capget");
+    if (geteuid() != getuid()) return 1;
+    if (getegid() != getgid()) return 2;
+    return data[0].effective & 1u << CAP_NET_RAW ? 4 : 0;
 }
 
 /* execs what it is told to */
@@ -1033,7 +1040,7 @@ static const struct {
     {"leaves-behind", leaves_behind},
     {"untraced", untraced},
     {"other-user", other_user},
-    {"effective-user", effective_user},
+    {"rights", rights},
     {"runs", runs},
     {"traces", traces},
     {"listener", listener},

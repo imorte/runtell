@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/audit.h>
+#include <linux/capability.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <poll.h>
@@ -19,8 +20,10 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1010,6 +1013,20 @@ static void test_group_signals(void) {
     }
 }
 
+/* What `nohup` does: whoever starts later must not be killed when the terminal is closed. */
+static void ignore_hangup(void) {
+    signal(SIGHUP, SIG_IGN);
+}
+
+static void test_ignored_signal(void) {
+    run(ignore_hangup, COMMAND("sh", "-c", "kill -HUP $$; exit 5"));
+    show();
+    expect_code(5, 0);
+    run(NULL, COMMAND("sh", "-c", "kill -HUP $$; exit 5"));
+    show();
+    expect_code(0, SIGHUP);
+}
+
 /* A timer that was set before Runtell started is meant for the command. */
 static void set_alarm(void) {
     alarm(1);
@@ -1317,23 +1334,42 @@ static void test_unreadable(void) {
            "1 exit 0\n");
 }
 
-/* Run by itself it gets its rights and is not observed, further down it loses them. */
-static void test_privileges(void) {
-    need_root();
-    copy_actor("rights", 04755);
-    run(become_nobody, COMMAND(actor, "effective-user", scene));
-    expect("1 start @/rights by 0: @/rights effective-user @\n"
-           "1 gap protected files net env children @/rights\n"
-           "1 exit 0\n");
-    char plain[4096];
-    snprintf(plain, sizeof plain, "%s/actor", actors);
-    run(become_nobody, COMMAND(plain, "runs", scene, actor, actor, "effective-user", scene));
+/*
+ * Run by itself it gets its rights and is not observed, further down it loses them. The
+ * actor ends with the number of the rights that it has.
+ */
+static void expect_loss_of_rights(const char *plain, int rights) {
+    char expected[256];
+    snprintf(expected, sizeof expected, "1 start @/rights by 0: @/rights rights @\n"
+                                        "1 gap protected files net env children @/rights\n"
+                                        "1 exit %d\n", rights);
+    run(become_nobody, COMMAND(actor, "rights", scene));
+    expect(expected);
+    run(become_nobody, COMMAND(plain, "runs", scene, actor, actor, "rights", scene));
     show();
-    if (!strstr(out, "2 start @/rights by 1: @/rights effective-user @\n"
+    if (!strstr(out, "2 start @/rights by 1: @/rights rights @\n"
                      "2 gap protected files net env children @/rights\n"
-                     "2 exit 1\n")) {
+                     "2 exit 0\n")) {
         fail("got:\n%s", out);
     }
+}
+
+static void test_privileges(void) {
+    struct statvfs fs;
+    struct vfs_cap_data raw_sockets = {VFS_CAP_REVISION_2 | VFS_CAP_FLAGS_EFFECTIVE,
+                                       {{1u << CAP_NET_RAW, 0}, {0, 0}}};
+    char plain[4096];
+    need_root();
+    if (statvfs(work, &fs) == 0 && fs.f_flag & ST_NOSUID) skip("no special rights in /tmp");
+    strcpy(plain, actor);
+    copy_actor("rights", 04755); /* those of its owner */
+    expect_loss_of_rights(plain, 1);
+    check(chmod(actor, 02755) == 0, "chmod"); /* those of its group */
+    expect_loss_of_rights(plain, 2);
+    check(chmod(actor, 0755) == 0, "chmod"); /* a single one, like ping has it */
+    check(setxattr(actor, "security.capability", &raw_sockets, sizeof raw_sockets, 0) == 0,
+          "setxattr");
+    expect_loss_of_rights(plain, 4);
 }
 
 /* ---- */
@@ -1376,6 +1412,7 @@ static const struct {
     {"signals", test_signals},
     {"blocked-signal", test_blocked_signal},
     {"group-signals", test_group_signals},
+    {"ignored-signal", test_ignored_signal},
     {"alarm", test_alarm},
     {"stopping", test_stopping},
     {"low-memory", test_low_memory},
