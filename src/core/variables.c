@@ -192,12 +192,14 @@ typedef struct lookup {
     size_t length;
     bool is_copy;
     bool has_begun; /* the copy, see is_copied */
+    bool is_new;    /* the program did not find it before */
 } lookup;
 
 typedef struct askers {
     rt_map by_process; /* -> index in `list` */
     rt_map given;      /* hash of a start and a name */
     rt_map found;      /* hash of an asker and a name */
+    rt_map missing;    /* the same */
     asker *list;       /* one for each program */
     size_t count;
     size_t capacity;
@@ -260,6 +262,8 @@ static bool add_lookup(askers *a, asker *who, const rt_event *e, lookup *lookups
         who->found += (size_t)added;
     }
     lookups[index].first = who->series;
+    lookups[index].is_new =
+        rt_map_find(&a->missing, hash_name((size_t)(who - a->list), e->u.env.name)) != NULL;
     lookup *series = &lookups[who->series];
     series->length++;
     series->is_copy = series->length >= SHORTEST_COPY && who->given &&
@@ -277,8 +281,15 @@ static bool find_copies(const rt_record *record, askers *a, lookup *lookups) {
         const size_t *index = rt_map_find(&a->by_process, e->proc);
         asker *who = index ? &a->list[*index] : add_asker(a, e->proc, unknown_asker);
         if (!who) return false;
-        if (e->type != RT_EVENT_ENV || !e->u.env.is_set) who->series = NONE;
-        else if (!add_lookup(a, who, e, lookups, i)) return false;
+        if (e->type == RT_EVENT_ENV && e->u.env.is_set) {
+            if (!add_lookup(a, who, e, lookups, i)) return false;
+            continue;
+        }
+        who->series = NONE;
+        if (e->type == RT_EVENT_ENV &&
+            add_name(&a->missing, (size_t)(who - a->list), e->u.env.name) < 0) {
+            return false;
+        }
     }
     return true;
 }
@@ -286,6 +297,10 @@ static bool find_copies(const rt_record *record, askers *a, lookup *lookups) {
 /*
  * Right before the copy the program can have asked for something that it needs. Nobody can tell
  * exactly where that ends, but a copy soon comes to HOME or PATH.
+ *
+ * A variable that the program did not find before has been set since then, so somebody cares about
+ * it. If the program asks for it once more after the copy, the record does not say so: each
+ * answer is in there only once.
  */
 static bool is_copied(lookup *lookups, size_t index, const rt_event *e) {
     lookup *series = &lookups[lookups[index].first];
@@ -294,7 +309,7 @@ static bool is_copied(lookup *lookups, size_t index, const rt_event *e) {
         series->has_begun =
             rt_classify_variable(e->u.env.name, strlen(e->u.env.name)) != RT_VARIABLE_OWN;
     }
-    return series->has_begun;
+    return series->has_begun && !lookups[index].is_new;
 }
 
 /* The variables that the command itself got, or NULL if nobody knows. */
@@ -329,6 +344,7 @@ rt_status rt_variables_collect(rt_variables *v, const rt_record *record, bool al
     rt_map_free(&a.by_process);
     rt_map_free(&a.given);
     rt_map_free(&a.found);
+    rt_map_free(&a.missing);
     return v->failed ? rt_fail(err, RT_ERR_NOMEM, 0, "out of memory") : RT_OK;
 }
 

@@ -8,9 +8,9 @@ Network
   listened on    127.0.0.1:50002
   listened on    127.0.0.1:3000
 Environment variables
-  set            MY_PORT, API_KEY, DATABASE_URL, SERVICE_B, OPT_00, OPT_01, OPT_02, OPT_03, OPT_04,
-                 OPT_05, OPT_06, OPT_07, OPT_08
-  not set        MISSING_ONE
+  set            MY_PORT, FROM_FILE, API_KEY, DATABASE_URL, SERVICE_B, OPT_00, OPT_01, OPT_02,
+                 OPT_03, OPT_04, OPT_05, OPT_06, OPT_07, OPT_08
+  not set        MISSING_ONE, FROM_FILE
 Programs started
   node start.js
     node work.js
