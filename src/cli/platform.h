@@ -65,9 +65,10 @@ bool rt_session_remove(rt_session *session);
 
 /*
  * The size of a file, and a fingerprint of what is in it unless `hash` is NULL, see
- * rt_content_fingerprint. False if it is not an ordinary file or cannot be read. Never waits.
+ * rt_content_fingerprint. False if it cannot be read or is not an ordinary file: a pipe is not
+ * even opened, and a file that is only in the cloud is not downloaded.
  */
-bool rt_measure_file(const char *path, bool whole, uint64_t *size, uint64_t *hash);
+bool rt_measure_file(const char *path, bool whole, uint64_t *size, char *hash);
 
 /*
  * The command has ended. From now on a closed pipe or a file size limit must not kill us:

@@ -49,7 +49,7 @@ rt_status rt_cleaner_begin(rt_cleaner *c, rt_record *out, const rt_header *heade
 void rt_cleaner_keep_files(rt_cleaner *c);
 
 /* What one of them was like. `hash` is NULL if it is not known or not to be recorded. */
-void rt_cleaner_add_content(rt_cleaner *c, const char *path, uint64_t size, const uint64_t *hash);
+void rt_cleaner_add_content(rt_cleaner *c, const char *path, uint64_t size, const char *hash);
 
 /* Pass this to rt_observer.run. */
 rt_sink rt_cleaner_sink(rt_cleaner *c);

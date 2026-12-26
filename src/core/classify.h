@@ -31,6 +31,9 @@ bool rt_holds_secrets(const char *path);
 /* Outside the home directory, but people and not only packages put files here: /etc, /opt. */
 bool rt_is_shared_place(const char *path);
 
+/* Shells try the terminal, `ps` everything in /proc, and Node.js looks for settings of AIX. */
+bool rt_fails_everywhere(const char *path);
+
 /* A device that keeps what is written to it: a disk, a setting of the system. */
 bool rt_is_lasting_device(const char *path);
 

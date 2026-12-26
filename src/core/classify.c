@@ -120,25 +120,54 @@ bool rt_is_env_file(const char *path) {
     return starts_with(name, ".env") && (name[4] == '\0' || name[4] == '.');
 }
 
+/* A word such as "password" in the name of a program or of a page about it means nothing. */
+static bool is_source(const char *name) {
+    static const char *const endings[] = {
+        ".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".py", ".rb", ".php", ".go",
+        ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".java", ".kt", ".swift", ".scala", ".lua",
+        ".pl", ".pm", ".sql", ".css", ".scss", ".html", ".md", ".rst", ".snap", ".map",
+    };
+    for (size_t i = 0; i < COUNT(endings); i++) {
+        if (ends_with(name, endings[i])) return true;
+    }
+    return false;
+}
+
 bool rt_holds_secrets(const char *path) {
-    static const char *const places[] = {"~/.ssh/", "~/.aws/", "~/.gnupg/", "~/.kube/",
-                                         "~/.docker/", "~/.config/gcloud/", "~/.config/gh/",
-                                         "~/.azure/"};
-    static const char *const names[] = {".npmrc", "npmrc", ".netrc", "netrc", "_netrc", ".pypirc",
-                                        ".yarnrc", ".yarnrc.yml", ".git-credentials", ".pgpass",
-                                        ".my.cnf", ".htpasswd", ".dockercfg", "pip.conf",
-                                        "nuget.config", "auth.json", ".vault-token", "id_rsa",
-                                        "id_dsa", "id_ecdsa", "id_ed25519"};
-    static const char *const endings[] = {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore",
-                                          ".kdbx", ".ppk", ".env", ".tfvars", ".tfstate"};
+    static const char *const places[] = {
+        "~/.ssh/", "~/.aws/", "~/.gnupg/", "~/.kube/", "~/.docker/", "~/.azure/", "~/.fly/",
+        "~/.config/gcloud/", "~/.config/gh/", "~/.config/hub", "~/.config/glab-cli/",
+        "~/.config/rclone/", "~/.config/doctl/", "~/.config/stripe/", "~/.config/netlify/",
+        "~/.config/configstore/", "~/.config/pypoetry/", "~/.config/op/",
+    };
+    static const char *const names[] = {
+        ".npmrc", "npmrc", ".netrc", "netrc", "_netrc", ".pypirc", ".yarnrc", ".yarnrc.yml",
+        ".git-credentials", ".pgpass", "pgpass.conf", ".my.cnf", ".htpasswd", ".dockercfg",
+        "pip.conf", "pip.ini", "nuget.config", "auth.json", "auth.toml", ".vault-token",
+        ".vault_pass", ".vault-pass", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".envrc",
+        ".dev.vars", ".curlrc", ".wgetrc", ".sentryclirc", ".terraformrc", "terraform.rc",
+        "wp-config.php", "database.yml", "gradle.properties", "key.properties",
+        "keystore.properties", "local.settings.json",
+    };
+    static const char *const endings[] = {
+        ".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".ppk", ".env",
+        ".tfvars", ".tfvars.json", ".tfstate", ".tfstate.backup",
+    };
     static const char *const words[] = {"secret", "credential", "password", "passwd", "token"};
     const char *name = base_name(path);
     if (rt_is_env_file(path) || starts_with_any(path, places, COUNT(places))) return true;
+    if (ends_with(path, "/.git/config")) return true; /* https://user:password@... */
     for (size_t i = 0; i < COUNT(names); i++) {
-        if (strlen(name) == strlen(names[i]) && starts_with(name, names[i])) return true;
+        if (strcmp(name, names[i]) == 0) return true;
     }
     for (size_t i = 0; i < COUNT(endings); i++) {
         if (ends_with(name, endings[i])) return true;
+    }
+    if (is_source(name)) return false;
+    /* application.yml, application-prod.properties: Spring keeps everything there. */
+    if (starts_with(name, "application") && (ends_with(name, ".yml") || ends_with(name, ".yaml") ||
+                                             ends_with(name, ".properties"))) {
+        return true;
     }
     for (const char *p = name; *p; p++) {
         if (starts_with_any(p, words, COUNT(words))) return true;
@@ -223,4 +252,9 @@ rt_class rt_classify(const char *path) {
 
 bool rt_is_known_config(const char *path) {
     return rt_classify(path) == RT_CLASS_CONFIG && is_known_name(path);
+}
+
+bool rt_fails_everywhere(const char *path) {
+    return strcmp(path, "/dev/tty") == 0 || starts_with(path, "/proc/") ||
+           strcmp(path, "/etc/svc.conf") == 0 || strcmp(path, "/etc/netsvc.conf") == 0;
 }

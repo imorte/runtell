@@ -109,18 +109,23 @@ there.
 ## Contents
 
 ```json
-{"type":"content","path":"$PROJECT/package.json","size":412,"hash":"cfbac285ca58649e"}
+{"type":"content","path":"$PROJECT/package.json","size":412,"hash":"cfba"}
 ```
 
 After the last event there can be a line for each program, library and settings file that was
 used, and for the files of the project that were read. It tells whether a file with the same path
-was the same file in another run. `size` is in bytes. `hash` is a fingerprint of the contents, 64
-bits as hexadecimal digits. The file cannot be worked out from it. It is made as in
-[`contents.c`](../src/core/contents.c); of a large program or library only 16 parts are read.
+was the same file in another run. `size` is in bytes. `hash` is a fingerprint of the contents:
+the first 16 bits of SHA-256 as hexadecimal digits. Before, each `\r\n` becomes `\n`, so that a
+text file is the same on Windows. Of programs and libraries above 256 kB and of other files above
+16 MB only 16 parts of 16 kB are read, spread evenly from the start to the end, and nothing is
+replaced.
+
+One change in 65,536 goes unnoticed that way if the size stays the same. In return a fingerprint
+says little about a file: whoever guesses at its contents finds that many wrong guesses fit, too.
 
 Both describe the file right after the command had ended. Files that the command itself has
-changed are left out. Files that keep passwords or keys, such as `.env` and `.npmrc`, have no
-`hash`: somebody could try passwords until it fits.
+changed are left out. There is no `hash` for files that keep passwords or keys, such as `.env` and
+`.npmrc`, and if there was too much to read.
 
 ## End
 

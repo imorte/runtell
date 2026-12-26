@@ -1,38 +1,76 @@
 #include "contents.h"
 
 #include "classify.h"
+#include "sha256.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* ---- Which files ---- */
+
 /* More files than this in one record would take longer than the command itself. */
-#define MOST_FILES 20000
+#define MOST_FILES 100000
+#define NOT_LISTED SIZE_MAX
+
+static bool ends_with(const char *s, const char *end) {
+    size_t length = strlen(s), n = strlen(end);
+    return length >= n && strcmp(s + length - n, end) == 0;
+}
+
+/* One that is read of every package that is used, and that has the version or changes with it. */
+static bool stands_for_package(const char *path) {
+    return ends_with(path, "/package.json") || ends_with(path, "/__init__.py");
+}
+
+rt_content_way rt_content_way_of(const char *path, bool runs) {
+    rt_class class = rt_classify(path);
+    if (class == RT_CLASS_DEVICE) return RT_CONTENT_SKIP;
+    if (runs) return rt_is_env_file(path) ? RT_CONTENT_SIZE_ONLY : RT_CONTENT_PARTS;
+    bool worth = class == RT_CLASS_CONFIG ||
+                 (class == RT_CLASS_MANAGED && stands_for_package(path)) ||
+                 (class == RT_CLASS_OTHER && strncmp(path, "$PROJECT/", 9) == 0);
+    if (rt_holds_secrets(path)) {
+        return worth || class == RT_CLASS_MANAGED ? RT_CONTENT_SIZE_ONLY : RT_CONTENT_SKIP;
+    }
+    return worth ? RT_CONTENT_WHOLE : RT_CONTENT_SKIP;
+}
+
+static uint64_t key_of(const char *path) {
+    return rt_hash(0, path, strlen(path));
+}
 
 bool rt_content_files_add(rt_content_files *files, rt_arena *arena, const char *path,
-                          const char *raw, rt_content_use use) {
-    uint64_t key = rt_hash(0, path, strlen(path));
+                          const char *raw, bool runs) {
+    uint64_t key = key_of(path);
+    rt_content_way way = rt_content_way_of(path, runs);
     size_t *index = rt_map_find(&files->by_path, key);
-    if (!index) {
-        if (files->count == MOST_FILES) return true;
-        if (files->count == files->capacity) {
-            size_t bigger = files->capacity ? files->capacity * 2 : 64;
-            rt_content_file *list = realloc(files->list, bigger * sizeof *list);
-            if (!list) return false;
-            files->list = list;
-            files->capacity = bigger;
-        }
-        size_t size = strlen(raw) + 1;
-        char *copy = rt_arena_alloc(arena, size);
-        index = copy ? rt_map_add(&files->by_path, key, files->count) : NULL;
-        if (!index) return false;
-        memcpy(copy, raw, size);
-        rt_content_file new_one = {path, copy, false, false};
-        files->list[files->count++] = new_one;
+    if (index) {
+        /* It may have been read first and run later. */
+        if (*index < files->count && runs) files->list[*index].way = way;
+        return true;
     }
-    rt_content_file *file = &files->list[*index];
-    if (use == RT_CONTENT_RUN) file->runs = true;
-    if (use == RT_CONTENT_CHANGED) file->changed = true;
+    if (way == RT_CONTENT_SKIP || files->count == MOST_FILES) return true;
+    if (files->count == files->capacity) {
+        size_t bigger = files->capacity ? files->capacity * 2 : 64;
+        rt_content_file *list = realloc(files->list, bigger * sizeof *list);
+        if (!list) return false;
+        files->list = list;
+        files->capacity = bigger;
+    }
+    size_t size = strlen(raw) + 1;
+    char *copy = rt_arena_alloc(arena, size);
+    if (!copy || !rt_map_add(&files->by_path, key, files->count)) return false;
+    memcpy(copy, raw, size);
+    rt_content_file new_one = {path, copy, way, false};
+    files->list[files->count++] = new_one;
     return true;
+}
+
+bool rt_content_files_changed(rt_content_files *files, const char *path) {
+    size_t *index = rt_map_add(&files->by_path, key_of(path), NOT_LISTED);
+    if (index && *index < files->count) files->list[*index].changed = true;
+    return index != NULL;
 }
 
 void rt_content_files_free(rt_content_files *files) {
@@ -41,61 +79,66 @@ void rt_content_files_free(rt_content_files *files) {
     memset(files, 0, sizeof *files);
 }
 
-/* Node.js reads this one of every package it uses, and it has the version. */
-static bool is_package(const char *path) {
-    const char *slash = strrchr(path, '/');
-    return slash && strcmp(slash, "/package.json") == 0;
+bool rt_content_source(const char *path, rt_text *out) {
+    static const char cache[] = "__pycache__";
+    const char *name = path + strlen(path);
+    if (!ends_with(path, ".pyc")) return false;
+    while (name > path && name[-1] != '/' && name[-1] != '\\') name--;
+    size_t before = (size_t)(name - path), n = sizeof cache - 1;
+    if (before < n + 1 || strncmp(name - 1 - n, cache, n) != 0) return false;
+    size_t length = strcspn(name, ".");
+    if (!length) return false;
+    rt_text_add(out, path, before - n - 1);
+    rt_text_add(out, name, length);
+    rt_text_put(out, ".py");
+    return true;
 }
 
-rt_content_way rt_content_way_of(const rt_content_file *file) {
-    if (file->changed) return RT_CONTENT_SKIP;
-    rt_class class = rt_classify(file->path);
-    if (class == RT_CLASS_DEVICE) return RT_CONTENT_SKIP;
-    if (rt_holds_secrets(file->path)) return RT_CONTENT_SIZE_ONLY;
-    if (file->runs) return RT_CONTENT_PARTS;
-    if (class == RT_CLASS_CONFIG) return RT_CONTENT_WHOLE;
-    if (class == RT_CLASS_MANAGED && is_package(file->path)) return RT_CONTENT_WHOLE;
-    if (class == RT_CLASS_OTHER && strncmp(file->path, "$PROJECT/", 9) == 0) {
-        return RT_CONTENT_WHOLE;
-    }
-    return RT_CONTENT_SKIP;
+/* ---- The fingerprint itself ---- */
+
+uint64_t rt_content_amount(uint64_t size, bool whole) {
+    const uint64_t parts = RT_CONTENT_PIECES * RT_CONTENT_PIECE;
+    return (whole && size <= RT_CONTENT_LARGE) || size <= parts ? size : parts;
 }
 
-/*
- * Like FNV-1a, but eight bytes at a time. Part of the record format: it must give the same on
- * every system and in every version. Nobody has a reason to make two files with the same hash.
- */
-uint64_t rt_content_hash(uint64_t hash, const void *data, size_t size) {
-    const unsigned char *bytes = data;
-    for (size_t i = 0; i < size; i += 8) {
-        uint64_t word = 0;
-        size_t n = size - i < 8 ? size - i : 8;
-        for (size_t k = 0; k < n; k++) word |= (uint64_t)bytes[i + k] << (8 * k);
-        hash = (hash ^ word) * 0x100000001b3u;
-        hash ^= hash >> 32;
+/* Leaves out each `\r` before a `\n`. `buffer` has room for one more byte in front of `data`. */
+static void add_text(rt_sha256 *sha, unsigned char *buffer, size_t size, bool *waiting) {
+    const unsigned char *data = buffer + 1;
+    size_t n = 0;
+    if (*waiting && data[0] != '\n') buffer[n++] = '\r';
+    *waiting = false;
+    for (size_t i = 0; i < size; i++) {
+        if (data[i] == '\r' && i + 1 == size) *waiting = true;
+        else if (data[i] != '\r' || data[i + 1] != '\n') buffer[n++] = data[i];
     }
-    return hash;
+    rt_sha256_add(sha, buffer, n);
 }
 
 bool rt_content_fingerprint(rt_content_reader read_at, void *file, uint64_t size, bool whole,
-                            uint64_t *hash) {
-    unsigned char *buffer = malloc(RT_CONTENT_PIECE);
+                            char hash[RT_CONTENT_DIGITS + 1]) {
+    unsigned char *buffer = malloc(RT_CONTENT_PIECE + 1);
+    unsigned char digest[RT_SHA256_SIZE];
+    rt_sha256 sha;
     bool ok = buffer != NULL;
-    *hash = RT_CONTENT_HASH_START;
-    if ((whole && size <= RT_CONTENT_LARGE) || size <= RT_CONTENT_PIECES * RT_CONTENT_PIECE) {
+    rt_sha256_begin(&sha);
+    if (rt_content_amount(size, whole) == size) {
+        bool waiting = false;
         for (uint64_t at = 0; ok && at < size; at += RT_CONTENT_PIECE) {
             size_t n = size - at < RT_CONTENT_PIECE ? (size_t)(size - at) : RT_CONTENT_PIECE;
-            ok = read_at(file, at, buffer, n);
-            if (ok) *hash = rt_content_hash(*hash, buffer, n);
+            ok = read_at(file, at, buffer + 1, n);
+            if (ok) add_text(&sha, buffer, n, &waiting);
         }
+        if (waiting) rt_sha256_add(&sha, "\r", 1);
     } else {
         uint64_t step = (size - RT_CONTENT_PIECE) / (RT_CONTENT_PIECES - 1);
         for (uint64_t i = 0; ok && i < RT_CONTENT_PIECES; i++) {
             uint64_t at = i == RT_CONTENT_PIECES - 1 ? size - RT_CONTENT_PIECE : i * step;
             ok = read_at(file, at, buffer, RT_CONTENT_PIECE);
-            if (ok) *hash = rt_content_hash(*hash, buffer, RT_CONTENT_PIECE);
+            if (ok) rt_sha256_add(&sha, buffer, RT_CONTENT_PIECE);
         }
     }
     free(buffer);
+    rt_sha256_end(&sha, digest);
+    snprintf(hash, RT_CONTENT_DIGITS + 1, "%02x%02x", digest[0], digest[1]);
     return ok;
 }

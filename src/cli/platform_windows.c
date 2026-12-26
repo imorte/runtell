@@ -422,19 +422,29 @@ static bool read_at(void *file, uint64_t at, void *buffer, size_t size) {
     return ReadFile(file, buffer, (DWORD)size, &n, &place) && n == size;
 }
 
-bool rt_measure_file(const char *path, bool whole, uint64_t *size, uint64_t *hash) {
-    LARGE_INTEGER length = {{0, 0}};
+/* Reading one of these would download it. Older headers do not know all of them. */
+#define ONLY_IN_THE_CLOUD (FILE_ATTRIBUTE_OFFLINE | 0x00040000 | 0x00400000)
+
+bool rt_measure_file(const char *path, bool whole, uint64_t *size, char *hash) {
+    WIN32_FILE_ATTRIBUTE_DATA found;
+    /* Pipes and devices: even asking for their attributes would open them. */
+    if (strncmp(path, "\\\\.\\", 4) == 0 || strncmp(path, "//./", 4) == 0) return false;
     wchar_t *wide = to_wide(path);
     if (!wide) return false;
-    HANDLE file = CreateFileW(wide, GENERIC_READ,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    bool ok = GetFileAttributesExW(wide, GetFileExInfoStandard, &found) != 0 &&
+              !(found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE |
+                                          ONLY_IN_THE_CLOUD));
+    if (ok) *size = (uint64_t)found.nFileSizeHigh << 32 | found.nFileSizeLow;
+    if (ok && hash) {
+        HANDLE file = CreateFileW(wide, GENERIC_READ,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        ok = file != INVALID_HANDLE_VALUE;
+        ok = ok && GetFileType(file) == FILE_TYPE_DISK &&
+             rt_content_fingerprint(read_at, file, *size, whole, hash);
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    }
     free(wide);
-    if (file == INVALID_HANDLE_VALUE) return false;
-    bool ok = GetFileType(file) == FILE_TYPE_DISK && GetFileSizeEx(file, &length);
-    if (ok) *size = (uint64_t)length.QuadPart;
-    if (ok && hash) ok = rt_content_fingerprint(read_at, file, *size, whole, hash);
-    CloseHandle(file);
     return ok;
 }
 

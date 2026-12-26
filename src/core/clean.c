@@ -2,8 +2,6 @@
 
 #include "secrets.h"
 
-#include <inttypes.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -277,29 +275,42 @@ static void add_event(rt_cleaner *c, const rt_event *e) {
     record->events[record->count++] = *e;
 }
 
-static void keep_file(rt_cleaner *c, const char *path, const char *raw, rt_content_use use) {
-    if (!c->keeps_files || c->failed || !path || !raw) return;
-    if (!rt_content_files_add(&c->files, &c->arena, path, raw, use)) c->failed = true;
+static void keep_file(rt_cleaner *c, const char *path, const char *raw, bool runs) {
+    if (c->failed || !path || !raw) return;
+    if (!rt_content_files_add(&c->files, &c->arena, path, raw, runs)) c->failed = true;
+}
+
+static void keep_source(rt_cleaner *c, const char *path, const char *raw) {
+    rt_text source = {0};
+    if (rt_content_source(path, &c->scratch)) {
+        const char *kept = keep_scratch(c);
+        if (rt_content_source(raw, &source)) keep_file(c, kept, rt_text_string(&source), false);
+    }
+    if (source.failed) c->failed = true;
+    rt_text_free(&source);
 }
 
 static void keep_files(rt_cleaner *c, const rt_event *e, const rt_event *raw) {
+    if (!c->keeps_files || c->failed) return;
     if (e->type == RT_EVENT_PROCESS) {
-        keep_file(c, e->u.process.path, raw->u.process.path, RT_CONTENT_RUN);
-        keep_file(c, e->u.process.script, raw->u.process.script, RT_CONTENT_RUN);
+        keep_file(c, e->u.process.path, raw->u.process.path, true);
+        keep_file(c, e->u.process.script, raw->u.process.script, true);
     }
     if (e->type != RT_EVENT_FILE || e->u.file.result != RT_RESULT_OK) return;
+    const char *path = e->u.file.path, *to = e->u.file.to;
     switch (e->u.file.op) {
     case RT_FILE_READ:
-        keep_file(c, e->u.file.path, raw->u.file.path, RT_CONTENT_READ);
+        keep_file(c, path, raw->u.file.path, false);
+        keep_source(c, path, raw->u.file.path);
         break;
     case RT_FILE_LOAD:
-        keep_file(c, e->u.file.path, raw->u.file.path, RT_CONTENT_RUN);
+        keep_file(c, path, raw->u.file.path, true);
         break;
     case RT_FILE_WRITE:
     case RT_FILE_DELETE:
     case RT_FILE_RENAME:
-        keep_file(c, e->u.file.path, raw->u.file.path, RT_CONTENT_CHANGED);
-        keep_file(c, e->u.file.to, raw->u.file.to, RT_CONTENT_CHANGED);
+        if (!rt_content_files_changed(&c->files, path)) c->failed = true;
+        if (to && !rt_content_files_changed(&c->files, to)) c->failed = true;
         break;
     case RT_FILE_LIST:
     case RT_FILE_PROBE:
@@ -312,10 +323,8 @@ void rt_cleaner_keep_files(rt_cleaner *c) {
     c->keeps_files = true;
 }
 
-void rt_cleaner_add_content(rt_cleaner *c, const char *path, uint64_t size,
-                            const uint64_t *hash) {
+void rt_cleaner_add_content(rt_cleaner *c, const char *path, uint64_t size, const char *hash) {
     rt_record *record = c->record;
-    char digits[17];
     if (c->failed) return;
     /* As many as there are files is always enough. */
     if (!record->contents) record->contents = malloc(c->files.count * sizeof *record->contents);
@@ -323,11 +332,7 @@ void rt_cleaner_add_content(rt_cleaner *c, const char *path, uint64_t size,
         c->failed = true;
         return;
     }
-    rt_content content = {path, size, NULL};
-    if (hash) {
-        snprintf(digits, sizeof digits, "%016" PRIx64, *hash);
-        content.hash = keep(c, digits);
-    }
+    rt_content content = {path, size, hash ? keep(c, hash) : NULL};
     if (!c->failed) record->contents[record->content_count++] = content;
 }
 

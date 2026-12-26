@@ -165,12 +165,6 @@ static void sort_change(void *context, rt_node *node, const char *path) {
     }
 }
 
-/* Shells try the terminal, `ps` everything in /proc, and Node.js looks for settings of AIX. */
-static bool fails_all_the_time(const char *path) {
-    return strcmp(path, "/dev/tty") == 0 || strncmp(path, "/proc/", 6) == 0 ||
-           strcmp(path, "/etc/svc.conf") == 0 || strcmp(path, "/etc/netsvc.conf") == 0;
-}
-
 /*
  * Programs look for most files in many places. What a person wants to know about is
  * the setting that is not there and the file that was found nowhere.
@@ -191,7 +185,7 @@ static bool matters_when_missing(const summary *s, const rt_node *node, const ch
     if (!project && known & WANTED_HERE) return false;
     /* Programs try places such as /etc all the time, but this one has failed. */
     if (rt_is_shared_place(path)) {
-        return s->failed && class != RT_CLASS_MANAGED && !fails_all_the_time(path);
+        return s->failed && class != RT_CLASS_MANAGED && !rt_fails_everywhere(path);
     }
     return class == RT_CLASS_OTHER || class == RT_CLASS_CONFIG;
 }
@@ -221,7 +215,7 @@ static void sort_read(summary *s, const char *path, rt_class class) {
 static void sort_failures(summary *s, const rt_node *node, const char *path) {
     unsigned flags = node->flags;
     bool all = s->options->all;
-    if (fails_all_the_time(path) && !all) return;
+    if (rt_fails_everywhere(path) && !all) return;
     if (flags & RT_USED_READ_DENIED) add_to(s, LIST_READ_DENIED, path, false);
     if (flags & (RT_USED_WRITE_DENIED | RT_USED_DELETE_DENIED)) {
         add_to(s, LIST_WRITE_DENIED, path, false);

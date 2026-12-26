@@ -62,6 +62,7 @@ add_library(runtell_core STATIC
   src/core/secret_tokens.c
   src/core/secret_tools.c
   src/core/secrets.c
+  src/core/sha256.c
   src/core/shell.c
   src/core/signal_names.c
   src/core/summary.c

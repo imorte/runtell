@@ -1,10 +1,10 @@
 #include "run.h"
 
 #include "clean.h"
+#include "diff.h"
 #include "platform.h"
 #include "secrets.h"
 #include "summary.h"
-#include "diff.h"
 #include "text.h"
 
 #include "runtell/observer.h"
@@ -95,22 +95,35 @@ static rt_status save(rt_output *output, const rt_record *record, rt_error *err)
 }
 
 /* All of them together must not take longer than people are willing to wait. */
-#define MOST_TO_READ ((uint64_t)512 * 1024 * 1024)
+#define MOST_TO_READ ((uint64_t)1024 * 1024 * 1024)
+#define MOST_SECONDS 10
+#define SMALL_FILE ((uint64_t)1024 * 1024)
 
-/* What the files were like that the command has used, for comparing this run with another. */
+/*
+ * What the files were like that the command has used, for comparing this run with another. The
+ * small ones come first: settings and sources tell more than large files with data. What is too
+ * much gets no hash, only its size.
+ */
 static void look_into_files(rt_cleaner *cleaner) {
+    const time_t start = time(NULL);
     uint64_t total = 0;
-    for (size_t i = 0; i < cleaner->files.count && total < MOST_TO_READ; i++) {
-        const rt_content_file *file = &cleaner->files.list[i];
-        rt_content_way way = rt_content_way_of(file);
-        uint64_t size, hash;
-        bool has_hash = way != RT_CONTENT_SIZE_ONLY;
-        if (way == RT_CONTENT_SKIP) continue;
-        if (!rt_measure_file(file->raw, way == RT_CONTENT_WHOLE, &size, has_hash ? &hash : NULL)) {
-            continue;
+    for (int large = 0; large < 2; large++) {
+        for (size_t i = 0; i < cleaner->files.count; i++) {
+            const rt_content_file *file = &cleaner->files.list[i];
+            const bool whole = file->way == RT_CONTENT_WHOLE;
+            char hash[RT_CONTENT_DIGITS + 1];
+            uint64_t size;
+            if (file->changed || !rt_measure_file(file->raw, false, &size, NULL)) continue;
+            const uint64_t amount = rt_content_amount(size, whole);
+            if ((amount > SMALL_FILE) != (large == 1)) continue;
+            bool has_hash = file->way != RT_CONTENT_SIZE_ONLY && total + amount <= MOST_TO_READ &&
+                            time(NULL) - start <= MOST_SECONDS;
+            if (has_hash) {
+                total += amount;
+                has_hash = rt_measure_file(file->raw, whole, &size, hash);
+            }
+            rt_cleaner_add_content(cleaner, file->path, size, has_hash ? hash : NULL);
         }
-        rt_cleaner_add_content(cleaner, file->path, size, has_hash ? &hash : NULL);
-        total += size < RT_CONTENT_LARGE ? size : RT_CONTENT_LARGE;
     }
 }
 

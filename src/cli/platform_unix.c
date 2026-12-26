@@ -434,14 +434,24 @@ static bool read_at(void *file, uint64_t at, void *buffer, size_t size) {
     return true;
 }
 
-bool rt_measure_file(const char *path, bool whole, uint64_t *size, uint64_t *hash) {
+static bool is_ordinary(const struct stat *st) {
+#ifdef SF_DATALESS
+    if (st->st_flags & SF_DATALESS) return false; /* macOS would download it */
+#endif
+    return S_ISREG(st->st_mode);
+}
+
+bool rt_measure_file(const char *path, bool whole, uint64_t *size, char *hash) {
     struct stat st;
-    /* Without O_NONBLOCK a pipe would wait for somebody to write to it. */
+    /* Opening a pipe and closing it again would end the program that writes to it. */
+    if (stat(path, &st) != 0 || !is_ordinary(&st)) return false;
+    *size = (uint64_t)st.st_size;
+    if (!hash) return true;
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
     if (fd < 0) return false;
-    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    bool ok = fstat(fd, &st) == 0 && is_ordinary(&st);
     if (ok) *size = (uint64_t)st.st_size;
-    if (ok && hash) ok = rt_content_fingerprint(read_at, &fd, *size, whole, hash);
+    if (ok) ok = rt_content_fingerprint(read_at, &fd, *size, whole, hash);
     close(fd);
     return ok;
 }

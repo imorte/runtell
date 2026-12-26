@@ -28,7 +28,7 @@ typedef struct rt_header {
 typedef struct rt_content {
     const char *path; /* as in the events */
     uint64_t size;
-    const char *hash; /* 16 hexadecimal digits, or NULL: it can hold secrets */
+    const char *hash; /* hexadecimal digits, or NULL: it can hold secrets, or was too much */
 } rt_content;
 
 /* ---- Writing ---- */
