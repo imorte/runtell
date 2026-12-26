@@ -35,14 +35,27 @@ jobs:
       - name: Build
         run: cmake --build build --config RelWithDebInfo --parallel
       - name: Test
-        run: ctest --test-dir build -C RelWithDebInfo --output-on-failure --parallel 4
+        shell: bash
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" .github/test.py build -C RelWithDebInfo --output-on-failure --parallel 4
       # macOS runners are scarce, so both builds share one job.
       - name: Build and test with sanitizers
         if: matrix.sanitize
         run: |
           cmake -B build-asan -DRUNTELL_WERROR=ON -DRUNTELL_SANITIZE=ON
           cmake --build build-asan --parallel
-          ctest --test-dir build-asan --output-on-failure --parallel 4 -LE real
+          python3 .github/test.py build-asan --output-on-failure --parallel 4 -LE real
+      - name: Test what needs root
+        if: runner.os == 'Linux'
+        run: |
+          chmod o+x ~ # some of them become another user, who must reach the programs
+          sudo python3 .github/test.py build --output-on-failure \
+            -R '^linux-(own-root|own-view|other-user|unreadable|privileges|every-call)$'
+      # Only here, because this processor has all the calls.
+      - name: Check that a test notices every missing call
+        if: matrix.name == 'Linux x64'
+        run: sudo sh tests/observe/linux/remove-calls.sh "$RUNNER_TEMP/remove-calls"
       # For information only: the tables are on the page of the run.
       - name: Measure noise and slowdown
         if: ${{ !contains(matrix.flags, 'SANITIZE') }}
