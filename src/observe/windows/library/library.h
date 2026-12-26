@@ -58,15 +58,15 @@ void rt_modules_start(HINSTANCE self);
 typedef struct rt_late_hook {
     const char *name;
     void **original; /* NULL as long as the library is not there */
-    void *hook;
+    void *hook;      /* NULL for a function that we only call */
 } rt_late_hook;
 
-/* The functions all have to do with new processes: if hooking fails, those are the gap. */
 typedef struct rt_late_library {
     const wchar_t *name; /* in lower case */
     const rt_late_hook *hooks;
     size_t count;
-    void *base; /* where the library is with our hooks in it, or NULL */
+    unsigned lost; /* what the gap is if hooking fails, or 0 if that is no gap */
+    void *base;    /* where the library is with our hooks in it, or NULL */
 } rt_late_library;
 
 /* modules.c takes care of them. */

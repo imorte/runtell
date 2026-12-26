@@ -24,14 +24,33 @@ static void report(const UNICODE_STRING *name) {
 static rt_late_library *const late[] = {&rt_logon, &rt_service_control, &rt_rpc, &rt_shell};
 #define LATE (sizeof late / sizeof *late)
 
-/* GetProcAddress could make the loader do more than look up a name. */
-static BOOL CALLBACK find_export(void *context, ULONG ordinal, const char *name, void *code) {
-    const rt_late_library *library = context;
-    (void)ordinal;
-    for (size_t i = 0; name && code && i < library->count; i++) {
-        if (strcmp(name, library->hooks[i].name) == 0) *library->hooks[i].original = code;
+/*
+ * GetProcAddress could make the loader do more than look up a name, and Detours compares all
+ * names with all functions, which takes milliseconds for a C runtime. The names are sorted.
+ */
+static void *find_export(const char *base, const char *name) {
+    const IMAGE_NT_HEADERS *nt =
+        (const void *)(base + ((const IMAGE_DOS_HEADER *)(const void *)base)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY *place =
+        &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!place->VirtualAddress) return NULL;
+    const IMAGE_EXPORT_DIRECTORY *exports = (const void *)(base + place->VirtualAddress);
+    const DWORD *names = (const void *)(base + exports->AddressOfNames);
+    const DWORD *functions = (const void *)(base + exports->AddressOfFunctions);
+    const WORD *numbers = (const void *)(base + exports->AddressOfNameOrdinals);
+    size_t from = 0, to = exports->NumberOfNames;
+    while (from < to) {
+        size_t middle = (from + to) / 2;
+        int order = strcmp(name, base + names[middle]);
+        if (order == 0) {
+            DWORD at = functions[numbers[middle]];
+            /* Inside of the table is the name of a function in another library. */
+            return at - place->VirtualAddress < place->Size ? NULL : (void *)(base + at);
+        }
+        if (order < 0) to = middle;
+        else from = middle + 1;
     }
-    return TRUE;
+    return NULL;
 }
 
 static void attach(rt_late_library *library, void *base, const UNICODE_STRING *name) {
@@ -43,18 +62,22 @@ static void attach(rt_late_library *library, void *base, const UNICODE_STRING *n
     const rt_late_hook *hooks = library->hooks;
     bool missing = false;
     library->base = base;
-    DetourEnumerateExports(base, library, find_export);
+    for (size_t i = 0; i < library->count; i++) {
+        *hooks[i].original = find_export(base, hooks[i].name);
+        if (!*hooks[i].original) missing = true;
+    }
     /* No other thread can be running this code: the loader has only just mapped it. */
     LONG error = DetourTransactionBegin();
     if (!error) {
         DetourUpdateThread(GetCurrentThread());
         for (size_t i = 0; i < library->count; i++) {
-            if (*hooks[i].original) DetourAttach(hooks[i].original, hooks[i].hook);
-            else missing = true;
+            if (*hooks[i].original && hooks[i].hook) {
+                DetourAttach(hooks[i].original, hooks[i].hook);
+            }
         }
         error = DetourTransactionCommit(); /* also tells if an attach has failed */
     }
-    if (error || missing) rt_log_gap(RT_GAP_INJECT, RT_LOST_CHILDREN);
+    if (library->lost && (error || missing)) rt_log_gap(RT_GAP_INJECT, library->lost);
 }
 
 /* The hooks go with the library. If it comes back, it is hooked again. */

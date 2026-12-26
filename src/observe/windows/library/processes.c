@@ -284,4 +284,4 @@ static const rt_late_hook logon[] = {
     {"CreateProcessWithTokenW", (void **)&create_with_token, on_create_with_token},
     {"CreateProcessWithLogonW", (void **)&create_with_logon, on_create_with_logon},
 };
-rt_late_library rt_logon = {L"advapi32.dll", logon, 2, NULL};
+rt_late_library rt_logon = {L"advapi32.dll", logon, 2, RT_LOST_CHILDREN, NULL};
