@@ -105,6 +105,9 @@ It must fit every program and not be noticed.
   musl. It finds the functions that it stands in front of when the program starts, in the list of
   libraries that the loader keeps for debuggers. Asking the loader could wait for ever in a child
   after `fork`, and sanitizers are in front of it.
+- **It starts first.** glibc starts it before all other libraries, so that none of them can make a
+  copy of the environment with our entry. If another library insists on being the first one, the
+  entry is taken out of the copy.
 - **Programs that restrict themselves** with seccomp could be ended for a call that they do not
   expect. The tracer sees the filter coming and tells the library to be quiet, and the library
   asks right before every report.

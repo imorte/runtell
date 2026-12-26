@@ -256,6 +256,12 @@ static int clean_later(void) {
     return 0;
 }
 
+/* The same, and it was clean before the library has made its copy. */
+static int clean_before(void) {
+    check(is("TEST_SEEN", NULL), "the copy");
+    return clean_later();
+}
+
 /* ---- Programs that watch themselves ---- */
 
 /* A call that it does not expect is the end. Our library must not make one from then on. */
@@ -330,6 +336,7 @@ static const struct {
     {"clean", clean},
     {"clean-child", clean_child},
     {"clean-later", clean_later},
+    {"clean-before", clean_before},
     {"filters", filters},
     {"restricts", restricts},
     {"asks-more", asks_more},

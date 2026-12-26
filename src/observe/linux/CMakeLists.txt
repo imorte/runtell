@@ -41,7 +41,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
   if(RUNTELL_WERROR)
     target_compile_options(runtell_library PRIVATE -Werror)
   endif()
-  target_link_options(runtell_library PRIVATE -nostdlib
+  # initfirst: other libraries can already copy the environment when they start.
+  target_link_options(runtell_library PRIVATE -nostdlib LINKER:-z,initfirst
     LINKER:-z,defs LINKER:-z,noexecstack LINKER:-z,relro LINKER:-z,now LINKER:--hash-style=both)
   set_target_properties(runtell_library PROPERTIES
     OUTPUT_NAME runtell-observe

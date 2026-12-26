@@ -341,6 +341,9 @@ static void test_early(void) {
         }
     }
     if (count_lines("TEST_EARLY") < 2) fail("got:\n%s", out);
+    /* Others come after our library. */
+    use_actor("copying_actor");
+    run_scene(usual, "clean-before", NULL);
 }
 
 static void test_filters(void) {

@@ -28,6 +28,7 @@
  */
 extern char **__environ __attribute__((weak));
 extern int *__h_errno_location(void) __attribute__((weak));
+extern const char *gnu_get_libc_version(void) __attribute__((weak));
 
 /* ---- What we stand in front of ---- */
 
@@ -123,6 +124,11 @@ static rt_library_note *note_before(const char *variable) {
     return found->check == ~at ? found : NULL;
 }
 
+static bool is_same(const char *a, const char *b) {
+    while (*a && *a == *b) a++, b++;
+    return *a == *b;
+}
+
 /* Neither the program nor what it starts should see the variable that has loaded us. */
 static void remove_variable(const rt_library_note *n) {
     char **entry = (char **)(uintptr_t)n->entry, *ours = (char *)(uintptr_t)address(n + 1);
@@ -138,9 +144,9 @@ static void remove_variable(const rt_library_note *n) {
         entry[0] = NULL;
         entry[1] = (char *)(uintptr_t)AT_IGNORE;
     }
-    /* Somebody who was quicker than us can have made a copy. */
+    /* Somebody who was quicker than us can have made a copy, even of the text. */
     for (entry = &__environ ? __environ : NULL; entry && *entry;) {
-        if (*entry != ours) {
+        if (*entry != ours && !is_same(*entry, ours)) {
             entry++;
         } else if (original) {
             *entry++ = original;
@@ -151,19 +157,26 @@ static void remove_variable(const rt_library_note *n) {
     }
 }
 
-static void find_note(char **variables) {
+static bool find_note(char **variables) {
     rt_library_note *found = NULL;
     for (; *variables && !found; variables++) found = note_before(*variables);
-    __atomic_store_n(&note, found ? found : &nobody, __ATOMIC_RELEASE);
-    if (found) remove_variable(found);
+    if (!found) return false;
+    __atomic_store_n(&note, found, __ATOMIC_RELEASE);
+    remove_variable(found);
+    return true;
 }
 
-/* musl passes on nothing here, but has set `environ`. With glibc we can be called before that. */
+/*
+ * With glibc this comes before all other libraries, and before `environ` is set. musl knows no
+ * such order and passes on nothing here, but has set `environ`.
+ */
 __attribute__((constructor)) static void start(int argc, char **argv, char **variables) {
     (void)argc;
     (void)argv;
     find_originals();
-    if (!note) find_note(&__environ && __environ ? __environ : variables);
+    if (note || (&__environ && __environ && find_note(__environ))) return;
+    if (gnu_get_libc_version && find_note(variables)) return;
+    __atomic_store_n(&note, &nobody, __ATOMIC_RELEASE);
 }
 
 static bool talks(void) {
