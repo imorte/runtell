@@ -48,6 +48,7 @@ add_library(runtell_core STATIC
   src/core/arena.c
   src/core/classify.c
   src/core/clean.c
+  src/core/contents.c
   src/core/display.c
   src/core/error.c
   src/core/json.c

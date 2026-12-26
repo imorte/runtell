@@ -4,8 +4,8 @@ A record holds everything one run did. It is a text file in
 [JSON Lines](https://jsonlines.org): one JSON object per line, UTF-8, lines end
 with `\n`. Examples are in [`tests/fixtures`](../tests/fixtures).
 
-The first line is the header, the last line is the end, everything between them is
-events in time order.
+The first line is the header, the last line is the end. Between them are the events in time
+order, and after those what the files were like.
 
 ```json
 {"type":"header","format":2,"tool":"0.0.1","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["npm","test"],"watched":["files","net","env","children"]}
@@ -106,9 +106,25 @@ where `Path` and `PATH` are the same, all names are in upper case.
 `result`, used by `file` and `net`, is `ok`, `missing`, `denied` or `error`. `net` has more, see
 there.
 
+## Contents
+
+```json
+{"type":"content","path":"$PROJECT/package.json","size":412,"hash":"cfbac285ca58649e"}
+```
+
+After the last event there can be a line for each program, library and settings file that was
+used, and for the files of the project that were read. It tells whether a file with the same path
+was the same file in another run. `size` is in bytes. `hash` is a fingerprint of the contents, 64
+bits as hexadecimal digits. The file cannot be worked out from it. It is made as in
+[`contents.c`](../src/core/contents.c); of a large program or library only 16 parts are read.
+
+Both describe the file right after the command had ended. Files that the command itself has
+changed are left out. Files that keep passwords or keys, such as `.env` and `.npmrc`, have no
+`hash`: somebody could try passwords until it fits.
+
 ## End
 
-`events` is the number of events in the record. `code` and `signal` tell how the
+`events` is the number of lines between the header and this one. `code` and `signal` tell how the
 command ended. A record without this line, or with a different number of events, was
 cut short. It can still be read, but tools must say that it is incomplete.
 

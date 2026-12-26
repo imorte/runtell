@@ -75,6 +75,9 @@ static rt_status write_record(FILE *out, const rt_record *record, rt_error *err)
     for (size_t i = 0; status == RT_OK && i < record->count; i++) {
         status = rt_writer_event(&writer, &record->events[i], err);
     }
+    for (size_t i = 0; status == RT_OK && i < record->content_count; i++) {
+        status = rt_writer_content(&writer, &record->contents[i], err);
+    }
     if (status != RT_OK) return status;
     /* Without the last line the record says itself that it was cut short. */
     if (record->complete) return rt_writer_end(&writer, record->code, record->signal, err);
@@ -90,12 +93,33 @@ static rt_status save(rt_output *output, const rt_record *record, rt_error *err)
     return status;
 }
 
+/* All of them together must not take longer than people are willing to wait. */
+#define MOST_TO_READ ((uint64_t)512 * 1024 * 1024)
+
+/* What the files were like that the command has used, for comparing this run with another. */
+static void look_into_files(rt_cleaner *cleaner) {
+    uint64_t total = 0;
+    for (size_t i = 0; i < cleaner->files.count && total < MOST_TO_READ; i++) {
+        const rt_content_file *file = &cleaner->files.list[i];
+        rt_content_way way = rt_content_way_of(file);
+        uint64_t size, hash;
+        bool has_hash = way != RT_CONTENT_SIZE_ONLY;
+        if (way == RT_CONTENT_SKIP) continue;
+        if (!rt_measure_file(file->raw, way == RT_CONTENT_WHOLE, &size, has_hash ? &hash : NULL)) {
+            continue;
+        }
+        rt_cleaner_add_content(cleaner, file->path, size, has_hash ? &hash : NULL);
+        total += size < RT_CONTENT_LARGE ? size : RT_CONTENT_LARGE;
+    }
+}
+
 /*
  * Runs the command with everything it needs around it. An error means that the command was
  * not started; what goes wrong later is only reported.
  */
 static rt_status record_command(const rt_observer *observer, const char *const *argv,
-                                rt_record *record, rt_run_result *result, rt_error *err) {
+                                bool looks_into_files, rt_record *record, rt_run_result *result,
+                                rt_error *err) {
     char started[32] = "";
     rt_session session = {NULL, NULL, 0};
     char *cwd = rt_current_directory();
@@ -121,8 +145,10 @@ static rt_status record_command(const rt_observer *observer, const char *const *
     if (status == RT_OK) {
         rt_run_options options = {argv, session.directory, library};
         rt_error late = {RT_OK, 0, ""};
+        if (looks_into_files) rt_cleaner_keep_files(&cleaner);
         status = observer->run(&options, rt_cleaner_sink(&cleaner), result, err);
         if (status == RT_OK) rt_survive_write_errors();
+        if (status == RT_OK && looks_into_files) look_into_files(&cleaner);
         if (rt_cleaner_end(&cleaner, result, &late) != RT_OK && status == RT_OK) {
             complain(late.message);
         }
@@ -150,7 +176,7 @@ int rt_run(const char *const *argv, const char *output_path, bool all) {
     }
 
     rt_hold_signals();
-    rt_status status = record_command(observer, argv, &record, &result, &err);
+    rt_status status = record_command(observer, argv, output_path != NULL, &record, &result, &err);
     if (status != RT_OK) {
         if (output_path) rt_output_close(&output, false, NULL);
         complain_about_command(&err, argv);

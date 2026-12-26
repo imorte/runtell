@@ -25,6 +25,9 @@ bool rt_is_env_file(const char *path);
  */
 bool rt_is_known_config(const char *path);
 
+/* A file whose whole purpose is to keep passwords or keys, or that often has some. */
+bool rt_holds_secrets(const char *path);
+
 /* Outside the home directory, but people and not only packages put files here: /etc, /opt. */
 bool rt_is_shared_place(const char *path);
 

@@ -421,6 +421,31 @@ bool rt_session_remove(rt_session *session) {
 
 /* ---- The record ---- */
 
+static bool read_at(void *file, uint64_t at, void *buffer, size_t size) {
+    char *to = buffer;
+    while (size > 0) {
+        ssize_t n = pread(*(const int *)file, to, size, (off_t)at);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        to += n;
+        at += (uint64_t)n;
+        size -= (size_t)n;
+    }
+    return true;
+}
+
+bool rt_measure_file(const char *path, bool whole, uint64_t *size, uint64_t *hash) {
+    struct stat st;
+    /* Without O_NONBLOCK a pipe would wait for somebody to write to it. */
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+    if (fd < 0) return false;
+    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    if (ok) *size = (uint64_t)st.st_size;
+    if (ok && hash) ok = rt_content_fingerprint(read_at, &fd, *size, whole, hash);
+    close(fd);
+    return ok;
+}
+
 void rt_survive_write_errors(void) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGXFSZ, SIG_IGN);

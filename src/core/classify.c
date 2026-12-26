@@ -120,6 +120,32 @@ bool rt_is_env_file(const char *path) {
     return starts_with(name, ".env") && (name[4] == '\0' || name[4] == '.');
 }
 
+bool rt_holds_secrets(const char *path) {
+    static const char *const places[] = {"~/.ssh/", "~/.aws/", "~/.gnupg/", "~/.kube/",
+                                         "~/.docker/", "~/.config/gcloud/", "~/.config/gh/",
+                                         "~/.azure/"};
+    static const char *const names[] = {".npmrc", "npmrc", ".netrc", "netrc", "_netrc", ".pypirc",
+                                        ".yarnrc", ".yarnrc.yml", ".git-credentials", ".pgpass",
+                                        ".my.cnf", ".htpasswd", ".dockercfg", "pip.conf",
+                                        "nuget.config", "auth.json", ".vault-token", "id_rsa",
+                                        "id_dsa", "id_ecdsa", "id_ed25519"};
+    static const char *const endings[] = {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore",
+                                          ".kdbx", ".ppk", ".env", ".tfvars", ".tfstate"};
+    static const char *const words[] = {"secret", "credential", "password", "passwd", "token"};
+    const char *name = base_name(path);
+    if (rt_is_env_file(path) || starts_with_any(path, places, COUNT(places))) return true;
+    for (size_t i = 0; i < COUNT(names); i++) {
+        if (strlen(name) == strlen(names[i]) && starts_with(name, names[i])) return true;
+    }
+    for (size_t i = 0; i < COUNT(endings); i++) {
+        if (ends_with(name, endings[i])) return true;
+    }
+    for (const char *p = name; *p; p++) {
+        if (starts_with_any(p, words, COUNT(words))) return true;
+    }
+    return false;
+}
+
 static bool is_known_name(const char *path) {
     static const char *const names[] = {
         "Makefile",        "GNUmakefile", "Dockerfile",   "Gemfile",     "Rakefile",

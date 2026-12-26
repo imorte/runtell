@@ -113,6 +113,16 @@ rt_status rt_writer_event(rt_writer *w, const rt_event *e, rt_error *err) {
     return finish_line(w, err);
 }
 
+rt_status rt_writer_content(rt_writer *w, const rt_content *content, rt_error *err) {
+    fputs("{\"type\":\"content\"", w->out);
+    put_string(w->out, "path", content->path);
+    fprintf(w->out, ",\"size\":%" PRIu64, content->size);
+    put_string(w->out, "hash", content->hash);
+    putc('}', w->out);
+    w->events++;
+    return finish_line(w, err);
+}
+
 rt_status rt_writer_end(rt_writer *w, int64_t code, const char *signal, rt_error *err) {
     fprintf(w->out, "{\"type\":\"end\",\"events\":%" PRIu64 ",\"code\":%" PRId64, w->events, code);
     put_string(w->out, "signal", signal);
@@ -130,6 +140,7 @@ typedef struct reader {
     rt_record *record;
     rt_arena arena;
     size_t capacity;
+    size_t content_capacity;
     size_t line;
     bool has_header;
     bool has_end;
@@ -230,6 +241,34 @@ static void known_name(const char *name, bool found, bool *known) {
     if (name && !found) *known = false;
 }
 
+/* `list` has room for one more afterwards. */
+static bool reserve(void **list, size_t count, size_t *capacity, size_t size) {
+    if (count < *capacity) return true;
+    size_t bigger = *capacity ? *capacity * 2 : 256;
+    void *new_list = bigger <= SIZE_MAX / size ? realloc(*list, bigger * size) : NULL;
+    if (!new_list) return false;
+    *list = new_list;
+    *capacity = bigger;
+    return true;
+}
+
+static rt_status read_content(reader *r) {
+    rt_record *record = r->record;
+    rt_content content;
+    content.path = string_field(r, "path", true);
+    content.size = (uint64_t)int_field(r, "size", true, 0, INT64_MAX);
+    content.hash = string_field(r, "hash", false);
+    rt_status status = check_fields(r);
+    if (status != RT_OK) return status;
+    void *list = record->contents;
+    if (!reserve(&list, record->content_count, &r->content_capacity, sizeof content)) {
+        return rt_fail(r->err, RT_ERR_NOMEM, r->line, "%s", rt_json_no_memory);
+    }
+    record->contents = list;
+    record->contents[record->content_count++] = content;
+    return RT_OK;
+}
+
 static rt_status read_event(reader *r, const char *type_name) {
     rt_event e;
     bool known = true;
@@ -294,16 +333,11 @@ static rt_status read_event(reader *r, const char *type_name) {
         r->record->skipped++;
         return RT_OK;
     }
-    if (r->record->count == r->capacity) {
-        size_t bigger = r->capacity ? r->capacity * 2 : 256;
-        rt_event *events = NULL;
-        if (bigger <= SIZE_MAX / sizeof *events) {
-            events = realloc(r->record->events, bigger * sizeof *events);
-        }
-        if (!events) return rt_fail(r->err, RT_ERR_NOMEM, r->line, "%s", rt_json_no_memory);
-        r->record->events = events;
-        r->capacity = bigger;
+    void *events = r->record->events;
+    if (!reserve(&events, r->record->count, &r->capacity, sizeof e)) {
+        return rt_fail(r->err, RT_ERR_NOMEM, r->line, "%s", rt_json_no_memory);
     }
+    r->record->events = events;
     r->record->events[r->record->count++] = e;
     return RT_OK;
 }
@@ -313,7 +347,8 @@ static rt_status read_end(reader *r) {
     int64_t events = int_field(r, "events", true, 0, INT64_MAX);
     record->code = int_field(r, "code", true, INT64_MIN, INT64_MAX);
     record->signal = string_field(r, "signal", false);
-    record->complete = (uint64_t)events == (uint64_t)record->count + record->skipped;
+    record->complete = (uint64_t)events ==
+                       (uint64_t)record->count + record->content_count + record->skipped;
     r->has_end = true;
     return check_fields(r);
 }
@@ -336,6 +371,7 @@ static rt_status read_line(reader *r, const char *text, size_t length) {
     }
     if (is_header) return read_header(r);
     if (strcmp(type, "end") == 0) return read_end(r);
+    if (strcmp(type, "content") == 0) return read_content(r);
     return read_event(r, type);
 }
 
@@ -428,5 +464,6 @@ void rt_record_free(rt_record *record) {
     rt_arena arena = {record->memory};
     rt_arena_free(&arena);
     free(record->events);
+    free(record->contents);
     memset(record, 0, sizeof *record);
 }

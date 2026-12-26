@@ -2,6 +2,8 @@
 
 #include "secrets.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -275,6 +277,60 @@ static void add_event(rt_cleaner *c, const rt_event *e) {
     record->events[record->count++] = *e;
 }
 
+static void keep_file(rt_cleaner *c, const char *path, const char *raw, rt_content_use use) {
+    if (!c->keeps_files || c->failed || !path || !raw) return;
+    if (!rt_content_files_add(&c->files, &c->arena, path, raw, use)) c->failed = true;
+}
+
+static void keep_files(rt_cleaner *c, const rt_event *e, const rt_event *raw) {
+    if (e->type == RT_EVENT_PROCESS) {
+        keep_file(c, e->u.process.path, raw->u.process.path, RT_CONTENT_RUN);
+        keep_file(c, e->u.process.script, raw->u.process.script, RT_CONTENT_RUN);
+    }
+    if (e->type != RT_EVENT_FILE || e->u.file.result != RT_RESULT_OK) return;
+    switch (e->u.file.op) {
+    case RT_FILE_READ:
+        keep_file(c, e->u.file.path, raw->u.file.path, RT_CONTENT_READ);
+        break;
+    case RT_FILE_LOAD:
+        keep_file(c, e->u.file.path, raw->u.file.path, RT_CONTENT_RUN);
+        break;
+    case RT_FILE_WRITE:
+    case RT_FILE_DELETE:
+    case RT_FILE_RENAME:
+        keep_file(c, e->u.file.path, raw->u.file.path, RT_CONTENT_CHANGED);
+        keep_file(c, e->u.file.to, raw->u.file.to, RT_CONTENT_CHANGED);
+        break;
+    case RT_FILE_LIST:
+    case RT_FILE_PROBE:
+    case RT_FILE_MKDIR:
+        break;
+    }
+}
+
+void rt_cleaner_keep_files(rt_cleaner *c) {
+    c->keeps_files = true;
+}
+
+void rt_cleaner_add_content(rt_cleaner *c, const char *path, uint64_t size,
+                            const uint64_t *hash) {
+    rt_record *record = c->record;
+    char digits[17];
+    if (c->failed) return;
+    /* As many as there are files is always enough. */
+    if (!record->contents) record->contents = malloc(c->files.count * sizeof *record->contents);
+    if (!record->contents) {
+        c->failed = true;
+        return;
+    }
+    rt_content content = {path, size, NULL};
+    if (hash) {
+        snprintf(digits, sizeof digits, "%016" PRIx64, *hash);
+        content.hash = keep(c, digits);
+    }
+    if (!c->failed) record->contents[record->content_count++] = content;
+}
+
 static void on_event(void *context, const rt_event *raw) {
     rt_cleaner *c = context;
     rt_event e = *raw;
@@ -318,6 +374,7 @@ static void on_event(void *context, const rt_event *raw) {
     if (e.type != RT_EVENT_PROCESS && e.type != RT_EVENT_EXIT) {
         e.proc = process_of(c, raw->proc, false)->number;
     }
+    keep_files(c, &e, raw);
     if (!c->failed) add_event(c, &e);
 }
 
@@ -328,6 +385,7 @@ static void free_helpers(rt_cleaner *c) {
     free(c->strings);
     free(c->numbers);
     rt_map_free(&c->processes);
+    rt_content_files_free(&c->files);
     rt_text_free(&c->scratch);
     c->record->memory = c->arena.head;
 }

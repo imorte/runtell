@@ -6,6 +6,7 @@
 #define RUNTELL_CLEAN_H
 
 #include "arena.h"
+#include "contents.h"
 #include "map.h"
 #include "paths.h"
 #include "text.h"
@@ -26,6 +27,8 @@ typedef struct rt_cleaner {
     struct rt_string_set *strings;
     const char *session_dir;
     const char *library_dir;
+    bool keeps_files;
+    rt_content_files files;
     bool failed;
 } rt_cleaner;
 
@@ -38,6 +41,15 @@ typedef struct rt_cleaner {
 rt_status rt_cleaner_begin(rt_cleaner *c, rt_record *out, const rt_header *header,
                            const rt_paths *paths, const char *session_dir,
                            const char *library_dir, rt_error *err);
+
+/*
+ * From now on `files` collects what programs read and run, with the real paths. They live until
+ * rt_cleaner_end.
+ */
+void rt_cleaner_keep_files(rt_cleaner *c);
+
+/* What one of them was like. `hash` is NULL if it is not known or not to be recorded. */
+void rt_cleaner_add_content(rt_cleaner *c, const char *path, uint64_t size, const uint64_t *hash);
 
 /* Pass this to rt_observer.run. */
 rt_sink rt_cleaner_sink(rt_cleaner *c);

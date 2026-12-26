@@ -24,6 +24,13 @@ typedef struct rt_header {
     const char *const *argv; /* NULL-terminated, at least one element */
 } rt_header;
 
+/* What a file was like that programs have read or run, right after the command had ended. */
+typedef struct rt_content {
+    const char *path; /* as in the events */
+    uint64_t size;
+    const char *hash; /* 16 hexadecimal digits, or NULL: it can hold secrets */
+} rt_content;
+
 /* ---- Writing ---- */
 
 typedef struct rt_writer {
@@ -34,6 +41,9 @@ typedef struct rt_writer {
 /* `out` must be open in binary mode and stays owned by the caller. */
 rt_status rt_writer_begin(rt_writer *w, FILE *out, const rt_header *header, rt_error *err);
 rt_status rt_writer_event(rt_writer *w, const rt_event *event, rt_error *err);
+
+/* After the last event. */
+rt_status rt_writer_content(rt_writer *w, const rt_content *content, rt_error *err);
 
 /* Without this last line the record counts as cut short. Flushes `out`. */
 rt_status rt_writer_end(rt_writer *w, int64_t code, const char *signal, rt_error *err);
@@ -46,6 +56,9 @@ typedef struct rt_record {
     rt_header header;
     rt_event *events;
     size_t count;
+
+    rt_content *contents;
+    size_t content_count;
 
     /* Events of a type or kind this version does not know. They were left out. */
     size_t skipped;

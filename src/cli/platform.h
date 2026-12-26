@@ -2,6 +2,7 @@
 #ifndef RUNTELL_PLATFORM_H
 #define RUNTELL_PLATFORM_H
 
+#include "contents.h"
 #include "paths.h"
 
 #include "runtell/error.h"
@@ -61,6 +62,12 @@ rt_status rt_session_create(rt_session *session, rt_error *err);
 
 /* Deletes everything and frees the strings. Returns false if something is left. */
 bool rt_session_remove(rt_session *session);
+
+/*
+ * The size of a file, and a fingerprint of what is in it unless `hash` is NULL, see
+ * rt_content_fingerprint. False if it is not an ordinary file or cannot be read. Never waits.
+ */
+bool rt_measure_file(const char *path, bool whole, uint64_t *size, uint64_t *hash);
 
 /*
  * The command has ended. From now on a closed pipe or a file size limit must not kill us:

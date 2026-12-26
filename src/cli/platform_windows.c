@@ -413,6 +413,31 @@ bool rt_session_remove(rt_session *session) {
 
 static const char cannot_write[] = "cannot write the record";
 
+static bool read_at(void *file, uint64_t at, void *buffer, size_t size) {
+    OVERLAPPED place;
+    DWORD n;
+    memset(&place, 0, sizeof place);
+    place.Offset = (DWORD)at;
+    place.OffsetHigh = (DWORD)(at >> 32);
+    return ReadFile(file, buffer, (DWORD)size, &n, &place) && n == size;
+}
+
+bool rt_measure_file(const char *path, bool whole, uint64_t *size, uint64_t *hash) {
+    LARGE_INTEGER length;
+    wchar_t *wide = to_wide(path);
+    if (!wide) return false;
+    HANDLE file = CreateFileW(wide, GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(wide);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    bool ok = GetFileType(file) == FILE_TYPE_DISK && GetFileSizeEx(file, &length);
+    if (ok) *size = (uint64_t)length.QuadPart;
+    if (ok && hash) ok = rt_content_fingerprint(read_at, file, *size, whole, hash);
+    CloseHandle(file);
+    return ok;
+}
+
 void rt_survive_write_errors(void) {
 }
 
