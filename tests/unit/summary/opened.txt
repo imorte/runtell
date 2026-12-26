@@ -14,4 +14,6 @@ Opened for writing, maybe changed
   ./x.db
 Other files read
   ./moved.db
+Not seen
+  The network and environment variables: Runtell does not watch this here yet
 Left out (--all shows everything): 1 cache file maybe changed

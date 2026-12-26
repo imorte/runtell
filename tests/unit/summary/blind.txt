@@ -16,4 +16,5 @@ Not seen
   The system does not allow watching: /bin/cp (x2), /bin/mkdir, /usr/bin/touch, /usr/bin/make
   Events were lost on the way from: /opt/node/bin/node (programs it started)
   Still running, so what it does from now on is unknown: /opt/node/bin/node
+  The network and environment variables: Runtell does not watch this here yet
 Left out (--all shows everything): 2 harmless programs not watched

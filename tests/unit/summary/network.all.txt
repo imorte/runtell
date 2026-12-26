@@ -1,0 +1,39 @@
+runtell: ./deploy.sh --fast
+recorded 2026-12-26T09:00:00Z on linux arm64 with Runtell 0.2.0
+exit code 1 after 6 ms, 2 processes
+Changed
+  nothing
+Network
+  already in use port 8080 of ::
+  no way to      api.example.com:443  [2001:db8::7]
+  no such host   db.internal
+  lookup failed  cache.internal  (no name server answered)
+  refused by     [::1]:5432
+  no answer from 192.0.2.9:6379
+  not allowed    192.0.2.11:80
+  no such socket $TMP/agent.sock
+  no such socket /var/run/nscd/socket
+  failed         an unknown address
+  looked up      api.example.com
+  sent to        192.0.2.53:53
+  connected to   api.example.com:443  [203.0.113.7]  (2 times)
+  sent to        api.example.com:443  [203.0.113.7]
+  looked up      unused.example.com
+  tried          192.0.2.10:80  (nobody asked for the outcome)
+  connected to   /var/run/docker.sock
+  connected to   @/tmp/.X11-unix/X0
+  sent to        192.0.2.8:8125
+  listened on    port 3000 of 0.0.0.0
+  listened on    127.0.0.1:9229
+  listened on    127.0.0.1:5000 (udp)
+Environment variables
+  set            API_TOKEN, NODE_EXTRA_CA_CERTS, HOME, LANG=C, RETRIES
+  not set        NODE_OPTIONS, TZ, DATABASE_URL, RETRIES
+  All that /bin/sh ./deploy.sh --fast was started with:
+                 API_TOKEN, CI=, HOME, LANG=C, NODE_ENV=production, PATH
+  /usr/bin/env node ./bin/tool up was started with others:
+    added        NODE_ENV=test, RETRIES
+    not there    NODE_ENV=production
+Programs started
+  /bin/sh ./deploy.sh --fast  [/usr/bin/dash]  -> exit code 1
+    /usr/bin/env node ./bin/tool up  [/usr/bin/env]  then  node ./bin/tool up  [/usr/bin/node]  -> exit code 1

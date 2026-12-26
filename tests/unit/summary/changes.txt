@@ -22,4 +22,6 @@ Changed
 Configuration read
   ./old.yaml
   ./package.json
+Not seen
+  The network and environment variables: Runtell does not watch this here yet
 Left out (--all shows everything): 2 system files, 1 cache file read, 1 directory listed, 2 files only checked

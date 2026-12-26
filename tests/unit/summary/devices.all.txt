@@ -8,3 +8,5 @@ Changed
   wrote and deleted again  /dev/shm/lock
 Programs started
   image.sh  [/usr/bin/bash]
+Not seen
+  The network and environment variables: Runtell does not watch this here yet

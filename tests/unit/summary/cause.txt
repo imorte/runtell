@@ -20,4 +20,6 @@ Looked for, but not found
   /etc/demo/app.conf
 Checked for access, but has none
   /opt/app/key
+Not seen
+  The network and environment variables: Runtell does not watch this here yet
 Left out (--all shows everything): 1 system file, 3 places where nothing was found

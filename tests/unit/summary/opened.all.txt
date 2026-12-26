@@ -29,3 +29,5 @@ Other files read
   ./moved.db
   $TMP/t1
   ~/.cache/x.db
+Not seen
+  The network and environment variables: Runtell does not watch this here yet

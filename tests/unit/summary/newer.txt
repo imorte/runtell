@@ -5,3 +5,5 @@ Changed
   nothing that could be seen
 Other files read
   ./a
+Not seen
+  The network and environment variables: Runtell does not watch this here yet

@@ -32,4 +32,5 @@ Not seen
     /bin/\x1b[2J: its files
   Events were lost on the way from:
     an unknown program: programs it started
+  The network and environment variables: Runtell does not watch this here yet
   How 3 processes started

@@ -5,3 +5,5 @@ Changed
   changed  /proc/sys/vm/swappiness
   wrote    /dev/shm/image
   wrote and deleted again: 1 temporary file
+Not seen
+  The network and environment variables: Runtell does not watch this here yet

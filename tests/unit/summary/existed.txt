@@ -10,3 +10,5 @@ Changed
   wrote and deleted again: 3 temporary files
 Opened for writing, maybe changed
   ./kept.db
+Not seen
+  The network and environment variables: Runtell does not watch this here yet

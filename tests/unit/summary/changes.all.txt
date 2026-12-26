@@ -45,3 +45,5 @@ Directories listed
 Only checked
   ./dist
   ./src
+Not seen
+  The network and environment variables: Runtell does not watch this here yet

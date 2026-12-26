@@ -18,3 +18,5 @@ Programs started
 Other files read
   ./made.db
   ./kept.db
+Not seen
+  The network and environment variables: Runtell does not watch this here yet

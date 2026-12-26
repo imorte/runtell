@@ -53,6 +53,7 @@ add_library(runtell_core STATIC
   src/core/json.c
   src/core/map.c
   src/core/names.c
+  src/core/network.c
   src/core/paths.c
   src/core/programs.c
   src/core/record.c
@@ -65,7 +66,8 @@ add_library(runtell_core STATIC
   src/core/summary.c
   src/core/text.c
   src/core/tree.c
-  src/core/utf8.c)
+  src/core/utf8.c
+  src/core/variables.c)
 target_link_libraries(runtell_core PUBLIC runtell_options)
 
 # The program looks for the libraries it loads into other programs in

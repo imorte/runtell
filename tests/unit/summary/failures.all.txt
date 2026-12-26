@@ -42,3 +42,5 @@ Libraries loaded
 Only checked
   /usr/bin/git
   ./not-a-link
+Not seen
+  The network and environment variables: Runtell does not watch this here yet

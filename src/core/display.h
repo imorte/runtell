@@ -12,6 +12,12 @@
 /* The project directory becomes `.`. A directory gets a slash at the end. */
 void rt_show_path(rt_text *out, const char *path, bool directory);
 
+/*
+ * Shows a string from a record as it is, but with secrets hidden: a record that somebody sends
+ * can have been made by any program.
+ */
+void rt_show_string(rt_text *out, const char *s);
+
 /* The last name in a path. */
 const char *rt_base_name(const char *path);
 

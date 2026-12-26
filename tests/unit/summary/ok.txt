@@ -3,15 +3,17 @@ exit code 0 after 97 ms, 2 processes
 Changed
   wrote    ~/.npm/_logs/2026-12-25T09_00_00_102Z-debug-0.log
   wrote and deleted again: 1 temporary file
+Network
+  connected to   db.internal:5432
 Configuration read
   ./.env.local
   ./package.json
   ~/.npmrc
+Environment variables
+  set            DATABASE_URL
 Programs started
   node /usr/bin/npm test
     node test.js  (via sh)
 Other files read
   ./test.js
-Left out (--all shows everything): 1 system file
-In the record, but this version cannot show it
-  3 network events, 3 environment lookups
+Left out (--all shows everything): 1 system file, 2 common variables looked up

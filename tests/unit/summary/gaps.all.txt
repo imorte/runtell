@@ -4,6 +4,10 @@ killed by SIGKILL after 20 ms, 3 processes
 Incomplete: Runtell could not see everything that sh and grep did
 Changed
   renamed  ./out.tmp -> ./out.js
+Network
+  listened on    $TMP/build.sock
+Environment variables
+  set            NODE_ENV=production
 Programs started
   /bin/sh ./build.sh --fast  [/bin/sh]
     /usr/bin/grep
@@ -14,7 +18,5 @@ Other files read
   ./имя с "кавычками" 🙂.txt
 Not seen
   The system does not allow watching:
-    /bin/sh: its files
-    /usr/bin/grep: its files, programs it started
-In the record, but this version cannot show it
-  1 network event, 1 environment lookup
+    /bin/sh: its files, its connections, its variables
+    /usr/bin/grep: its files, its connections, programs it started, its variables

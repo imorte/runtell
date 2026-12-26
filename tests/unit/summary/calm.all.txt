@@ -14,3 +14,4 @@ Not seen
   The system does not allow watching:
     /usr/bin/env: its files
     /bin/date: its files, programs it started
+  The network and environment variables: Runtell does not watch this here yet

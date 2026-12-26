@@ -11,3 +11,5 @@ Programs started
       cp a z  [/usr/bin/cp]
     env rm -r z  [/usr/bin/env]  then  rm -r z  [/usr/bin/rm]  -> exit code 1
       helper  [/usr/bin/helper]
+Not seen
+  The network and environment variables: Runtell does not watch this here yet

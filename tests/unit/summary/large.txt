@@ -31,5 +31,6 @@ Not allowed
 Other files read
   ./src/ (300 files)
 Not seen
-  Statically linked, so library calls are invisible: /opt/tool0 (x6, its files), /opt/tool1 (x6, its files) and 48 more programs
+  Statically linked, so library calls are invisible: /opt/tool0 (x6), /opt/tool1 (x6), /opt/tool2 (x6) and 47 more programs
+  The network and environment variables: Runtell does not watch this here yet
 Left out (--all shows everything): 40 system files

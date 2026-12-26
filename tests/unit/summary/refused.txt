@@ -17,4 +17,6 @@ Not allowed
   change   ./only-deleted
 Other files read
   ./later
+Not seen
+  The network and environment variables: Runtell does not watch this here yet
 Left out (--all shows everything): 2 files only checked

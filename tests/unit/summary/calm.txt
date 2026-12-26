@@ -7,4 +7,6 @@ Configuration read
 Programs started
   node /opt/npm run version  (via env)
     date
+Not seen
+  The network and environment variables: Runtell does not watch this here yet
 Left out (--all shows everything): 1 system file, 2 harmless programs not watched

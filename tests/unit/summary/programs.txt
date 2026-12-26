@@ -12,4 +12,5 @@ Programs started
 Other files read
   ./a
 Not seen
+  The network and environment variables: Runtell does not watch this here yet
   How 1 process started

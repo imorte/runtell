@@ -96,14 +96,18 @@ static void look_for_secret(const char *where, const char *form, const rt_text *
 }
 
 /* One event of every type, and every string in it is `form`. */
-static size_t make_events(const char *form, const char *const *argv, rt_event *out) {
+static size_t make_events(const char *form, const char *const *argv, const char *const *list,
+                          const char *const *other_list, rt_event *out) {
     static const rt_file_op ops[] = {RT_FILE_READ, RT_FILE_WRITE,  RT_FILE_LIST,   RT_FILE_PROBE,
                                      RT_FILE_LOAD, RT_FILE_DELETE, RT_FILE_RENAME, RT_FILE_MKDIR};
     size_t n = 0;
     out[n].type = RT_EVENT_PROCESS;
     out[n].u.process.path = form;
+    out[n].u.process.script = form;
+    out[n].u.process.env = list;
     out[n++].u.process.argv = argv;
     out[n].type = RT_EVENT_PROCESS; /* another program in the same process */
+    out[n].u.process.env = other_list;
     out[n++].u.process.path = form;
     for (int result = RT_RESULT_OK; result <= RT_RESULT_ERROR; result++) {
         for (size_t i = 0; i < sizeof ops / sizeof *ops; i++) {
@@ -114,11 +118,18 @@ static size_t make_events(const char *form, const char *const *argv, rt_event *o
             out[n++].u.file.to = ops[i] == RT_FILE_RENAME ? form : NULL;
         }
     }
-    for (int proto = RT_PROTO_TCP; proto <= RT_PROTO_OTHER; proto++) {
-        out[n].type = RT_EVENT_NET;
-        out[n].u.net.proto = (rt_net_proto)proto;
-        out[n].u.net.host = form;
-        out[n++].u.net.addr = form;
+    for (int op = RT_NET_RESOLVE; op <= RT_NET_LISTEN; op++) {
+        for (int proto = RT_PROTO_TCP; proto <= RT_PROTO_OTHER; proto++) {
+            for (int named = 0; named < 2; named++) {
+                out[n].type = RT_EVENT_NET;
+                out[n].u.net.op = (rt_net_op)op;
+                out[n].u.net.proto = (rt_net_proto)proto;
+                out[n].u.net.result = (rt_result)(proto * 2); /* some good, some bad */
+                out[n].u.net.host = named || op == RT_NET_RESOLVE ? form : NULL;
+                out[n].u.net.addrs = op == RT_NET_RESOLVE ? list : NULL;
+                out[n++].u.net.addr = form;
+            }
+        }
     }
     out[n].type = RT_EVENT_ENV;
     out[n].u.env.name = form;
@@ -131,6 +142,7 @@ static size_t make_events(const char *form, const char *const *argv, rt_event *o
         out[n++].u.gap.what = form;
     }
     out[n].type = RT_EVENT_EXIT;
+    out[n].u.exit.signal = form;
     out[n++].u.exit.code = 1;
     for (size_t i = 0; i < n; i++) {
         out[i].proc = 7;
@@ -153,11 +165,13 @@ static void check_summary(const char *where, const char *form, const rt_record *
 }
 
 static void test_events(const char *form, const char *const *argv) {
-    rt_event events[64];
+    const char *const list[] = {form, NULL};
+    const char *const other_list[] = {form, "CI", NULL};
+    rt_event events[96];
     rt_header header = {RT_FORMAT_VERSION, "t", "linux", "arm64", "now", RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV,
                         form, argv};
     memset(events, 0, sizeof events);
-    size_t count = make_events(form, argv, events);
+    size_t count = make_events(form, argv, list, other_list, events);
 
     /* Through the cleaner into a file. */
     rt_cleaner c;

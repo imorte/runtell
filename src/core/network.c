@@ -1,0 +1,307 @@
+#include "network.h"
+
+#include "display.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- Collecting ---- */
+
+static uint64_t hash_text(uint64_t start, const char *s) {
+    return rt_hash(start, s ? s : "", s ? strlen(s) + 1 : 1);
+}
+
+static uint64_t hash_number(uint64_t start, uint64_t number) {
+    return rt_hash(start, &number, sizeof number);
+}
+
+/* The name with which this address was found, by the same process if possible. */
+static const char *name_of(const rt_network *n, const rt_record *record, const rt_event *e) {
+    if (e->u.net.host || !e->u.net.addr || e->u.net.proto == RT_PROTO_UNIX) return e->u.net.host;
+    const size_t *found = rt_map_find(&n->names, hash_text(hash_number(0, e->proc), e->u.net.addr));
+    if (!found) found = rt_map_find(&n->names, hash_text(hash_number(0, 0), e->u.net.addr));
+    return found ? record->events[*found].u.net.host : NULL;
+}
+
+/* The last lookup counts. */
+static bool remember_name(rt_network *n, const rt_event *e, size_t index) {
+    const uint64_t scopes[] = {e->proc, 0};
+    for (size_t i = 0; e->u.net.addrs && e->u.net.addrs[i]; i++) {
+        for (size_t k = 0; k < 2; k++) {
+            uint64_t key = hash_text(hash_number(0, scopes[k]), e->u.net.addrs[i]);
+            size_t *slot = rt_map_add(&n->names, key, index);
+            if (!slot) return false;
+            *slot = index;
+        }
+    }
+    return true;
+}
+
+static uint64_t hash_peer(rt_net_op op, rt_net_proto proto, int port, const char *host,
+                          const char *addr) {
+    uint64_t key = hash_number(hash_number(0, op), (uint64_t)port);
+    if (op != RT_NET_RESOLVE) key = hash_number(key, proto);
+    return hash_text(hash_text(key, host), addr);
+}
+
+static rt_peer *peer_of(rt_network *n, const rt_event *e, const char *host) {
+    bool one_line = host && !n->by_address;
+    uint64_t key = hash_peer(e->u.net.op, e->u.net.proto, e->u.net.port, host,
+                             one_line ? NULL : e->u.net.addr);
+    size_t *slot = rt_map_add(&n->peers, key, n->count);
+    if (!slot) return NULL;
+    if (*slot < n->count) return &n->list[*slot];
+    if (n->count == n->capacity) {
+        size_t bigger = n->capacity ? n->capacity * 2 : 32;
+        rt_peer *list = realloc(n->list, bigger * sizeof *list);
+        if (!list) return NULL;
+        n->list = list;
+        n->capacity = bigger;
+    }
+    rt_peer *peer = &n->list[n->count++];
+    memset(peer, 0, sizeof *peer);
+    peer->op = e->u.net.op;
+    peer->proto = e->u.net.proto;
+    peer->host = host;
+    peer->addr = e->u.net.addr;
+    peer->port = e->u.net.port;
+    return peer;
+}
+
+/* Puts the outcome in the place of the pending event before it. */
+static bool settle(rt_network *n, const rt_event *e, rt_peer *peer) {
+    if (e->u.net.op != RT_NET_CONNECT) return true;
+    uint64_t key = hash_number(hash_number(e->proc, e->u.net.proto), (uint64_t)e->u.net.port);
+    size_t *open = rt_map_add(&n->open, hash_text(key, e->u.net.addr), 0);
+    if (!open) return false;
+    if (e->u.net.result == RT_RESULT_PENDING) {
+        ++*open;
+    } else if (*open) {
+        --*open;
+        if (peer->results[RT_RESULT_PENDING]) peer->results[RT_RESULT_PENDING]--;
+    }
+    return true;
+}
+
+rt_status rt_network_collect(rt_network *n, const rt_record *record, bool by_address,
+                             rt_error *err) {
+    memset(n, 0, sizeof *n);
+    n->by_address = by_address;
+    for (size_t i = 0; i < record->count; i++) {
+        const rt_event *e = &record->events[i];
+        if (e->type != RT_EVENT_NET) continue;
+        const char *host = name_of(n, record, e);
+        rt_peer *peer = peer_of(n, e, host);
+        bool ok = peer != NULL;
+        if (ok) {
+            peer->results[e->u.net.result]++;
+            ok = settle(n, e, peer);
+        }
+        if (ok && e->u.net.op == RT_NET_RESOLVE) ok = remember_name(n, e, i);
+        if (!ok) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+    }
+    /* A name that was used is not worth a line of its own. */
+    for (size_t i = 0; i < n->count; i++) {
+        const rt_peer *peer = &n->list[i];
+        if (peer->op != RT_NET_CONNECT || !peer->host) continue;
+        uint64_t key = hash_peer(RT_NET_RESOLVE, peer->proto, 0, peer->host, NULL);
+        const size_t *name = rt_map_find(&n->peers, key);
+        if (name) n->list[*name].used++;
+    }
+    return RT_OK;
+}
+
+void rt_network_free(rt_network *n) {
+    rt_map_free(&n->peers);
+    rt_map_free(&n->names);
+    rt_map_free(&n->open);
+    free(n->list);
+    memset(n, 0, sizeof *n);
+}
+
+/* ---- Sorting ---- */
+
+typedef enum kind {
+    KIND_CONNECTED,
+    KIND_NO_PORT, /* a server that cannot start: better not to hide it among other failures */
+    KIND_FAILED,
+    KIND_LISTENED,
+    KIND_HIDDEN,
+    KIND_COUNT
+} kind;
+
+static bool starts_with(const char *s, const char *start) {
+    return strncmp(s, start, strlen(start)) == 0;
+}
+
+/* What every program talks to without its author knowing: name lookups, logs, accounts. */
+static bool is_service(const char *path) {
+    static const char *const services[] = {
+        "/var/run/mDNSResponder", "/var/run/syslog",  "/var/run/nscd/",
+        "/run/nscd/",             "/dev/log",         "/run/systemd/",
+        "/var/run/usbmuxd",       "/run/dbus/system", "/var/run/dbus/system",
+        "/private/var/run/mDNS",  "/private/var/run/syslog", "/var/lib/sss/pipes/",
+        "/run/user/",
+    };
+    for (size_t i = 0; path && i < sizeof services / sizeof *services; i++) {
+        if (starts_with(path, services[i])) return true;
+    }
+    return false;
+}
+
+static bool is_name_server(const rt_peer *peer) {
+    return (peer->port == 53 || peer->port == 5353) &&
+           (peer->proto == RT_PROTO_UDP || peer->proto == RT_PROTO_TCP);
+}
+
+/* The best result: a second address that works makes up for the first. */
+static rt_result outcome(const rt_peer *peer) {
+    static const rt_result best_first[] = {
+        RT_RESULT_OK,      RT_RESULT_PENDING, RT_RESULT_REFUSED, RT_RESULT_IN_USE,
+        RT_RESULT_DENIED,  RT_RESULT_TIMEOUT, RT_RESULT_MISSING, RT_RESULT_UNREACHABLE,
+    };
+    for (size_t i = 0; i < sizeof best_first / sizeof *best_first; i++) {
+        if (peer->results[best_first[i]]) return best_first[i];
+    }
+    return RT_RESULT_ERROR;
+}
+
+/* A name with a real connection. Then datagrams to it were only a way to choose an address. */
+static bool has_connection(const rt_network *n, const rt_peer *peer) {
+    if (!peer->host || n->by_address) return false;
+    return rt_map_find(&n->peers, hash_peer(RT_NET_CONNECT, RT_PROTO_TCP, peer->port, peer->host,
+                                            NULL)) != NULL;
+}
+
+static kind kind_of(const rt_network *n, const rt_peer *peer, bool all, rt_network_rest *rest) {
+    rt_result result = outcome(peer);
+    bool ok = result == RT_RESULT_OK;
+    if (peer->op == RT_NET_LISTEN) return ok ? KIND_LISTENED : KIND_NO_PORT;
+    if (all) return ok || result == RT_RESULT_PENDING ? KIND_CONNECTED : KIND_FAILED;
+    if (peer->op == RT_NET_RESOLVE) {
+        if (!ok) return KIND_FAILED;
+        rest->looked_up += !peer->used;
+        return KIND_HIDDEN;
+    }
+    if (is_name_server(peer)) {
+        rest->name_servers++;
+        return KIND_HIDDEN;
+    }
+    if (peer->proto == RT_PROTO_UNIX && is_service(peer->addr)) {
+        rest->services++;
+        return KIND_HIDDEN;
+    }
+    if (peer->proto == RT_PROTO_UDP && has_connection(n, peer)) return KIND_HIDDEN;
+    return ok || result == RT_RESULT_PENDING ? KIND_CONNECTED : KIND_FAILED;
+}
+
+/* ---- Showing ---- */
+
+static const char *verb_of(const rt_peer *peer, rt_result result) {
+    if (peer->op == RT_NET_RESOLVE) {
+        return result == RT_RESULT_OK        ? "looked up"
+               : result == RT_RESULT_MISSING ? "no such host"
+                                             : "lookup failed";
+    }
+    switch (result) {
+    case RT_RESULT_OK:
+        return peer->op == RT_NET_LISTEN      ? "listened on"
+               : peer->proto == RT_PROTO_UDP ? "sent to"
+                                              : "connected to";
+    case RT_RESULT_MISSING: return "no such socket";
+    case RT_RESULT_DENIED: return "not allowed";
+    case RT_RESULT_REFUSED: return "refused by";
+    case RT_RESULT_TIMEOUT: return "no answer from";
+    case RT_RESULT_UNREACHABLE: return "no way to";
+    case RT_RESULT_IN_USE: return "already in use";
+    case RT_RESULT_PENDING: return "tried";
+    default: return peer->op == RT_NET_LISTEN ? "cannot listen" : "failed";
+    }
+}
+
+static void show_port(rt_text *out, const char *place, int port) {
+    bool brackets = strchr(place, ':') != NULL; /* an IPv6 address */
+    if (brackets) rt_text_putc(out, '[');
+    rt_show_string(out, place);
+    if (brackets) rt_text_putc(out, ']');
+    if (port) rt_text_format(out, ":%d", port);
+}
+
+static void show_place(rt_text *out, const rt_peer *peer, bool all) {
+    if (peer->proto == RT_PROTO_UNIX && peer->op != RT_NET_RESOLVE) {
+        if (!peer->addr) rt_text_put(out, "a socket without a name");
+        else if (peer->addr[0] == '@') rt_show_string(out, peer->addr);
+        else rt_show_path(out, peer->addr, false);
+        return;
+    }
+    const char *addr = peer->addr;
+    if (peer->op == RT_NET_LISTEN && addr && peer->port &&
+        (strcmp(addr, "0.0.0.0") == 0 || strcmp(addr, "::") == 0)) {
+        rt_text_format(out, "port %d", peer->port);
+        if (all) rt_text_format(out, " of %s", addr); /* one of the two above */
+        else if (outcome(peer) == RT_RESULT_OK) rt_text_put(out, ", open to other computers");
+        return;
+    }
+    if (peer->host) {
+        show_port(out, peer->host, peer->port);
+        if (all && addr) {
+            rt_text_put(out, "  [");
+            rt_show_string(out, addr);
+            rt_text_putc(out, ']');
+        }
+    } else {
+        show_port(out, addr ? addr : "an unknown address", peer->port);
+    }
+}
+
+static void show_peer(rt_text *out, const rt_peer *peer, bool all) {
+    rt_result result = outcome(peer);
+    size_t times = peer->results[result];
+    rt_text_format(out, "  %-15s", verb_of(peer, result));
+    show_place(out, peer, all);
+    if (peer->proto == RT_PROTO_UDP && peer->op == RT_NET_LISTEN) rt_text_put(out, " (udp)");
+    if (result == RT_RESULT_PENDING) rt_text_put(out, "  (nobody asked for the outcome)");
+    if (result == RT_RESULT_UNREACHABLE && peer->op == RT_NET_RESOLVE) {
+        rt_text_put(out, "  (no name server answered)");
+    }
+    if (times > 1) rt_text_format(out, "  (%zu times)", times);
+    rt_text_putc(out, '\n');
+}
+
+static const char *const more[KIND_COUNT] = {"more", "more that failed", "more that failed",
+                                             "more to listen on", ""};
+
+static void show_kind(const rt_network *n, const unsigned char *kinds, kind wanted, rt_text *out,
+                      size_t lines) {
+    size_t total = 0, shown = 0;
+    bool all = lines == RT_NO_LIMIT;
+    for (size_t i = 0; i < n->count; i++) total += kinds[i] == wanted;
+    /* "and 1 more" is as long as what it hides. */
+    size_t limit = total > lines ? lines - 1 : total;
+    for (size_t i = 0; i < n->count && shown < limit; i++) {
+        if (kinds[i] != wanted) continue;
+        show_peer(out, &n->list[i], all);
+        shown++;
+    }
+    if (shown < total) rt_text_format(out, "  and %zu %s\n", total - shown, more[wanted]);
+}
+
+void rt_network_show(const rt_network *n, rt_text *out, bool failed, size_t lines,
+                     rt_network_rest *rest) {
+    static const kind calm[] = {KIND_CONNECTED, KIND_LISTENED, KIND_NO_PORT, KIND_FAILED};
+    static const kind worried[] = {KIND_NO_PORT, KIND_FAILED, KIND_CONNECTED, KIND_LISTENED};
+    memset(rest, 0, sizeof *rest);
+    if (!n->count) return;
+    unsigned char *kinds = malloc(n->count);
+    if (!kinds) {
+        out->failed = true;
+        return;
+    }
+    for (size_t i = 0; i < n->count; i++) {
+        kinds[i] = (unsigned char)kind_of(n, &n->list[i], lines == RT_NO_LIMIT, rest);
+    }
+    for (size_t i = 0; i < sizeof calm / sizeof *calm; i++) {
+        show_kind(n, kinds, failed ? worried[i] : calm[i], out, lines);
+    }
+    free(kinds);
+}

@@ -31,6 +31,14 @@ void rt_show_path(rt_text *out, const char *raw, bool directory) {
     rt_text_free(&masked);
 }
 
+void rt_show_string(rt_text *out, const char *s) {
+    rt_text masked = {0};
+    rt_mask_string(s, &masked);
+    rt_text_escape(out, rt_text_string(&masked), masked.length);
+    if (masked.failed) out->failed = true;
+    rt_text_free(&masked);
+}
+
 const char *rt_base_name(const char *path) {
     const char *name = path;
     for (; *path; path++) {
@@ -120,7 +128,7 @@ void rt_show_duration(rt_text *out, uint64_t us) {
 void rt_show_exit(rt_text *out, int64_t code, const char *signal) {
     if (signal) {
         rt_text_put(out, "killed by ");
-        rt_text_escape(out, signal, strlen(signal));
+        rt_show_string(out, signal);
     } else if (code > 0xFFFF && code <= 0xFFFFFFFF) {
         /* Crashes on Windows are codes such as 0xC0000005. */
         rt_text_format(out, "exit code 0x%" PRIX64, (uint64_t)code);

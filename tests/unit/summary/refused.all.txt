@@ -26,3 +26,5 @@ Other files read
   ./later
 Only checked
   ./secret
+Not seen
+  The network and environment variables: Runtell does not watch this here yet

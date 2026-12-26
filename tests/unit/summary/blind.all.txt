@@ -25,3 +25,4 @@ Not seen
     /opt/node/bin/node: programs it started
   Still running, so what it does from now on is unknown:
     /opt/node/bin/node: its files, programs it started
+  The network and environment variables: Runtell does not watch this here yet

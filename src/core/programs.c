@@ -147,9 +147,25 @@ const char *rt_programs_path(const rt_programs *p, uint64_t process) {
 
 /* ---- Showing ---- */
 
+/* Where in the arguments of an interpreter the script begins, or NULL. */
+static const char *const *find_script(const char *script, const char *const *argv) {
+    for (size_t i = 1; script && argv && argv[0] && argv[i]; i++) {
+        if (strcmp(rt_base_name(argv[i]), rt_base_name(script)) == 0) return argv + i;
+    }
+    return NULL;
+}
+
+/* What the user has typed or would type: for a script not the shell that runs it. */
+static const char *const *arguments_of(const rt_event *e) {
+    const char *const *argv = e->u.process.argv;
+    const char *const *script = find_script(e->u.process.script, argv);
+    return script ? script : argv;
+}
+
 /* The name the user knows it by: `sh`, even if that is a link to dash. */
 static const char *path_of(const rt_event *e) {
-    const char *const *argv = e->u.process.argv;
+    const char *const *argv = arguments_of(e);
+    if (e->u.process.script && argv == e->u.process.argv) return e->u.process.script;
     return argv && argv[0] && argv[0][0] ? argv[0] : e->u.process.path;
 }
 
@@ -189,10 +205,12 @@ static void show_process(rt_text *out, const rt_process *process, bool all) {
         }
         if (!process->first) rt_text_put(out, "(a program whose start was not seen)");
     } else {
-        show_name(out, process->last->event, process->last->event->u.process.argv);
-        if (process->first != process->last) {
+        const rt_event *first = process->first->event, *last = process->last->event;
+        show_name(out, last, arguments_of(last));
+        /* `#!/usr/bin/env node`: that the script came by way of `env` is no news. */
+        if (first != last && !find_script(first->u.process.script, last->u.process.argv)) {
             rt_text_put(out, "  (via ");
-            show_name(out, process->first->event, NULL);
+            show_name(out, first, NULL);
             rt_text_putc(out, ')');
         }
     }
@@ -335,7 +353,7 @@ static void show_groups(rt_text *out, const group *first, leftover *rest) {
                 show_process(out, it->process, false);
             } else {
                 const rt_event *e = it->process->last->event;
-                show_name(out, e, it->identical ? e->u.process.argv : NULL);
+                show_name(out, e, it->identical ? arguments_of(e) : NULL);
                 rt_text_format(out, "  x%zu%s", it->count, it->failed ? "  -> failed" : "");
             }
             rt_text_putc(out, '\n');
