@@ -274,12 +274,27 @@ static int no_files(void) {
     check(bind(socket(AF_UNIX, SOCK_DGRAM, 0), (void *)&address, sizeof address) == 0, "bind");
     struct sockaddr_storage other = {.ss_family = AF_INET};
     check(bind(socket(AF_INET, SOCK_STREAM, 0), (void *)&other, sizeof other) == 0, "bind");
+    /* Not files, or files without a name. */
+    check(socketpair(AF_UNIX, SOCK_STREAM, 0, s) == 0 && fchmod(s[0], 0600) == 0, "fchmod");
+    check(fchmod(999, 0600) < 0, "fchmod nothing");
+    int fd = open(".", O_TMPFILE | O_RDWR, 0644);
+    check(fd >= 0 && fchmod(fd, 0600) == 0, "open without a name");
+    fd = open("gone", O_RDWR | O_CREAT, 0644);
+    check(fd >= 0 && unlink("gone") == 0 && fchmod(fd, 0600) == 0 && futimens(fd, NULL) == 0,
+          "change what is gone");
+    check(syscall(SYS_fchownat, fd, "", -1, -1, 0) < 0 && errno == ENOENT, "fchownat");
     /* The name of a socket may be cut off without a NUL. */
     memset(address.sun_path, 's', sizeof address.sun_path);
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
     check(bind(fd, (void *)&address, family_only + 6) == 0, "bind");
     fd = socket(AF_UNIX, SOCK_STREAM, 0);
     check(bind(fd, (void *)&address, family_only + 6) < 0 && errno == EADDRINUSE, "bind again");
+    /* It still has a name, but not the one it was opened by. */
+    fd = open("first", O_RDWR | O_CREAT, 0644);
+    check(fd >= 0 && link("first", "second") == 0 && unlink("first") == 0, "link");
+    check(fchmod(fd, 0600) == 0, "fchmod");
+    /* Its own directory. */
+    check(syscall(SYS_fchownat, AT_FDCWD, "", -1, -1, AT_EMPTY_PATH) == 0, "fchownat");
     return 0;
 }
 

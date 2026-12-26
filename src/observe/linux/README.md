@@ -40,8 +40,8 @@ program has ended, even if Runtell is killed.
   `/bin/sh`. For a script it is the interpreter, and `argv` contains the script.
 - A process that was forked is reported when it does something itself. Usually it starts
   another program right away, and only that one is reported.
-- Opening a directory is `list`. Changing a file by its path (`chmod`, `chown`,
-  `utimensat`, extended attributes) is `write`, and so is a new link or a socket with a path.
+- Opening a directory is `list`. Changing the rights, owner, times or attributes of a file
+  is `write`, by its path or through a descriptor. So is a new link or a socket with a path.
 - `existed` is looked up right before the call, unless its result tells it anyway. It is
   about the path itself: a link that leads nowhere is there. Left open if we may not look,
   or if the path leads each process to its own files, like `/dev/fd/3`.
@@ -49,8 +49,8 @@ program has ended, even if Runtell is killed.
   there. A file without a name (`O_TMPFILE`) is a `probe` of its directory, and a `write`
   once it gets a name.
 - `chdir` is reported only if it fails. A failed attempt to start a program is a `probe`.
-- Changes through a descriptor that is already open are not reported again. Mounting is
-  not reported.
+- Writing to a file that is already open is not reported again. Mounting and the flags that
+  `chattr` sets are not reported.
 - A thread can be killed in the middle of a call. What the call has done is still reported.
 - `argv` is cut after 1 MiB.
 
@@ -67,7 +67,7 @@ and returns. They keep running, with the tracer in the background.
 | `arch` | A 32-bit program. Its files are not seen, the programs it starts are |
 | `protected` | A program with special rights, see below, or one whose memory may not be read |
 | `running` | The process outlived the command |
-| `dropped` | Memory ran out; a path is longer than the system can tell (4096 bytes); a program with its own root or mounts used a file that is not the same one for us; or a thread was killed and we cannot know what became of its last call |
+| `dropped` | Memory ran out; a path is longer than the system can tell (4096 bytes); a program with its own root or mounts used a file that is not the same one for us; a thread was killed and we cannot know what became of its last call; or a file was changed whose name is no longer known |
 
 ## What is different for the command
 

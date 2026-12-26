@@ -445,8 +445,18 @@ static void test_existed(void) {
 
 static void test_no_files(void) {
     play("no-files", "1 start actor by 0: actor no-files @\n"
+                     "1 probe ok @\n"
+                     "1 write ok @/gone new\n"
+                     "1 read ok @/gone\n"
+                     "1 delete ok @/gone\n"
                      "1 write ok @/ssssss new\n"
                      "1 write error @/ssssss\n"
+                     "1 write ok @/first new\n"
+                     "1 read ok @/first\n"
+                     "1 write ok @/second new\n"
+                     "1 delete ok @/first\n"
+                     "1 gap dropped files actor\n"
+                     "1 write ok @ old\n"
                      "1 exit 0\n");
 }
 

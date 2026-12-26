@@ -34,6 +34,7 @@
 
 #define PATH(name, kind, path) {SYS_##name, RT_CALL_##kind, -1, path, -1, -1, -1}
 #define AT(name, kind, dir, path) {SYS_##name, RT_CALL_##kind, dir, path, -1, -1, -1}
+#define FD(name, kind) {SYS_##name, RT_CALL_##kind, 0, -1, -1, -1, -1}
 #define OTHER(name, kind) {SYS_##name, RT_CALL_##kind, -1, -1, -1, -1, -1}
 
 static const rt_call calls[] = {
@@ -74,6 +75,10 @@ static const rt_call calls[] = {
     AT(setxattrat, CHANGE, 0, 1),
     AT(removexattrat, CHANGE, 0, 1),
     AT(file_setattr, CHANGE, 0, 1),
+    FD(fchmod, CHANGE),
+    FD(fchown, CHANGE),
+    FD(fsetxattr, CHANGE),
+    FD(fremovexattr, CHANGE),
     AT(mkdirat, MKDIR, 0, 1),
     AT(unlinkat, DELETE, 0, 1),
     PATH(chroot, CHROOT, 0),

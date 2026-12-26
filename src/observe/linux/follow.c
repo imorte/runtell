@@ -136,8 +136,7 @@ static void report_hidden(rt_tracer *t, rt_process *process, int error) {
 
 /*
  * Returns the absolute path, or NULL if there is none to report. An empty path means the
- * descriptor itself, which the program has opened before. If `look` is set,
- * `task->existed` tells whether something is there.
+ * descriptor itself. If `look` is set, `task->existed` tells whether something is there.
  */
 static char *absolute_path(rt_task *task, const char *path, int dir, bool below_dir, bool look) {
     char base[RT_LINK_SIZE] = "", descriptor[24];
@@ -190,10 +189,8 @@ static char *socket_path(rt_task *task, uint64_t address, unsigned size) {
     return absolute_path(task, path, AT_FDCWD, false, false);
 }
 
-/* The file behind a descriptor. False if there is none to report. */
-static bool descriptor_path(rt_tracer *t, rt_task *task, int fd, char *path) {
-    char name[24];
-    snprintf(name, sizeof name, "fd/%d", fd);
+/* The file behind a descriptor, `name` in /proc. False if there is none to report. */
+static bool descriptor_path(rt_tracer *t, rt_task *task, const char *name, char *path) {
     if (!rt_remote_link(task->tid, name, path)) {
         report_hidden(t, task->process, errno);
         return false;
@@ -204,6 +201,26 @@ static bool descriptor_path(rt_tracer *t, rt_task *task, int fd, char *path) {
         return false;
     }
     return true;
+}
+
+/*
+ * Something was changed through a descriptor: rights, owner, times or attributes. The path
+ * that the system tells may be of the past.
+ */
+static void change_descriptor(rt_tracer *t, rt_task *task, rt_result result) {
+    char path[RT_LINK_SIZE], name[24] = "cwd";
+    struct stat named, st;
+    if (task->fd != AT_FDCWD) snprintf(name, sizeof name, "fd/%d", task->fd);
+    if (!descriptor_path(t, task, name, path)) return;
+    int error = lstat(path, &named) == 0 ? 0 : errno;
+    bool known = rt_remote_stat(task->tid, name, &st);
+    if (known && (error == ENOENT ||
+                  (!error && (named.st_dev != st.st_dev || named.st_ino != st.st_ino)))) {
+        /* Without any name nobody will see the change. */
+        if (st.st_nlink > 0) report_hidden(t, task->process, EXDEV);
+        return;
+    }
+    change(t, task->process, RT_FILE_WRITE, result, path, NULL, RT_EXISTED_YES);
 }
 
 /* ---- Files opened for reading ---- */
@@ -237,8 +254,9 @@ static void mapped(rt_tracer *t, rt_task *task, rt_result result) {
         o->loaded = true;
         return;
     }
-    char path[RT_LINK_SIZE];
-    if (!descriptor_path(t, task, task->fd, path)) return;
+    char path[RT_LINK_SIZE], name[24];
+    snprintf(name, sizeof name, "fd/%d", task->fd);
+    if (!descriptor_path(t, task, name, path)) return;
     file(t, process, RT_FILE_LOAD, result, path);
     remember(process, task->fd, 0, true);
 }
@@ -327,6 +345,10 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
     task->call = call;
     if (call->kind == RT_CALL_EXEC) return true; /* if it works, the program will be known */
     report_hidden(t, process, task->hidden);
+    if (call->kind == RT_CALL_CHANGE && call->dir >= 0 && !task->path && !task->hidden) {
+        task->fd = dir;
+        return true;
+    }
     return call->path < 0 || task->path || task->to;
 }
 
@@ -362,15 +384,15 @@ static void opened(rt_tracer *t, rt_task *task, int64_t value) {
     rt_result result = to_result(value);
     int fd = value >= 0 ? (int)value : -1;
     int flags = (int)task->flags;
-    char found[RT_LINK_SIZE];
+    char found[RT_LINK_SIZE], name[24];
     const char *path = task->path;
     rt_existed existed = task->existed;
     if (!(flags & O_CREAT)) existed = RT_EXISTED_YES;
     else if (flags & O_EXCL) existed = RT_EXISTED_NO;
     if (fd >= 0) forget(process, fd);
-    if (task->call->kind == RT_CALL_OPEN_HANDLE && fd >= 0 &&
-        descriptor_path(t, task, fd, found)) {
-        path = found;
+    if (task->call->kind == RT_CALL_OPEN_HANDLE && fd >= 0) {
+        snprintf(name, sizeof name, "fd/%d", fd);
+        if (descriptor_path(t, task, name, found)) path = found;
     }
     /*
      * O_TMPFILE makes a file without a name in this directory. Nobody else can see it,
@@ -430,7 +452,12 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         change(t, process, RT_FILE_WRITE, result, task->path, NULL, RT_EXISTED_NO);
         break;
     case RT_CALL_CHANGE:
-        change(t, process, RT_FILE_WRITE, result, task->path, NULL, RT_EXISTED_YES);
+        if (task->path) {
+            change(t, process, RT_FILE_WRITE, result, task->path, NULL, RT_EXISTED_YES);
+        } else if (value != -ENOENT && value != -EFAULT && value != -EBADF) {
+            /* Those three mean that there was neither a path nor a usable descriptor. */
+            change_descriptor(t, task, result);
+        }
         break;
     case RT_CALL_MKDIR:
         file(t, process, RT_FILE_MKDIR, result, task->path);
