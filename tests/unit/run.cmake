@@ -266,4 +266,4 @@ shell(5 "cat pipe > f8 & \"$1\" -o pipe sh -c 'sleep 6 > e 2>&1 & exit 5' 2> e; 
 # Nobody reads: our problem, not the command's.
 shell(5 "{ \"$1\" -o /dev/stdout \"$2\" wait-for-reader 5; echo $? > code; } 2> e | true; exit $(cat code)")
 file(READ ${DIRECTORY}/work/e err)
-expect_err("\nruntell: /dev/stdout: cannot write this file: ")
+expect_err("\nruntell: /dev/stdout: cannot write the record: ")
