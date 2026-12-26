@@ -688,7 +688,7 @@ static void show_rest(summary *s) {
     if (!s->options->all && (s->system_files || s->cache_read || s->cache_opened ||
                              s->not_found || s->listed || s->checked || s->harmless ||
                              s->variables || net->name_servers || net->services ||
-                             net->looked_up)) {
+                             net->looked_up || net->to_itself)) {
         rt_text_put(&s->out, s->options->color ? "\x1b[1mLeft out\x1b[0m" : "Left out");
         rt_text_put(&s->out, " (--all shows everything): ");
         add_rest(s, &first, s->system_files, "system file", NULL);
@@ -707,6 +707,8 @@ static void show_rest(summary *s) {
         add_rest(s, &first, net->name_servers, "name server asked", "name servers asked");
         add_rest(s, &first, net->services, "service of the system used",
                  "services of the system used");
+        add_rest(s, &first, net->to_itself, "connection of a program to itself",
+                 "connections of programs to themselves");
         rt_text_putc(&s->out, '\n');
     }
 }

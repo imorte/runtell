@@ -24,12 +24,15 @@ typedef struct rt_peer {
     int port;
     size_t results[RT_RESULT_PENDING + 1]; /* how often; PENDING: still open at the end */
     size_t used;                           /* of a name: connections to its addresses */
+    size_t from_itself; /* of a port: connections that its own process has made to it */
 } rt_peer;
 
 typedef struct rt_network {
     rt_map peers; /* hash -> index in `list` */
     rt_map names; /* hash of an address -> index of the event that found it */
     rt_map open;  /* hash of a process and an address -> connections with no outcome yet */
+    rt_map own_ports;    /* hash of a process and a port -> index of the listening peer */
+    rt_map shared_ports; /* ports of this computer that others have connected to */
     rt_peer *list; /* in order of appearance */
     size_t count;
     size_t capacity;
@@ -41,6 +44,7 @@ typedef struct rt_network_rest {
     size_t name_servers;
     size_t services; /* sockets of the system, such as the one for its log */
     size_t looked_up;
+    size_t to_itself; /* ports a program has only used to talk to itself */
 } rt_network_rest;
 
 /* Free it even if this fails. With `by_address` addresses of one name are kept apart. */

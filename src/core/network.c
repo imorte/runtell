@@ -83,19 +83,53 @@ static bool settle(rt_network *n, const rt_event *e, rt_peer *peer) {
     return true;
 }
 
+static bool is_loopback(const rt_event *e) {
+    const char *addr = e->u.net.addr;
+    return e->u.net.proto == RT_PROTO_TCP && addr &&
+           (strncmp(addr, "127.", 4) == 0 || strcmp(addr, "::1") == 0);
+}
+
+/*
+ * Python on Windows has no other way to wake itself up than to connect to a port of its own.
+ * Only for ports that the system has chosen: at one that somebody knows there is a server.
+ */
+#define FIRST_CHOSEN_PORT 32768
+
+static uint64_t hash_own_port(const rt_event *e) {
+    return hash_number(hash_number(0, e->proc), (uint64_t)e->u.net.port);
+}
+
+/* Has a program connected to itself? Then it is counted at the port, and that is all. */
+static bool is_to_itself(rt_network *n, const rt_event *e) {
+    if (n->by_address || e->u.net.op != RT_NET_CONNECT || !is_loopback(e)) return false;
+    const size_t *port = rt_map_find(&n->own_ports, hash_own_port(e));
+    if (port) n->list[*port].from_itself++;
+    return port != NULL;
+}
+
+/* Remembers who listens at this port, or that somebody else has connected to it. */
+static bool remember_port(rt_network *n, const rt_event *e, const rt_peer *peer) {
+    if (!is_loopback(e) || e->u.net.port < FIRST_CHOSEN_PORT) return true;
+    if (e->u.net.op == RT_NET_CONNECT) {
+        return rt_map_add(&n->shared_ports, (uint64_t)e->u.net.port, 0) != NULL;
+    }
+    return e->u.net.op != RT_NET_LISTEN || e->u.net.result != RT_RESULT_OK ||
+           rt_map_add(&n->own_ports, hash_own_port(e), (size_t)(peer - n->list)) != NULL;
+}
+
 rt_status rt_network_collect(rt_network *n, const rt_record *record, bool by_address,
                              rt_error *err) {
     memset(n, 0, sizeof *n);
     n->by_address = by_address;
     for (size_t i = 0; i < record->count; i++) {
         const rt_event *e = &record->events[i];
-        if (e->type != RT_EVENT_NET) continue;
+        if (e->type != RT_EVENT_NET || is_to_itself(n, e)) continue;
         const char *host = name_of(n, record, e);
         rt_peer *peer = peer_of(n, e, host);
         bool ok = peer != NULL;
         if (ok) {
             peer->results[e->u.net.result]++;
-            ok = settle(n, e, peer);
+            ok = settle(n, e, peer) && remember_port(n, e, peer);
         }
         if (ok && e->u.net.op == RT_NET_RESOLVE) ok = remember_name(n, e, i);
         if (!ok) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
@@ -115,6 +149,8 @@ void rt_network_free(rt_network *n) {
     rt_map_free(&n->peers);
     rt_map_free(&n->names);
     rt_map_free(&n->open);
+    rt_map_free(&n->own_ports);
+    rt_map_free(&n->shared_ports);
     free(n->list);
     memset(n, 0, sizeof *n);
 }
@@ -176,6 +212,10 @@ static bool has_connection(const rt_network *n, const rt_peer *peer) {
 static kind kind_of(const rt_network *n, const rt_peer *peer, bool all, rt_network_rest *rest) {
     rt_result result = outcome(peer);
     bool ok = result == RT_RESULT_OK;
+    if (peer->from_itself && !rt_map_find(&n->shared_ports, (uint64_t)peer->port)) {
+        rest->to_itself++;
+        return KIND_HIDDEN;
+    }
     if (peer->op == RT_NET_LISTEN) return ok ? KIND_LISTENED : KIND_NO_PORT;
     if (all) return ok || result == RT_RESULT_PENDING ? KIND_CONNECTED : KIND_FAILED;
     if (peer->op == RT_NET_RESOLVE) {

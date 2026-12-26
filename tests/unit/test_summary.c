@@ -341,7 +341,7 @@ int main(int argc, char **argv) {
     static const char *const fixtures[] = {"ok", "fail", "gaps", "newer"};
     static const char *const own[] = {"changes", "opened", "failures", "programs", "hostile",
                                       "existed", "refused",  "cause",    "asked",    "caches",
-                                      "devices", "blind",    "calm",     "takeover", "network"};
+                                      "devices", "blind",    "calm",     "takeover", "network", "copies"};
     if (argc < 3) {
         fprintf(stderr, "usage: test_summary <fixtures> <summary directory> [--update]\n");
         return 2;

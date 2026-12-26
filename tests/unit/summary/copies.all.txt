@@ -1,0 +1,28 @@
+runtell: node start.js
+recorded 2026-12-26T09:00:00Z on windows x86_64 with Runtell 0.2.0
+exit code 0 after 3 ms, 3 processes
+Changed
+  nothing
+Network
+  connected to   127.0.0.1:50001
+  connected to   127.0.0.1:50002  (2 times)
+  connected to   127.0.0.1:3000
+  listened on    127.0.0.1:50001
+  listened on    127.0.0.1:50002
+  listened on    127.0.0.1:3000
+Environment variables
+  set            MY_PORT, API_KEY, DATABASE_URL, HOME, MY_CACHE, PATH, PWD, SERVICE_A, SERVICE_B,
+                 SERVICE_C, USER, ZETA, OPT_00, OPT_01, OPT_02, OPT_03, OPT_04, OPT_05, OPT_06,
+                 OPT_07, OPT_08
+  not set        MISSING_ONE
+  All that node start.js was started with:
+                 API_KEY, DATABASE_URL, HOME, MY_CACHE, MY_PORT, PATH, PWD, SERVICE_A, SERVICE_B,
+                 SERVICE_C, USER, ZETA
+  app was started with others:
+    added        OPT_00, OPT_01, OPT_02, OPT_03, OPT_04, OPT_05, OPT_06, OPT_07, OPT_08, OPT_09,
+                 OPT_10, OPT_11, OPT_12, OPT_13, OPT_14, OPT_15, OPT_16, OPT_17, OPT_18, OPT_19,
+                 OPT_20, OPT_21, OPT_22, OPT_23, OPT_24, OPT_25, OPT_26, OPT_27, OPT_28, OPT_29
+Programs started
+  node start.js  [/usr/bin/node]
+    node work.js  [/usr/bin/node]
+    app  [/usr/bin/app]

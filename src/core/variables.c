@@ -38,6 +38,8 @@ static const char *const system_names[] = {
     "DRIVERDATA", "HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "NUMBER_OF_PROCESSORS", "OS", "PATHEXT",
     "PROCESSOR_*", "PROGRAMDATA", "PROGRAMFILES*", "PROGRAMW6432", "PROMPT", "PSMODULEPATH",
     "PUBLIC", "SESSIONNAME", "SYSTEMDRIVE", "SYSTEMROOT", "USERDOMAIN*", "USERPROFILE", "WINDIR",
+    "OANOCACHE", "OAPERUSERTLIBREG", "OACACHEPARAMS", "CRYPT_DEBUG_FORCE_FREE_LIBRARY",
+    "WAP_TEST_URI_CP_ACP", "MPCONFIG_*", "COMP_ENC_OPENSCOPE",
 };
 
 static const char *const tool_names[] = {
@@ -54,12 +56,23 @@ static const char *const tool_names[] = {
     "GOMODCACHE", "GOTMPDIR", "GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUM*", "GOSUMDB",
     "GOINSECURE", "GOTOOLCHAIN", "GOWORK", "GOEXPERIMENT", "GODEBUG", "GOGC", "GOMAXPROCS",
     "GOMEMLIMIT", "GOTRACEBACK", "GOVCS", "GOAUTH", "GOTELEMETRY*", "GO111MODULE", "GCCGO", "CGO_*",
-    "CARGO", "CARGO_*", "RUSTC*", "RUSTDOC*", "RUSTFLAGS", "RUSTUP_*", "RUST_*", "DOTNET_*",
-    "COMPLUS_*", "COREHOST_*", "CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CPATH",
-    "LIBRARY_PATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "GCC_*", "COMPILER_PATH", "LPATH",
-    "BINUTILS_ROOT", "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES", "MAKEFLAGS", "MAKELEVEL",
-    "MAKEFILES", "MAKE_TERM*", "MAKE_TMPDIR", "MFLAGS", "CMAKE_*", "SDKROOT", "DEVELOPER_DIR",
-    "MACOSX_DEPLOYMENT_TARGET", "XCODE_*", "ASAN_*", "UBSAN_*", "SOURCE_DATE_EPOCH",
+    "DEBUG_HTTP2_GOROUTINES", "CARGO", "CARGO_*", "RUSTC*", "RUSTDOC*", "RUSTFLAGS", "RUSTUP_*",
+    "RUST_*", "DOTNET_*", "COMPLUS_*", "COREHOST_*", "CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS",
+    "LDFLAGS", "CPATH", "LIBRARY_PATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "GCC_*",
+    "COMPILER_PATH", "LPATH", "BINUTILS_ROOT", "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES",
+    "MAKEFLAGS", "MAKELEVEL", "MAKEFILES", "MAKE_TERM*", "MAKE_TMPDIR", "MFLAGS", "CMAKE_*",
+    "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "XCODE_*", "ASAN_*", "UBSAN_*",
+    "SOURCE_DATE_EPOCH",
+    /* .NET */
+    "COR_*", "CORECLR_*", "APPDOMAIN_MANAGER_*", "BINDINGCONFIGURATION", "ISOLATION_DELEGATION",
+    "RELPATH", "HEAPVERIFY", "UNSUPPORTEDCOMPATSWITCHESENABLED", "USE_LEGACY_IDENTITY_FORMAT",
+    "UOHWAITBGCSIZEINCPERCENT", "PINNABLEBUFFERCACHE_*", "DTRACE_DEBUG", "BGC*", "GCGEN*",
+    "GCHEAP*", "GCDGEN*", "GCDTARGETTCP", "GCDBGCRATIO", "GCLOH*", "GCLOG*", "GCLATENCY*",
+    "GCREGION*", "GCBREAKONOOM", "GCCACHESIZEFROMSYSCONF", "GCCOMPACTRATIO", "GCCONFIGLOGENABLED",
+    "GCCONSERVATIVE", "GCCONSERVEMEMORY", "GCCPUGROUP", "GCDYNAMICADAPTATIONMODE", "GCENABLE*",
+    "GCFORCECOMPACT", "GCHIGHMEMPERCENT", "GCLARGEPAGES", "GCLOWSKIPRATIO", "GCMAXHEAPCOUNT",
+    "GCNOAFFINITIZE", "GCNUMAAWARE", "GCPROVMODESTRESS", "GCSEGMENTSIZE", "GCSPINCOUNTUNIT",
+    "GCTOTALPHYSICALMEMORY", "GCWRITEBARRIER",
     /* Other tools */
     "GIT_ASKPASS", "GIT_*", "GCM_*", "HOMEBREW_*", "CURL_*", "NETRC", "OPENSSL_*", "SSL_CERT_*",
     "SSLKEYLOGFILE", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GNUPGHOME", "DOCKER_HOST",
@@ -69,7 +82,10 @@ static const char *const tool_names[] = {
     "VISUAL", "PAGER", "LESS", "LESSOPEN", "LESSCHARSET", "MORE", "LV", "BROWSER", "NO_COLOR",
     "FORCE_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "LS_COLORS", "LSCOLORS", "BLOCKSIZE", "BLOCK_SIZE",
     "LS_BLOCK_SIZE", "QUOTING_STYLE", "TIME_STYLE", "GREP_*", "BASH_*", "BASHOPTS", "ZDOTDIR",
-    "HISTFILE", "HISTSIZE", "HISTCONTROL", "ENV", "IFS", "CDPATH",
+    "HISTFILE", "HISTSIZE", "HISTCONTROL", "ENV", "IFS", "CDPATH", "KEYS", "CYGWIN",
+    "CYGWIN_TESTING", "MSYS", "EXEPATH", "PLINK_PROTOCOL", "GETTEXT_MUI", "LIBCTF_DEBUG",
+    "REQUEST_METHOD", "POWERSHELL_*", "PSMODULE*", "PSDISABLEMODULEANALYSISCACHECLEANUP",
+    "PSEXECUTIONPOLICYPREFERENCE", "MSHENABLETRACE",
     /* Which build server is this? */
     "NODE_ENV", "CI", "CI_*", "CONTINUOUS_INTEGRATION", "BUILD_ID", "BUILD_NUMBER", "RUN_ID",
     "TASK_ID", "AC_APPCIRCLE", "AGOLA_GIT_REF", "ALPIC_HOST", "APPCENTER_BUILD_ID", "APPVEYOR",
@@ -80,7 +96,7 @@ static const char *const tool_names[] = {
     "JENKINS_URL", "LAYERCI", "MAGNUM", "NETLIFY", "NEVERCODE", "NOW_BUILDER", "PROW_JOB_ID",
     "RELEASE_BUILD_ID", "RENDER", "SAILCI", "SCREWDRIVER", "SEMAPHORE", "STRIDER",
     "TEAMCITY_VERSION", "TF_BUILD", "TRAVIS", "VELA", "VERCEL", "WORKERS_CI", "XCS",
-    "bamboo_planKey",
+    "bamboo_planKey", "BAMBOO_PLANKEY",
 };
 
 static bool is_among(const char *const *names, size_t count, const char *name, size_t length,
@@ -153,12 +169,111 @@ static void add_variable(variables *v, const char *name, size_t length, const ch
     else known->missing = true;
 }
 
-static void collect(variables *v, const rt_record *record) {
+/*
+ * Node.js looks up each variable it has when it starts a program, to make a copy. That does not
+ * mean that it cares about any of them. Such a copy is a long series of lookups with nothing
+ * else in between, in a program that has asked for nearly everything it was started with.
+ */
+#define SHORTEST_COPY 8
+
+/* What a process has looked up since its program started. */
+typedef struct asker {
+    size_t given;  /* how many variables it was started with, 0 if unknown */
+    size_t found;  /* lookups with an answer */
+    size_t series; /* where the current series starts, or NONE */
+} asker;
+
+#define NONE SIZE_MAX
+
+typedef struct askers {
+    rt_map by_process; /* -> index in `list` */
+    asker *list;       /* one for each program */
+    size_t count;
+    size_t capacity;
+} askers;
+
+static asker *add_asker(askers *a, uint64_t process, size_t given) {
+    if (a->count == a->capacity) {
+        size_t bigger = a->capacity ? a->capacity * 2 : 32;
+        asker *list = realloc(a->list, bigger * sizeof *list);
+        if (!list) return NULL;
+        a->list = list;
+        a->capacity = bigger;
+    }
+    size_t *slot = rt_map_add(&a->by_process, process, a->count);
+    if (!slot) return NULL;
+    *slot = a->count;
+    asker new_one = {given, 0, NONE};
+    a->list[a->count] = new_one;
+    return &a->list[a->count++];
+}
+
+/* A program that has just started, with the number of variables it got. */
+static bool add_program(askers *a, const rt_event *e) {
+    size_t given = 0;
+    if (e->u.process.env) {
+        while (e->u.process.env[given]) given++;
+    } else if (e->u.process.same_env) {
+        const size_t *before = rt_map_find(&a->by_process, e->proc);
+        if (!before) before = rt_map_find(&a->by_process, e->u.process.parent);
+        if (before) given = a->list[*before].given;
+    }
+    return add_asker(a, e->proc, given) != NULL;
+}
+
+/*
+ * A lookup with an answer. `length` is only counted for the first one of a series, where
+ * `first` leads; `owner` is the program.
+ */
+typedef struct lookup {
+    size_t first;
+    size_t length;
+    size_t owner;
+} lookup;
+
+static bool find_series(const rt_record *record, askers *a, lookup *lookups) {
+    for (size_t i = 0; i < record->count; i++) {
+        const rt_event *e = &record->events[i];
+        if (e->type == RT_EVENT_PROCESS) {
+            if (!add_program(a, e)) return false;
+            continue;
+        }
+        const size_t *index = rt_map_find(&a->by_process, e->proc);
+        asker *who = index ? &a->list[*index] : NULL;
+        if (!who && !(who = add_asker(a, e->proc, 0))) return false;
+        if (e->type != RT_EVENT_ENV || !e->u.env.is_set) {
+            who->series = NONE;
+            continue;
+        }
+        if (who->series == NONE) who->series = i;
+        lookups[i].first = who->series;
+        lookups[i].owner = (size_t)(who - a->list);
+        lookups[who->series].length++;
+        who->found++;
+    }
+    return true;
+}
+
+static bool is_copy(const askers *a, const lookup *lookups, size_t i) {
+    const asker *who = &a->list[lookups[i].owner];
+    return lookups[lookups[i].first].length >= SHORTEST_COPY && who->given &&
+           who->found >= who->given - who->given / 10;
+}
+
+static void collect(variables *v, const rt_record *record, bool all) {
+    askers a;
+    memset(&a, 0, sizeof a);
+    lookup *lookups = record->count ? calloc(record->count, sizeof *lookups) : NULL;
+    if (record->count && (!lookups || !find_series(record, &a, lookups))) v->failed = true;
     for (size_t i = 0; i < record->count && !v->failed; i++) {
         const rt_event *e = &record->events[i];
         if (e->type != RT_EVENT_ENV) continue;
+        if (!all && e->u.env.is_set && is_copy(&a, lookups, i)) continue;
         add_variable(v, e->u.env.name, strlen(e->u.env.name), e->u.env.value, e->u.env.is_set);
     }
+    free(lookups);
+    free(a.list);
+    rt_map_free(&a.by_process);
 }
 
 /* ---- Showing ---- */
@@ -316,7 +431,7 @@ void rt_variables_show(const rt_record *record, bool all, rt_text *out, size_t *
     variables v;
     memset(&v, 0, sizeof v);
     *left_out = 0;
-    collect(&v, record);
+    collect(&v, record, all);
     if (!all) add_values(&v, record);
     show_lookups(record, &v, all, true, out, left_out);
     show_lookups(record, &v, all, false, out, left_out);
