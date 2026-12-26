@@ -364,6 +364,16 @@ static void check_tree(const outcome *o, const char *expected) {
     free(seen);
 }
 
+static size_t count_file(const outcome *o, rt_file_op op, rt_result result, const char *path) {
+    size_t n = 0;
+    for (size_t i = 0; i < o->record.count; i++) {
+        const rt_event *e = &o->record.events[i];
+        n += e->type == RT_EVENT_FILE && e->u.file.op == op && e->u.file.result == result &&
+             _stricmp(e->u.file.path, path) == 0;
+    }
+    return n;
+}
+
 /* ---- The tests ---- */
 
 static void prepare_files(void) {
@@ -444,16 +454,6 @@ static void files_of(const wchar_t *probe) {
 
 static void test_files(void) {
     files_of(probe64);
-}
-
-static size_t count_file(const outcome *o, rt_file_op op, rt_result result, const char *path) {
-    size_t n = 0;
-    for (size_t i = 0; i < o->record.count; i++) {
-        const rt_event *e = &o->record.events[i];
-        n += e->type == RT_EVENT_FILE && e->u.file.op == op && e->u.file.result == result &&
-             _stricmp(e->u.file.path, path) == 0;
-    }
-    return n;
 }
 
 static void libraries_of(const wchar_t *probe, const char *system) {
@@ -581,6 +581,45 @@ static void test_existed(void) {
     }
     if (failures != before) dump(&o, 200);
     release(&o);
+}
+
+/* How often a file in the directory of the test was changed, whatever else happened to it. */
+static size_t count_writes(const outcome *o, const char *name) {
+    char path[MAX_PATH * 4];
+    snprintf(path, sizeof path, "%s\\%s", home_utf8, name);
+    return count_file(o, RT_FILE_WRITE, RT_RESULT_OK, path);
+}
+
+/* The owner, the permissions and the short name belong to a file like its text. */
+static void test_changes(void) {
+    static const struct {
+        const wchar_t *argv[8];
+        bool writes;
+    } each[] = {
+        {{L"icacls.exe", L"p.txt", L"/grant", L"*S-1-1-0:R", L"/q"}, true},
+        {{L"icacls.exe", L"p.txt"}, false},
+        {{L"takeown.exe", L"/f", L"p.txt"}, true},
+        {{L"fsutil.exe", L"file", L"setshortname", L"p.txt", L"SHORT.TXT"}, true},
+        {{L"attrib.exe", L"+h", L"p.txt"}, true},
+        {{L"attrib.exe", L"p.txt"}, false},
+    };
+    for (size_t i = 0; i < COUNT(each); i++) {
+        int before = failures;
+        save(L"p.txt", "x");
+        outcome o = run_as(NULL, each[i].argv);
+        CHECK(o.tool_code == 0);
+        if (o.record.code != 0) {
+            printf("%ls is not possible here: %s", each[i].argv[0], o.output);
+        } else {
+            CHECK((count_writes(&o, "p.txt") > 0) == each[i].writes);
+            /* It only changes what is there. */
+            CHECK(!each[i].writes || existed(&o, "p.txt") == RT_EXISTED_YES);
+        }
+        if (failures != before) dump(&o, 200);
+        release(&o);
+        SetFileAttributesW(in_home(L"p.txt"), FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(in_home(L"p.txt"));
+    }
 }
 
 static void test_processes(void) {
@@ -1517,6 +1556,7 @@ int wmain(int argc, wchar_t **argv) {
         void (*run)(void);
     } tests[] = {
         {L"arguments", test_arguments},
+        {L"changes", test_changes},
         {L"control", test_control},
         {L"crash", test_crash},
         {L"damaged", test_damaged},

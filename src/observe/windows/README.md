@@ -45,6 +45,7 @@ even if it crashed or was killed.
   `PROGRA~1` stay.
 - Pipes, consoles and devices such as `NUL` are not files and are not reported.
 - `CopyFile` is a `read` of one file and a `write` of the other.
+- New permissions, another owner, other attributes and another short name are a `write`.
 - A batch file is run by `cmd.exe`, so that is the program that is reported.
 
 ## Processes that outlive the command
@@ -89,6 +90,8 @@ These are not seen, and **no gap says so**:
   of MSBuild or Gradle if they were running before.
 - What a program does with system calls of its own instead of the functions of `ntdll.dll`.
 - Changes through a handle that is open already or came from another process.
+- What a service does to files for the program. `cipher /e` is one: the file it encrypts is
+  shown as checked only.
 - What happens before the library starts: the program file and the libraries it needs are
   reported as loaded, but not in which places Windows looked for them.
 - A nested Runtell has not been tried.

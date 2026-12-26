@@ -22,6 +22,7 @@ bool rt_nt_load(void) {
            find(ntdll, "NtQueryDirectoryFile", &rt_nt.query_directory) &&
            find(ntdll, "NtSetInformationFile", &rt_nt.set_information) &&
            find(ntdll, "NtDeleteFile", &rt_nt.delete_file) &&
+           find(ntdll, "NtSetSecurityObject", &rt_nt.set_security) &&
            find(ntdll, "NtTerminateProcess", &rt_nt.terminate_process) &&
            find(ntdll, "NtClose", &rt_nt.close) &&
            find(ntdll, "NtCreateSection", &rt_nt.create_section) &&

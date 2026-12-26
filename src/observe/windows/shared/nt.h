@@ -24,6 +24,7 @@
 #define RT_INFO_RENAME 10
 #define RT_INFO_LINK 11
 #define RT_INFO_DISPOSITION 13
+#define RT_INFO_SHORT_NAME 40
 #define RT_INFO_RENAME_BYPASS 56
 #define RT_INFO_LINK_BYPASS 57
 #define RT_INFO_DISPOSITION_EX 64
@@ -78,6 +79,7 @@ typedef struct rt_nt_functions {
     NTSTATUS(NTAPI *set_information)
     (HANDLE file, IO_STATUS_BLOCK *io, void *data, ULONG size, int class);
     NTSTATUS(NTAPI *delete_file)(OBJECT_ATTRIBUTES *name);
+    NTSTATUS(NTAPI *set_security)(HANDLE object, SECURITY_INFORMATION what, void *descriptor);
     NTSTATUS(NTAPI *create_user_process)
     (HANDLE *process, HANDLE *thread, ACCESS_MASK process_access, ACCESS_MASK thread_access,
      OBJECT_ATTRIBUTES *process_name, OBJECT_ATTRIBUTES *thread_name, ULONG process_flags,

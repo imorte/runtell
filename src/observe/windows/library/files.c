@@ -171,6 +171,8 @@ static void report_file(rt_paths *p, const opening *o) {
     bool reads = (o->access & READS) != 0, writes = (o->access & WRITES) || changes;
     /* CopyFile asks for every right to the new file, but there is nothing in it to read. */
     if (changes && o->access & DELETE) reads = false;
+    /* With these a program changes who may do what. If it is open, wait until it does so. */
+    if (!ok && !(o->access & DELETE) && o->access & (WRITE_DAC | WRITE_OWNER)) writes = true;
     if (reads || writes) {
         /* One action, so one time. A program that does both mostly means to write. */
         uint64_t time = rt_log_now();
@@ -405,6 +407,9 @@ static NTSTATUS change(HANDLE file, IO_STATUS_BLOCK *io, void *data, ULONG size,
             op = RT_FILE_DELETE;
             known = size >= sizeof(ULONG) && *(ULONG *)data & FILE_DISPOSITION_FLAG_DELETE;
             break;
+        case RT_INFO_SHORT_NAME:
+            known = true;
+            break;
         case RT_INFO_LINK:
         case RT_INFO_LINK_BYPASS:
         case RT_INFO_LINK_EX:
@@ -449,6 +454,7 @@ static NTSTATUS NTAPI on_set_information(HANDLE file, IO_STATUS_BLOCK *io, void 
     case RT_INFO_BASIC:
     case RT_INFO_DISPOSITION:
     case RT_INFO_DISPOSITION_EX:
+    case RT_INFO_SHORT_NAME:
     case RT_INFO_LINK:
     case RT_INFO_LINK_BYPASS:
     case RT_INFO_LINK_EX:
@@ -464,6 +470,31 @@ static NTSTATUS NTAPI on_set_information(HANDLE file, IO_STATUS_BLOCK *io, void 
     if (rt_quiet()) return rt_nt.set_information(file, io, data, size, class);
     DWORD error = GetLastError();
     NTSTATUS status = change(file, io, data, size, class);
+    SetLastError(error);
+    return status;
+}
+
+static bool is_file(HANDLE object) {
+    union {
+        PUBLIC_OBJECT_TYPE_INFORMATION type; /* followed by its name */
+        char space[256];
+    } u;
+    return NT_SUCCESS(
+               rt_nt.query_object(object, ObjectTypeInformation, &u, sizeof u, NULL)) &&
+           u.type.TypeName.Length == 4 * sizeof(wchar_t) &&
+           rt_starts_with(u.type.TypeName.Buffer, 4, L"file");
+}
+
+/* The owner and the permissions of anything, not only of files. */
+static NTSTATUS NTAPI on_set_security(HANDLE object, SECURITY_INFORMATION what, void *descriptor) {
+    NTSTATUS status = rt_nt.set_security(object, what, descriptor);
+    if (!NT_SUCCESS(status) || rt_quiet() || !is_file(object)) return status;
+    DWORD error = GetLastError();
+    rt_paths *p = rt_paths_take();
+    if (p && rt_path_of_handle(p, object) && mark(written, object)) {
+        report_write(p, status, RT_EXISTED_YES);
+    }
+    if (p) rt_paths_give(p);
     SetLastError(error);
     return status;
 }
@@ -534,6 +565,7 @@ LONG rt_files_attach(void) {
     if (!error) error = attach(&rt_nt.query_directory_ex, on_query_directory_ex);
     if (!error) error = attach(&rt_nt.set_information, on_set_information);
     if (!error) error = attach(&rt_nt.delete_file, on_delete_file);
+    if (!error) error = attach(&rt_nt.set_security, on_set_security);
 
     HMODULE base = GetModuleHandleW(L"kernelbase.dll");
     if (error || !base) return error;
