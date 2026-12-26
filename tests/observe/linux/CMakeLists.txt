@@ -48,8 +48,12 @@ endif()
 add_library(plugin MODULE plugin.c)
 set_target_properties(plugin PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${actors})
 
-add_executable(test_observer test_observer.c)
-target_link_libraries(test_observer PRIVATE runtell_core)
+function(add_scene_test name)
+  add_executable(${name} ${name}.c harness.c)
+  target_link_libraries(${name} PRIVATE runtell_core)
+  target_compile_definitions(${name} PRIVATE RUNTELL_LIBRARIES="${RUNTELL_LIBRARY_DIR}")
+endfunction()
+add_scene_test(test_observer)
 
 foreach(name files static descriptors existed every-call no-files addresses deep own-root
         own-view denied library interrupted no-descriptors raw raw-32 forks ignores-children

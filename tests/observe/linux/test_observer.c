@@ -1,8 +1,8 @@
 /*
- * Runs the scenes of actor.c under the observer and compares the events one by one.
- * usage: test_observer <observe> <directory with the actors> <test>
+ * Files and processes: runs the scenes of actor.c under the observer and compares the events
+ * one by one. usage: test_observer <observe> <directory with the actors> <test>
  */
-#include "runtell/record.h"
+#include "harness.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -11,12 +11,9 @@
 #include <linux/capability.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
-#include <poll.h>
 #include <signal.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -24,292 +21,7 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
-#include <time.h>
 #include <unistd.h>
-
-#define SKIPPED 77
-
-static const char *observe_path;
-static const char *actors;
-static char work[64];      /* holds the next three */
-static char scene[80];     /* where the actor works, "@" in the expected events */
-static char session[80];
-static char record_path[80];
-
-static char actor[4096];
-static char out[1 << 20];
-
-/* ---- Helpers ---- */
-
-static void remove_work(void) {
-    char command[256];
-    if (!work[0]) return;
-    snprintf(command, sizeof command, "chmod -R u+rwx %s 2>/dev/null; rm -rf %s", work, work);
-    if (system(command) != 0) fprintf(stderr, "cannot delete %s\n", work);
-}
-
-static _Noreturn void fail(const char *format, ...) {
-    va_list list;
-    va_start(list, format);
-    fprintf(stderr, "FAILED: ");
-    vfprintf(stderr, format, list);
-    fprintf(stderr, "\n");
-    va_end(list);
-    exit(1);
-}
-
-static _Noreturn void skip(const char *why) {
-    printf("skipped: %s\n", why);
-    exit(SKIPPED);
-}
-
-static void check(bool ok, const char *what) {
-    if (!ok) fail("%s: %s", what, strerror(errno));
-}
-
-static void set_up(void) {
-    strcpy(work, "/tmp/runtell-test-XXXXXX");
-    check(mkdtemp(work) != NULL, "mkdtemp");
-    atexit(remove_work);
-    snprintf(scene, sizeof scene, "%s/scene", work);
-    snprintf(session, sizeof session, "%s/session", work);
-    snprintf(record_path, sizeof record_path, "%s/out.rec", work);
-    umask(0);
-    check(chmod(work, 0777) == 0 && mkdir(scene, 0777) == 0 && mkdir(session, 0777) == 0, "mkdir");
-    umask(022);
-    snprintf(actor, sizeof actor, "%s/actor", actors);
-}
-
-static void in_scene(char *path, size_t size, const char *name) {
-    snprintf(path, size, "%s/%s", scene, name);
-}
-
-static void pause_ms(int ms) {
-    struct timespec t = {ms / 1000, ms % 1000 * 1000000L};
-    nanosleep(&t, NULL);
-}
-
-/* Waits until the actor has created the file. */
-static void await(const char *name) {
-    char path[256];
-    in_scene(path, sizeof path, name);
-    for (int i = 0; i < 1000; i++) {
-        if (access(path, F_OK) == 0) return;
-        pause_ms(10);
-    }
-    fail("%s did not appear", name);
-}
-
-/* What to do in the new process before it becomes the observer. */
-typedef void (*preparation)(void);
-
-static pid_t start(preparation prepare, const char *const *command) {
-    const char *argv[24] = {observe_path, "/nonexistent", session, record_path};
-    for (size_t i = 0; command[i]; i++) argv[4 + i] = command[i];
-    pid_t pid = fork();
-    check(pid >= 0, "fork");
-    if (pid == 0) {
-        if (prepare) prepare();
-        execv(argv[0], (char *const *)argv);
-        _exit(124);
-    }
-    return pid;
-}
-
-static int wait_for(pid_t pid) {
-    int status;
-    check(waitpid(pid, &status, 0) == pid, "waitpid");
-    return status;
-}
-
-static int run(preparation prepare, const char *const *command) {
-    int status = wait_for(start(prepare, command));
-    if (!WIFEXITED(status)) fail("the observer was killed by signal %d", WTERMSIG(status));
-    return WEXITSTATUS(status);
-}
-
-#define COMMAND(...) ((const char *const[]){__VA_ARGS__, NULL})
-
-/* ---- Reading what was observed ---- */
-
-static size_t used;
-
-static void print(const char *format, ...) {
-    va_list list;
-    va_start(list, format);
-    used += (size_t)vsnprintf(out + used, sizeof out - used, format, list);
-    va_end(list);
-    if (used >= sizeof out) fail("too many events");
-}
-
-static bool in_test(const char *path) {
-    size_t n = strlen(scene);
-    return strncmp(path, scene, n) == 0 && (path[n] == '/' || path[n] == '\0');
-}
-
-static void print_path(const char *path) {
-    if (in_test(path)) {
-        print(" @%s", path + strlen(scene));
-    } else {
-        const char *name = strrchr(path, '/');
-        print(" %s", name ? name + 1 : path);
-    }
-}
-
-typedef struct known {
-    uint64_t proc;
-    bool alive;
-} known;
-
-static rt_record record;
-
-/* Counts from 1 like the core will do. Also checks what must be true of every record. */
-static size_t number_of(known *list, size_t *count, const rt_event *e) {
-    size_t i = *count;
-    /* That something is missing may turn out only after the end. */
-    bool late = e->type == RT_EVENT_GAP;
-    while (i > 0 && !(list[i - 1].proc == e->proc && (list[i - 1].alive || late))) i--;
-    if (i == 0) {
-        if (e->type != RT_EVENT_PROCESS) {
-            fail("event %d of an unknown process", (int)(e - record.events));
-        }
-        if (*count >= 2000) fail("too many processes");
-        list[*count] = (known){e->proc, true};
-        i = ++*count;
-    }
-    if (e->type == RT_EVENT_EXIT) list[i - 1].alive = false;
-    return i;
-}
-
-static size_t parent_of(const known *list, size_t count, uint64_t proc) {
-    size_t i = count;
-    while (i > 0 && list[i - 1].proc != proc) i--;
-    if (proc && !i) fail("unknown parent");
-    return i;
-}
-
-static void read_record(void) {
-    rt_error err = {RT_OK, 0, ""};
-    FILE *f = fopen(record_path, "rb");
-    check(f != NULL, record_path);
-    rt_record_free(&record);
-    if (rt_record_read(f, &record, &err) != RT_OK) fail("line %zu: %s", err.line, err.message);
-    fclose(f);
-    if (!record.complete) fail("the record is cut short");
-}
-
-/* Puts the events into `out`: files of the scene, processes and gaps, one per line. */
-static void show(void) {
-    static known list[2000];
-    size_t count = 0;
-    uint64_t time_us = 0;
-    read_record();
-    used = 0;
-    out[0] = '\0';
-    for (size_t i = 0; i < record.count; i++) {
-        const rt_event *e = &record.events[i];
-        size_t proc = number_of(list, &count, e);
-        if (e->time_us < time_us) fail("event %zu is out of order", i);
-        time_us = e->time_us;
-        switch (e->type) {
-        case RT_EVENT_PROCESS:
-            if (e->u.process.path[0] != '/') fail("relative program %s", e->u.process.path);
-            print("%zu start", proc);
-            print_path(e->u.process.path);
-            print(" by %zu:", parent_of(list, count, e->u.process.parent));
-            for (size_t k = 0; e->u.process.argv && e->u.process.argv[k]; k++) {
-                const char *arg = e->u.process.argv[k];
-                if (in_test(arg) || arg[0] == '/') {
-                    print_path(arg);
-                } else {
-                    print(" %s", arg[0] && !strchr(arg, ' ') ? arg : "''");
-                }
-            }
-            print("\n");
-            break;
-        case RT_EVENT_EXIT:
-            print("%zu exit %d", proc, (int)e->u.exit.code);
-            print(e->u.exit.signal ? " %s\n" : "\n", e->u.exit.signal);
-            break;
-        case RT_EVENT_FILE:
-            if (e->u.file.path[0] != '/') fail("relative path %s", e->u.file.path);
-            if (!in_test(e->u.file.path)) break;
-            print("%zu %s %s", proc, rt_file_op_name(e->u.file.op),
-                  rt_result_name(e->u.file.result));
-            print_path(e->u.file.path);
-            if (e->u.file.to) print_path(e->u.file.to);
-            if (e->u.file.existed == RT_EXISTED_NO) print(" new");
-            if (e->u.file.existed == RT_EXISTED_YES) print(" old");
-            print("\n");
-            break;
-        case RT_EVENT_GAP:
-            print("%zu gap %s", proc, rt_gap_reason_name(e->u.gap.reason));
-            for (unsigned bit = 1; bit <= RT_LOST_CHILDREN; bit <<= 1) {
-                if (e->u.gap.lost & bit) print(" %s", rt_lost_name((rt_lost)bit));
-            }
-            if (e->u.gap.what) print_path(e->u.gap.what);
-            print("\n");
-            break;
-        default:
-            fail("event %zu has type %d", i, (int)e->type);
-        }
-    }
-}
-
-static int count_lines(const char *with) {
-    int n = 0;
-    for (const char *p = out; (p = strstr(p, with)); p += strlen(with)) n++;
-    return n;
-}
-
-static void expect(const char *expected) {
-    show();
-    if (strcmp(out, expected) != 0) fail("expected:\n%s\ngot:\n%s", expected, out);
-}
-
-static void expect_code(int64_t code, int signal) {
-    const char *name = rt_signal_name(signal);
-    if (record.code != code || !record.signal != !name ||
-        (name && strcmp(record.signal, name) != 0)) {
-        fail("the command ended with %d, %s", (int)record.code,
-             record.signal ? record.signal : "no signal");
-    }
-}
-
-static void play(const char *name, const char *expected) {
-    int code = run(NULL, COMMAND(actor, name, scene));
-    if (code != 0) fail("observe returned %d", code);
-    expect(expected);
-}
-
-/* ---- Being somebody else ---- */
-
-static void become_nobody(void) {
-    if (geteuid() == 0 && (setresgid(65534, 65534, 65534) || setresuid(65534, 65534, 65534))) {
-        _exit(124);
-    }
-}
-
-static void need_root(void) {
-    if (geteuid() != 0) skip("needs root");
-}
-
-/* Copies the actor into the scene, so that owner and mode can be changed. */
-static void copy_actor(const char *name, mode_t mode) {
-    char from[4096], to[256], buffer[65536];
-    ssize_t n;
-    strcpy(from, actor);
-    in_scene(to, sizeof to, name);
-    int in = open(from, O_RDONLY), copy = open(to, O_WRONLY | O_CREAT, 0700);
-    check(in >= 0 && copy >= 0, "open");
-    while ((n = read(in, buffer, sizeof buffer)) > 0) {
-        check(write(copy, buffer, (size_t)n) == n, to);
-    }
-    close(in);
-    close(copy);
-    check(chmod(to, mode) == 0, "chmod");
-    strcpy(actor, to);
-}
 
 /* ---- Files ---- */
 
@@ -361,7 +73,7 @@ static void test_files(void) {
 }
 
 static void test_static(void) {
-    snprintf(actor, sizeof actor, "%s/actor_static", actors);
+    use_actor("actor_static");
     if (access(actor, X_OK) != 0) skip("no static C library");
     run(NULL, COMMAND(actor, "files", scene));
     expect_files("1 start actor_static by 0: actor_static files @\n");
@@ -592,10 +304,10 @@ static void test_denied(void) {
 static void test_library(void) {
     char library[256];
     copy_actor("plugin.so", 0755);
-    snprintf(actor, sizeof actor, "%s/plugin.so", actors);
+    use_actor("plugin.so");
     in_scene(library, sizeof library, "lib.so");
     copy_actor("lib.so", 0755);
-    snprintf(actor, sizeof actor, "%s/actor", actors);
+    use_actor("actor");
     run(NULL, COMMAND(actor, "library", scene, library));
     expect("1 start actor by 0: actor library @ @/lib.so\n"
            "1 load ok @/lib.so\n"
@@ -630,7 +342,7 @@ static void test_no_descriptors(void) {
 /* ---- Direct system calls and other architectures ---- */
 
 static void test_raw(void) {
-    snprintf(actor, sizeof actor, "%s/raw", actors);
+    use_actor("raw");
     run(NULL, COMMAND(actor, scene));
     show();
     expect_code(0, 0);
@@ -646,7 +358,7 @@ static void test_raw(void) {
 }
 
 static void test_raw_32(void) {
-    snprintf(actor, sizeof actor, "%s/raw_32", actors);
+    use_actor("raw_32");
     if (access(actor, X_OK) != 0) skip("cannot build 32-bit programs");
     int code = run(NULL, COMMAND(actor, scene));
     if (code == 126) skip("this system does not run 32-bit programs");
@@ -808,7 +520,7 @@ static void test_ends_busy(void) {
         expect_code(round % 3 ? 3 : 0, round % 3 ? 0 : SIGKILL);
         size_t wrong = compare_with_disk();
         if (wrong) fail("%s, round %d: %zu changes are wrong", way, round, wrong);
-        if (count_lines("gap")) fail("%s, round %d: a gap", way, round);
+        if (count_lines("gap")) fail("%s, round %d: %s", way, round, strstr(out, " gap"));
         empty_scene();
     }
 }
@@ -1298,7 +1010,7 @@ static void test_nested(void) {
     char inner[256];
     no_leak_check();
     in_scene(inner, sizeof inner, "inner.rec");
-    run(NULL, COMMAND(observe_path, "/nonexistent", session, inner, actor, "files", scene));
+    run(NULL, COMMAND(observe_path, RUNTELL_LIBRARIES, session, inner, actor, "files", scene));
     show();
     expect_code(0, 0);
     if (count_lines("mkdir ok @/d\n") != 1) fail("got:\n%s", out);
@@ -1366,10 +1078,7 @@ static void test_privileges(void) {
 
 /* ---- */
 
-static const struct {
-    const char *name;
-    void (*run)(void);
-} tests[] = {
+static const test tests[] = {
     {"files", test_files},
     {"static", test_static},
     {"descriptors", test_descriptors},
@@ -1417,20 +1126,9 @@ static const struct {
     {"other-user", test_other_user},
     {"unreadable", test_unreadable},
     {"privileges", test_privileges},
+    {NULL, NULL},
 };
 
 int main(int argc, char **argv) {
-    if (argc != 4) return 2;
-    observe_path = argv[1];
-    actors = argv[2];
-    for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
-        if (strcmp(argv[3], tests[i].name) != 0) continue;
-        alarm(60); /* nothing here may hang */
-        set_up();
-        tests[i].run();
-        rt_record_free(&record);
-        return 0;
-    }
-    fprintf(stderr, "no test %s\n", argv[3]);
-    return 2;
+    return run_test(argc, argv, tests);
 }
