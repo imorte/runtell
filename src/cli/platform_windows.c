@@ -423,7 +423,7 @@ static bool read_at(void *file, uint64_t at, void *buffer, size_t size) {
 }
 
 bool rt_measure_file(const char *path, bool whole, uint64_t *size, uint64_t *hash) {
-    LARGE_INTEGER length;
+    LARGE_INTEGER length = {{0, 0}};
     wchar_t *wide = to_wide(path);
     if (!wide) return false;
     HANDLE file = CreateFileW(wide, GENERIC_READ,
