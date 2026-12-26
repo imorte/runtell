@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wctype.h>
 
 /* cmd.exe does not accept more, CreateProcess takes four times as much. */
 #define CMD_LINE_MAX 8191
@@ -151,6 +152,90 @@ static wchar_t *search(const wchar_t *name, const wchar_t *extensions, wchar_t *
     return found;
 }
 
+/* ---- What the user typed ---- */
+
+static bool is_blank(wchar_t c) {
+    return c == L' ' || c == L'\t';
+}
+
+static const wchar_t *skip_blanks(const wchar_t *line) {
+    while (is_blank(*line)) line++;
+    return line;
+}
+
+/* The name of a program: here a quote is always a quote. */
+static const wchar_t *skip_program(const wchar_t *line) {
+    bool quoted = false;
+    for (; *line && (quoted || !is_blank(*line)); line++) {
+        if (*line == L'"') quoted = !quoted;
+    }
+    return line;
+}
+
+/*
+ * Reads one argument by the rules of the C runtime, which has made our argv, and returns
+ * where it ends.
+ */
+static const wchar_t *read_argument(const wchar_t *line, string *out) {
+    bool quoted = false;
+    out->length = 0;
+    if (out->text) out->text[0] = L'\0';
+    for (;;) {
+        size_t backslashes = 0;
+        bool literal = true;
+        for (; *line == L'\\'; line++) backslashes++;
+        if (*line == L'"') {
+            if (backslashes % 2 == 0) {
+                if (quoted && line[1] == L'"') {
+                    line++; /* two quotes inside of quotes stand for one */
+                } else {
+                    literal = false;
+                    quoted = !quoted;
+                }
+            }
+            backslashes /= 2;
+        }
+        while (backslashes--) put(out, L'\\');
+        if (!*line || (!quoted && is_blank(*line))) return line;
+        if (literal) put(out, *line);
+        line++;
+    }
+}
+
+static bool is_same(const string *wide, const char *utf8) {
+    const wchar_t *text = wide->length ? wide->text : L"";
+    int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0, NULL, NULL);
+    char *converted = n > 0 ? malloc((size_t)n) : NULL;
+    bool same = converted &&
+                WideCharToMultiByte(CP_UTF8, 0, text, -1, converted, n, NULL, NULL) == n &&
+                strcmp(converted, utf8) == 0;
+    free(converted);
+    return same;
+}
+
+/*
+ * Every program splits its command line itself, and some look at the quotes: find.exe wants
+ * its text in them. So the command gets exactly what was typed. That is the end of our own
+ * command line. Returns NULL if this is not where `argv` comes from.
+ */
+static const wchar_t *typed_command(const char *const *argv) {
+    string argument = {NULL, 0, 0, false};
+    const wchar_t *first = skip_blanks(skip_program(GetCommandLineW())), *line;
+    size_t all = 0, wanted = 0;
+    while (argv[wanted]) wanted++;
+    for (line = first; *line; line = skip_blanks(read_argument(line, &argument))) all++;
+    for (; all > wanted; all--) first = skip_blanks(read_argument(first, &argument));
+    bool same = all == wanted;
+    line = first;
+    for (size_t i = 0; same && i < wanted; i++) {
+        line = skip_blanks(read_argument(line, &argument));
+        same = is_same(&argument, argv[i]);
+    }
+    if (argument.failed) same = false;
+    free(argument.text);
+    return same ? first : NULL;
+}
+
 /* ---- Quoting ---- */
 
 /*
@@ -175,14 +260,35 @@ static void put_argument(string *s, const wchar_t *text) {
 }
 
 /*
- * cmd.exe reads the command line first and has other rules: \" does not hide a quote
- * from it, so the text after it would be outside of quotes, where & starts another
- * command. Doubling the quote is right for both. Every argument that is not plain is
+ * Quotes do not stop cmd.exe from replacing %NAME% and nothing else does either. But
+ * %cd:~,% is always replaced with nothing, and having read it cmd.exe no longer sees the
+ * second % as the beginning of a name.
+ */
+static void put_for_shell(string *s, wchar_t c) {
+    if (c == L'%') put_text(s, L"%%cd:~,");
+    put(s, c);
+}
+
+/*
+ * Whether cmd.exe sees nothing but a part of an argument in the text up to `end`. It has
+ * its own idea of quotes: \" is one like any other. Outside of them & and others would end
+ * the command and start another one.
+ */
+static bool is_harmless(const wchar_t *text, const wchar_t *end) {
+    bool quoted = false;
+    for (; text < end; text++) {
+        if (*text < L' ' || *text == 0x7f) return false;
+        if (*text == L'"') quoted = !quoted;
+        /* Some blanks of other scripts count as blanks for cmd.exe, too. */
+        else if (!quoted && (wcschr(L"&|<>()^", *text) || iswspace(*text))) return false;
+    }
+    return !quoted;
+}
+
+/*
+ * For arguments that are not harmless as they were typed. Doubling a quote is right for both
+ * cmd.exe and the programs that a batch file starts. Every argument that is not plain is
  * quoted, whether it seems to need it or not.
- *
- * Quotes do not stop %NAME% from being replaced and nothing else does either. But
- * %cd:~,% is always replaced with nothing, and having read it cmd.exe no longer sees
- * the second % as the beginning of a name.
  */
 static void put_batch_argument(string *s, const wchar_t *text) {
     static const wchar_t plain[] = L"#$*+-./:?@\\_0123456789abcdefghijklmnopqrstuvwxyz"
@@ -197,11 +303,9 @@ static void put_batch_argument(string *s, const wchar_t *text) {
         if (*text == L'"') {
             while (backslashes--) put(s, L'\\');
             put(s, L'"');
-        } else if (*text == L'%') {
-            put_text(s, L"%%cd:~,");
         }
         backslashes = *text == L'\\' ? backslashes + 1 : 0;
-        put(s, *text);
+        put_for_shell(s, *text);
     }
     if (quote) {
         while (backslashes--) put(s, L'\\');
@@ -209,44 +313,65 @@ static void put_batch_argument(string *s, const wchar_t *text) {
     }
 }
 
-static rt_status batch_line(const wchar_t *script, const char *const *argv, rt_command *out,
-                            rt_error *err) {
+/* Copies what was typed after the name of the batch file. */
+static bool put_typed_arguments(string *s, const wchar_t *typed) {
+    string argument = {NULL, 0, 0, false};
+    const wchar_t *line = read_argument(typed, &argument);
+    bool ok = true;
+    while (ok && *line) {
+        const wchar_t *start = skip_blanks(line), *end = read_argument(start, &argument);
+        const wchar_t *text = argument.length ? argument.text : L"";
+        for (; line < start; line++) put(s, *line);
+        ok = !wcspbrk(text, L"\r\n");
+        if (start == end || !ok) break;
+        if (is_harmless(start, end)) {
+            for (; line < end; line++) put_for_shell(s, *line);
+        } else {
+            put_batch_argument(s, text);
+        }
+        line = end;
+    }
+    if (argument.failed) s->failed = true;
+    free(argument.text);
+    return ok;
+}
+
+static bool put_given_arguments(string *s, const char *const *argv) {
+    bool ok = true;
+    for (size_t i = 0; ok && argv[i]; i++) {
+        wchar_t *argument = rt_wide(argv[i]);
+        if (!argument) {
+            s->failed = true;
+            break;
+        }
+        ok = !wcspbrk(argument, L"\r\n");
+        put(s, L' ');
+        if (ok) put_batch_argument(s, argument);
+        free(argument);
+    }
+    return ok;
+}
+
+/*
+ * The batch file gets its full path as %0: cmd.exe would look for the typed name in other
+ * places than we did.
+ */
+static rt_status batch_line(const wchar_t *script, const wchar_t *typed, const char *const *argv,
+                            rt_command *out, rt_error *err) {
     string s = {NULL, 0, 0, false};
     wchar_t system[MAX_PATH];
     UINT n = GetSystemDirectoryW(system, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) {
         return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0, "cannot find the system directory");
     }
-    if (wcspbrk(script, L"%^\"")) {
-        return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0,
-                       "%s: cannot start a batch file with %% or ^ in its path", argv[0]);
-    }
     /*
      * Without the user's AutoRun commands, with the extensions that %cd:~,% needs, and
      * with ! as an ordinary character.
      */
     put_text(&s, L"cmd.exe /d /e:on /v:off /s /c \"\"");
-    put_text(&s, script);
+    while (*script) put_for_shell(&s, *script++);
     put(&s, L'"');
-    for (size_t i = 1; argv[i]; i++) {
-        wchar_t *argument = rt_wide(argv[i]);
-        if (!argument) {
-            s.failed = true;
-            break;
-        }
-        bool broken = wcspbrk(argument, L"\r\n") != NULL;
-        if (!broken) {
-            put(&s, L' ');
-            put_batch_argument(&s, argument);
-        }
-        free(argument);
-        if (broken) {
-            free(s.text);
-            return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0,
-                           "%s: an argument with a line break cannot be passed to a batch file",
-                           argv[0]);
-        }
-    }
+    bool ok = typed ? put_typed_arguments(&s, typed) : put_given_arguments(&s, argv + 1);
     put(&s, L'"');
     size_t size = (size_t)n + sizeof "\\cmd.exe";
     out->program = malloc(size * sizeof *out->program);
@@ -257,6 +382,11 @@ static rt_status batch_line(const wchar_t *script, const char *const *argv, rt_c
     wcscpy(out->program, system);
     wcscat(out->program, L"\\cmd.exe");
     out->line = s.text;
+    if (!ok) {
+        return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0,
+                       "%s: an argument with a line break cannot be passed to a batch file",
+                       argv[0]);
+    }
     if (s.length > CMD_LINE_MAX) {
         return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0,
                        "%s: the arguments are too long for a batch file", argv[0]);
@@ -264,9 +394,11 @@ static rt_status batch_line(const wchar_t *script, const char *const *argv, rt_c
     return RT_OK;
 }
 
-static rt_status program_line(const char *const *argv, rt_command *out, rt_error *err) {
+static rt_status program_line(const wchar_t *typed, const char *const *argv, rt_command *out,
+                              rt_error *err) {
     string s = {NULL, 0, 0, false};
-    for (size_t i = 0; argv[i]; i++) {
+    if (typed) put_text(&s, typed);
+    for (size_t i = 0; !typed && argv[i]; i++) {
         wchar_t *argument = rt_wide(argv[i]);
         if (i) put(&s, L' ');
         if (argument) {
@@ -326,11 +458,11 @@ rt_status rt_command_prepare(const char *const *argv, rt_command *out, rt_error 
     } else if (!found) {
         status = missing(argv[0], name, extensions, other, err);
     } else if (has_extension(found, L".bat", L".cmd")) {
-        status = batch_line(found, argv, out, err);
+        status = batch_line(found, typed_command(argv), argv, out, err);
     } else if (has_extension(found, L".exe", L".com")) {
         out->program = found;
         found = NULL;
-        status = program_line(argv, out, err);
+        status = program_line(typed_command(argv), argv, out, err);
     } else {
         status = rt_fail(err, RT_ERR_NOT_RUNNABLE, 0,
                          "%s: not a program; start it with the program that runs such files",

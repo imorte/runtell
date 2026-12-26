@@ -28,7 +28,7 @@ even if it crashed or was killed.
 | File | What it does |
 | --- | --- |
 | `observer.c` | Runtell's side: starts the command, waits, puts the events together |
-| `command.c` | Finds the command and builds its command line |
+| `command.c` | Finds the command and passes on its command line |
 | `shared/child.c` | What happens to every new process before it runs |
 | `shared/log.c` | Writing to segments |
 | `shared/nt.c`, `shared/text.c` | Functions of `ntdll.dll`; UTF-8 and command lines |
@@ -38,6 +38,16 @@ even if it crashed or was killed.
 | `library/services.c` | Notices programs that are started by somebody else |
 | `library/modules.c` | Reports libraries, and hooks those that are loaded later |
 | `library/inject.c`, `library/import32.c` | Get the library into a new process |
+
+## The command line
+
+Every program on Windows gets its command line as one text and splits it itself. So the
+command gets exactly what was typed after `runtell` and its options.
+
+A batch file gets the same text, as long as it holds nothing but arguments for `cmd.exe`,
+which reads it first. An argument in which `cmd.exe` would see the end of the command, for
+example one with `&` outside of quotes, is put in quotes. `%NAME%` stays as it is. `%0` is the
+full path of the batch file.
 
 ## What is reported
 
@@ -110,6 +120,7 @@ These lead to a gap that could be avoided:
 - The command is in a job object. It has no limits, and a process may leave it, but Windows
   tells a program that it is in one.
 - Processes start more slowly, by about 15 to 20 ms each.
+- A batch file is started without the AutoRun commands of the user.
 - While it runs, a process takes at least 1 MiB in the temporary directory.
 
 Ctrl+C and Ctrl+Break reach the command, and Runtell stays to report.

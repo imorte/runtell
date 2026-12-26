@@ -186,8 +186,9 @@ static unsigned long long disk_space(const wchar_t *path) {
     return sum;
 }
 
-static outcome run_as(HANDLE token, const wchar_t *const *argv) {
-    static wchar_t line[40000];
+/* `command` is a command line, passed on as it is. */
+static outcome run_typed(HANDLE token, const wchar_t *command) {
+    static wchar_t line[50000];
     outcome o;
     memset(&o, 0, sizeof o);
     CreateDirectoryW(join(base, L"session"), NULL);
@@ -197,10 +198,7 @@ static outcome run_as(HANDLE token, const wchar_t *const *argv) {
         quote(line, fixed[i]);
         wcscat(line, L" ");
     }
-    for (int i = 0; argv[i]; i++) {
-        quote(line, argv[i]);
-        wcscat(line, L" ");
-    }
+    wcscat(line, command);
     o.tool_code = run_line(line, L"out.txt", token, &o.ms);
     o.output = load(join(base, L"out.txt"));
     FILE *f = _wfopen(join(base, L"out.rec"), L"rbN");
@@ -213,6 +211,20 @@ static outcome run_as(HANDLE token, const wchar_t *const *argv) {
     o.disk = disk_space(join(base, L"session"));
     o.left = remove_tree(join(base, L"session"));
     return o;
+}
+
+static void quote_all(wchar_t *line, const wchar_t *const *argv) {
+    line[0] = L'\0';
+    for (int i = 0; argv[i]; i++) {
+        if (i) wcscat(line, L" ");
+        quote(line, argv[i]);
+    }
+}
+
+static outcome run_as(HANDLE token, const wchar_t *const *argv) {
+    static wchar_t command[40000];
+    quote_all(command, argv);
+    return run_typed(token, command);
 }
 
 static outcome run_list(const wchar_t *first, ...) {
@@ -831,6 +843,81 @@ static void test_arguments(void) {
     CHECK(o.tool_code == 126);
     CHECK(GetFileAttributesW(in_home(L"arguments.txt")) == INVALID_FILE_ATTRIBUTES);
     release(&o);
+}
+
+/* Every program reads its command line in its own way, so it has to be the one that was typed. */
+static void test_typed(void) {
+    static const wchar_t *const each[] = {
+        L"find \"foo\" f.txt",
+        L"cmd /d /c echo \"ab\"",
+        L"cmd /d /c if \"\"==\"\" echo empty",
+        L"cmd /d /c \"echo \"a b\" & echo c\"",
+        L"cmd /d /c for %i in (\"a\",\"b\") do @echo %i",
+        L"PROBE raw a  \"b\" \"c d\" e\"f g\"h /x=\"y z\" \"\" 'q' \"tab\t\" ",
+        L"PROBE raw \"a\\\\\" b\\\"c \"d\"\"e\" \u0444 half\xd83d",
+        L".\\show.cmd a b",
+        L".\\show.cmd  a=b c,d  -Dx=y",
+        L".\\show.cmd [x] {y} a!b ~z 'q' two;three",
+        L".\\show.cmd \"a&b\" /x=\"y z\" \"\" x\"(1)|<2>^\"",
+        L".\\show.cmd caf\u00e9 \u0444 100%",
+        L"\"a^b\\show.cmd\" 6 x",
+        L"\"100%\\show.cmd\" 6 \"x\"",
+    };
+    static const char show[] = "@echo off\r\necho 1[%1] 2[%2] 3[%3] all[%*]\r\n";
+    CreateDirectoryW(in_home(L"a^b"), NULL);
+    CreateDirectoryW(in_home(L"100%"), NULL);
+    save(L"f.txt", "foo bar\r\nbaz\r\n");
+    save(L"show.cmd", show);
+    save(L"a^b\\show.cmd", show);
+    save(L"100%\\show.cmd", show);
+    for (size_t i = 0; i < COUNT(each); i++) {
+        wchar_t line[2000], again[2000];
+        if (wcsncmp(each[i], L"PROBE", 5) == 0) {
+            swprintf(line, 2000, L"\"%ls\"%ls", probe64, each[i] + 5);
+        } else {
+            wcscpy(line, each[i]);
+        }
+        wcscpy(again, line); /* CreateProcess writes to it */
+        DWORD code = run_line(again, L"plain.txt", NULL, NULL);
+        char *plain = load(join(base, L"plain.txt"));
+        outcome o = run_typed(NULL, line);
+        if (o.tool_code != 0 || o.record.code != code || strcmp(o.output, plain) != 0) {
+            char typed[2000 * 3];
+            rt_utf8(typed, each[i], wcslen(each[i]));
+            printf("%s\n--- without Runtell, exit code %lu\n%s", typed, code, plain);
+            printf("--- with it, exit code %lld\n%s---\n", (long long)o.record.code, o.output);
+            failures++;
+        }
+        free(plain);
+        release(&o);
+    }
+
+    /* A batch file cannot be made to run what is meant to be an argument. */
+    static const struct {
+        const wchar_t *typed;
+        const char *shown;
+    } unsafe[] = {
+        {L"a&echo.>injected", "all[\"a&echo.>injected\"]"},
+        {L"a|sort>injected b", "all[\"a|sort>injected\" b]"},
+        {L"\"a\\\"&echo.>injected\"", "all[\"a\"\"&echo.>injected\"]"},
+        {L"\"a\"&echo.>injected&\"b\"", "all[\"a&echo.>injected&b\"]"},
+        {L"a^ &echo.>injected", "all[\"a^\" \"&echo.>injected\"]"},
+        {L")&echo.>injected", "all[\")&echo.>injected\"]"},
+        {L"%OS% %PATH%\"%OS%\"", "all[%OS% %PATH%\"%OS%\"]"},
+        {L"a%cd:~,%&echo.>injected", "all[\"a%cd:~,%&echo.>injected\"]"},
+    };
+    for (size_t i = 0; i < COUNT(unsafe); i++) {
+        wchar_t line[1000];
+        swprintf(line, 1000, L".\\show.cmd %ls", unsafe[i].typed);
+        outcome o = run_typed(NULL, line);
+        if (o.tool_code != 0 || !strstr(o.output, unsafe[i].shown) ||
+            GetFileAttributesW(in_home(L"injected")) != INVALID_FILE_ATTRIBUTES) {
+            printf("%ls: expected %s\n%s\n", line, unsafe[i].shown, o.output);
+            failures++;
+        }
+        DeleteFileW(in_home(L"injected"));
+        release(&o);
+    }
 }
 
 /* Our own splitting of command lines against the one in Windows. */
@@ -1632,6 +1719,7 @@ int wmain(int argc, wchar_t **argv) {
         {L"signed", test_signed},
         {L"split", test_split},
         {L"threads", test_threads},
+        {L"typed", test_typed},
         {L"watching", test_watching},
         {L"wow64", test_wow64},
     };

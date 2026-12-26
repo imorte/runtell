@@ -546,6 +546,14 @@ static int arguments(int argc, wchar_t **argv) {
     return 0;
 }
 
+/* The command line exactly as it arrived. */
+static int raw(void) {
+    char text[4000];
+    WideCharToMultiByte(CP_UTF8, 0, rest_of_line(2), -1, text, sizeof text, NULL, NULL);
+    printf("<%s>\n", text);
+    return 0;
+}
+
 /* ---- control ---- */
 
 static volatile LONG interrupted;
@@ -573,6 +581,7 @@ int wmain(int argc, wchar_t **argv) {
     if (wcscmp(action, L"relative") == 0) return relative();
     if (wcscmp(action, L"watching") == 0) return watching();
     if (wcscmp(action, L"replace") == 0) return replace();
+    if (wcscmp(action, L"raw") == 0) return raw();
     if (wcscmp(action, L"spawn") == 0) return spawn();
     if (wcscmp(action, L"spawn-all") == 0) return spawn_all(argv[0]);
     if (wcscmp(action, L"spawn-token") == 0) return spawn_token(argv[0]);
