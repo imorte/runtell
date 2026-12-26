@@ -31,6 +31,14 @@ void rt_show_path(rt_text *out, const char *raw, bool directory) {
     rt_text_free(&masked);
 }
 
+const char *rt_base_name(const char *path) {
+    const char *name = path;
+    for (; *path; path++) {
+        if ((*path == '/' || *path == '\\') && path[1]) name = path + 1;
+    }
+    return name;
+}
+
 /* ---- Commands ---- */
 
 /* Cuts what was added after `start` so that it is not longer than `columns`. */
@@ -181,22 +189,38 @@ static int place_rank(const char *path) {
 }
 
 typedef struct shown_line {
-    char *path;   /* NULL if the files have nothing in common */
-    size_t files; /* 0 for a single file */
+    char *path;      /* NULL if the files have nothing in common */
+    size_t files;    /* 0 for a single file */
+    size_t variants; /* 0 if it is not a group of variants */
     bool rest;
     bool directory;
+    bool first; /* goes before the directory it was taken out of, if that has a line */
 } shown_line;
 
 static int by_place(const void *a, const void *b) {
     const shown_line *x = a, *y = b;
     int rank = place_rank(x->path) - place_rank(y->path);
     if (rank || !x->path) return rank;
+    if (x->first != y->first) return x->first ? -1 : 1;
     int order = strcmp(x->path, y->path);
     return order ? order : (int)x->rest - (int)y->rest;
 }
 
+/* Whether a line stands for files in a directory of which some have lines of their own. */
+static bool has_others(const shown_line *lines, size_t count, const shown_line *line) {
+    size_t n = line->path && line->files ? strlen(line->path) : 0;
+    if (n == 0) return false;
+    for (size_t i = 0; i < count; i++) {
+        const char *path = lines[i].path;
+        if (lines[i].first && path && strncmp(path, line->path, n) == 0 && path[n] == '/') {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void show_line(rt_text *out, const char *prefix, const char *one, const char *many,
-                      const shown_line *line) {
+                      const shown_line *line, bool others) {
     rt_text_put(out, prefix);
     if (!line->path) {
         rt_show_count(out, line->files, one, many);
@@ -204,9 +228,12 @@ static void show_line(rt_text *out, const char *prefix, const char *one, const c
         return;
     }
     rt_show_path(out, line->path, line->directory);
-    if (line->files) {
+    if (line->variants) {
+        rt_text_format(out, " (%zu variants)", line->variants);
+    } else if (line->files) {
         rt_text_put(out, " (");
-        rt_show_count(out, line->files, one, many);
+        if (others) rt_show_count(out, line->files, "other file", NULL);
+        else rt_show_count(out, line->files, one, many);
         if (line->rest) rt_text_put(out, " directly in it");
         rt_text_putc(out, ')');
     }
@@ -252,25 +279,146 @@ static size_t choose_entries(const rt_tree *files, entry *entries, size_t lines)
     }
 }
 
-void rt_show_files(rt_text *out, rt_tree *files, const char *prefix, const char *one,
-                   const char *many, size_t lines) {
-    if (files->failed) out->failed = true;
-    if (!files->top.first_child || out->failed) return;
-    if (lines == RT_NO_LIMIT) {
-        all_files all = {out, prefix};
-        rt_tree_walk(files, show_one, &all);
-        if (files->failed) out->failed = true;
-        return;
+/* ---- Files with a line of their own ---- */
+
+#define TAKEN 16 /* in `flags` of a node: it has its line */
+
+typedef struct special {
+    rt_node *node;
+    size_t depth;
+    size_t stem; /* length of the name without its ending, or of the whole name */
+} special;
+
+typedef struct special_list {
+    special *list; /* NULL while they are only counted */
+    size_t count;
+    size_t files;
+} special_list;
+
+static void find_special(void *context, rt_node *node, const char *path) {
+    special_list *found = context;
+    (void)path;
+    found->files += (node->flags & (RT_SHOW_FILE | RT_SHOW_WHOLE)) != 0;
+    if (!(node->flags & (RT_SHOW_ALONE | RT_SHOW_KNOWN))) return;
+    if (found->list) {
+        special *s = &found->list[found->count];
+        s->node = node;
+        s->depth = 0;
+        s->stem = node->name_length;
+        for (const rt_node *n = node->parent; n && !(node->flags & RT_SHOW_ALONE); n = n->parent) {
+            s->depth++;
+        }
+        for (size_t i = node->name_length; i-- > 1 && s->depth;) {
+            if (node->name[i] != '.') continue;
+            s->stem = i;
+            break;
+        }
     }
-    entry *entries = calloc(lines + 1, sizeof *entries);
-    shown_line *shown = calloc(lines + 1, sizeof *shown);
-    size_t count = 0;
-    if (entries && shown) {
-        rt_tree_count(files, RT_SHOW_FILE);
-        count = choose_entries(files, entries, lines);
-    } else {
+    found->count++;
+}
+
+static bool are_variants(const special *x, const special *y) {
+    return x->depth && y->depth && x->node->parent == y->node->parent && x->stem == y->stem &&
+           memcmp(x->node->name, y->node->name, x->stem) == 0;
+}
+
+static int by_importance(const void *a, const void *b) {
+    const special *x = a, *y = b;
+    if (x->depth != y->depth) return x->depth < y->depth ? -1 : 1;
+    if (x->depth && x->node->parent != y->node->parent) {
+        return x->node->parent->id < y->node->parent->id ? -1 : 1;
+    }
+    if (x->depth && !are_variants(x, y)) {
+        size_t shorter = x->stem < y->stem ? x->stem : y->stem;
+        int order = memcmp(x->node->name, y->node->name, shorter);
+        return order ? order : x->stem < y->stem ? -1 : 1;
+    }
+    return x->node->id < y->node->id ? -1 : x->node->id > y->node->id;
+}
+
+/* How many from `i` on share a line. Two are not worth hiding their names. */
+static size_t sharing(const special *list, size_t count, size_t i) {
+    size_t end = i + 1;
+    while (end < count && are_variants(&list[i], &list[end])) end++;
+    return end - i > 2 ? end - i : 1;
+}
+
+static void take(rt_text *out, special *list, size_t count, shown_line *line) {
+    rt_text path = {0};
+    size_t bare = 0; /* one of them has no ending: .prettierrc, .prettierrc.json */
+    for (size_t i = 0; i < count; i++) {
+        list[i].node->flags |= TAKEN;
+        bare += list[i].stem == list[i].node->name_length;
+    }
+    rt_tree_path(list[0].node, &path);
+    if (count > 1 && !path.failed) {
+        path.length -= list[0].node->name_length - list[0].stem;
+        rt_text_put(&path, bare ? "*" : ".*");
+        line->variants = count;
+    }
+    line->directory = (list[0].node->flags & RT_SHOW_WHOLE) != 0;
+    line->path = path.data;
+    if (path.failed) out->failed = true;
+}
+
+/*
+ * Gives special files their lines and marks them. In deeper directories those with the same
+ * depth get theirs together or not at all: "./packages/ (300 files)" says more than the names
+ * of six of them. "./ (300 files)" does not.
+ */
+static size_t take_special(rt_text *out, rt_tree *files, shown_line *shown, size_t lines) {
+    special_list found = {NULL, 0, 0};
+    size_t used = 0;
+    rt_tree_walk(files, find_special, &found);
+    if (!found.count) return 0;
+    found.list = calloc(found.count, sizeof *found.list);
+    if (!found.list) {
         out->failed = true;
+        return 0;
     }
+    size_t count = found.count, left = found.files;
+    found.count = 0;
+    rt_tree_walk(files, find_special, &found);
+    qsort(found.list, count, sizeof *found.list, by_importance);
+    for (size_t i = 0, end; i < count; i = end) {
+        size_t needed = 0;
+        for (end = i; end < count && found.list[end].depth == found.list[i].depth;) {
+            if (needed && found.list[i].depth <= 2) break;
+            end += sharing(found.list, count, end);
+            needed++;
+        }
+        /* The files that are left need some lines, too. */
+        size_t others = left - (end - i);
+        if (used + needed + (others < lines / 3 ? others : lines / 3) > lines) break;
+        for (size_t j = i, n; j < end; j += n) {
+            n = sharing(found.list, count, j);
+            take(out, &found.list[j], n, &shown[used++]);
+        }
+        left -= end - i;
+    }
+    for (size_t i = 0; i < used; i++) shown[i].first = left > 0;
+    free(found.list);
+    return used;
+}
+
+static void copy_if_left(void *context, rt_node *node, const char *path) {
+    if (!node->flags || node->flags & TAKEN) return;
+    rt_node *copy = rt_tree_add(context, path);
+    if (copy) copy->flags = node->flags;
+}
+
+/* ---- Files in few lines ---- */
+
+/* The files of a tree without the special ones, one line per entry. */
+static size_t show_together(rt_text *out, rt_tree *files, shown_line *shown, size_t lines) {
+    if (!files->top.first_child || lines == 0) return 0;
+    entry *entries = calloc(lines + 1, sizeof *entries);
+    if (!entries) {
+        out->failed = true;
+        return 0;
+    }
+    rt_tree_count(files, RT_SHOW_FILE);
+    size_t count = choose_entries(files, entries, lines);
     for (size_t i = 0; i < count; i++) {
         const entry *e = &entries[i];
         rt_text path = {0};
@@ -282,11 +430,41 @@ void rt_show_files(rt_text *out, rt_tree *files, const char *prefix, const char 
         shown[i].path = path.data; /* NULL only for the top */
         if (path.failed) out->failed = true;
     }
-    if (!out->failed) {
-        qsort(shown, count, sizeof *shown, by_place);
-        for (size_t i = 0; i < count; i++) show_line(out, prefix, one, many, &shown[i]);
-    }
-    for (size_t i = 0; i < count; i++) free(shown[i].path);
-    free(shown);
     free(entries);
+    return count;
+}
+
+size_t rt_show_files(rt_text *out, rt_tree *files, const char *prefix, const char *one,
+                     const char *many, size_t lines) {
+    if (files->failed) out->failed = true;
+    if (!files->top.first_child || out->failed) return 0;
+    if (lines == RT_NO_LIMIT) {
+        all_files all = {out, prefix};
+        rt_tree_walk(files, show_one, &all);
+        if (files->failed) out->failed = true;
+        return 0;
+    }
+    rt_tree rest;
+    rt_tree_init(&rest);
+    shown_line *shown = calloc(lines + 1, sizeof *shown);
+    size_t count = 0;
+    if (shown) {
+        count = take_special(out, files, shown, lines);
+        if (count) rt_tree_walk(files, copy_if_left, &rest);
+        count += show_together(out, count ? &rest : files, shown + count, lines - count);
+    }
+    if (!shown || files->failed || rest.failed) out->failed = true;
+    if (!out->failed) {
+        bool others = false;
+        for (size_t i = 0; i < count; i++) others |= has_others(shown, count, &shown[i]);
+        for (size_t i = 0; i < count; i++) shown[i].first &= others;
+        qsort(shown, count, sizeof *shown, by_place);
+        for (size_t i = 0; i < count; i++) {
+            show_line(out, prefix, one, many, &shown[i], has_others(shown, count, &shown[i]));
+        }
+    }
+    for (size_t i = 0; shown && i < count; i++) free(shown[i].path);
+    free(shown);
+    rt_tree_free(&rest);
+    return count;
 }

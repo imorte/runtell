@@ -1,0 +1,60 @@
+runtell: app
+recorded 2026-12-25T09:00:00Z on linux arm64 with Runtell 0.1.1
+exit code 1 after 50 ms, 1 process
+Changed
+  nothing
+Configuration read
+  ./conf/0.yaml
+  ./conf/1.yaml
+  ./conf/2.yaml
+  ./conf/3.yaml
+  ./conf/4.yaml
+  ./conf/5.yaml
+  ./conf/6.yaml
+  ./conf/7.yaml
+  ./conf/8.yaml
+  ./Dockerfile
+  ./packages/p0/package.json
+  ./packages/p1/package.json
+  ./packages/p2/package.json
+  ./packages/p3/package.json
+  ./packages/p4/package.json
+  ./packages/p5/package.json
+  ./packages/p6/package.json
+  ./packages/p7/package.json
+  ./packages/p8/package.json
+  /opt/app/.env.production
+Programs started
+  app  [/usr/local/bin/app]  -> exit code 1
+Not found
+  ./part0.txt
+  ./part1.txt
+  ./part2.txt
+  ./part3.txt
+  ./part4.txt
+  ./part5.txt
+  ./part6.txt
+  ./part7.txt
+  ./.mocharc.js
+  ./.mocharc.cjs
+  ./.mocharc.yaml
+  ./.mocharc.yml
+  ./.mocharc.json
+  ./.mocharc.jsonc
+  ./.prettierrc
+  ./.prettierrc.json
+  ./.prettierrc.toml
+  ./.env
+  ./.env.local
+  ./package.json
+  /opt/app/.env
+  /etc/demo/app.conf
+  /etc/svc.conf
+  /package.json
+  ~/code/package.json
+Checked for access, but has none
+  /opt/app/key
+Failed for another reason
+  read     /dev/tty
+Other files read
+  /opt/app/lib/x

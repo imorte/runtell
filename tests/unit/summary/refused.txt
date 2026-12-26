@@ -15,8 +15,6 @@ Not allowed
   change   ./closed
   change   ./kept
   change   ./only-deleted
-Failed for another reason
-  change   /dev/tty
 Other files read
   ./later
 Left out (--all shows everything)

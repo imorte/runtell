@@ -1,0 +1,13 @@
+runtell: node main.js
+exit code 1 after 10 ms, 1 process
+Changed
+  nothing
+Looked for, but not found
+  ./lib/module
+  ./lib/module.js
+  ./lib/module.json
+  ./lib/module.node
+Other files read
+  ./main.js
+Left out (--all shows everything)
+  3 places where nothing was found

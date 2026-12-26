@@ -147,14 +147,6 @@ const char *rt_programs_path(const rt_programs *p, uint64_t process) {
 
 /* ---- Showing ---- */
 
-static const char *base_name(const char *path) {
-    const char *name = path;
-    for (; *path; path++) {
-        if ((*path == '/' || *path == '\\') && path[1]) name = path + 1;
-    }
-    return name;
-}
-
 /* The name the user knows it by: `sh`, even if that is a link to dash. */
 static const char *path_of(const rt_event *e) {
     const char *const *argv = e->u.process.argv;
@@ -162,14 +154,14 @@ static const char *path_of(const rt_event *e) {
 }
 
 static const char *name_of(const rt_event *e) {
-    return base_name(path_of(e));
+    return rt_base_name(path_of(e));
 }
 
 /* Hides secrets in the whole path: without what is before it, `user:x` looks harmless. */
 static void show_name(rt_text *out, const rt_event *e, const char *const *argv) {
     rt_text masked = {0};
     rt_mask_string(path_of(e), &masked);
-    rt_show_command(out, base_name(rt_text_string(&masked)), argv, MAX_COLUMNS);
+    rt_show_command(out, rt_base_name(rt_text_string(&masked)), argv, MAX_COLUMNS);
     if (masked.failed) out->failed = true;
     rt_text_free(&masked);
 }

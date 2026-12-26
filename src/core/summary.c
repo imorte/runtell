@@ -20,6 +20,7 @@ typedef enum list_id {
     LIST_CONFIG,
     LIST_OTHER,
     LIST_MISSING,
+    LIST_ASKED,
     LIST_READ_DENIED,
     LIST_WRITE_DENIED,
     LIST_CHECK_DENIED,
@@ -35,10 +36,12 @@ typedef enum list_id {
 static const size_t list_lines[LIST_COUNT] = {
     [LIST_WRITTEN] = 8,      [LIST_MADE] = 3,        [LIST_DELETED] = 4,
     [LIST_OPENED] = 4,
-    [LIST_CONFIG] = 7,       [LIST_OTHER] = 5,       [LIST_MISSING] = 6,
+    [LIST_CONFIG] = 7,       [LIST_OTHER] = 5,       [LIST_MISSING] = 7,
     [LIST_READ_DENIED] = 4,  [LIST_WRITE_DENIED] = 4, [LIST_READ_FAILED] = 3,
     [LIST_WRITE_FAILED] = 3, [LIST_CHECK_DENIED] = 3,
+    [LIST_ASKED] = 6,
 };
+#define MISSING_LINES 10 /* for LIST_MISSING if the command has failed: here is why */
 #define PROGRAM_LINES 9
 #define RENAME_LINES 4
 #define GAP_LINES 4
@@ -50,7 +53,7 @@ typedef struct summary {
     rt_activity activity;
     rt_programs programs;
     rt_tree lists[LIST_COUNT];
-    rt_map found_names; /* hashes of the names of all files that were found */
+    rt_map known_names; /* hashes of file names, with FOUND and WANTED_HERE */
     rt_text renamed;
     size_t renames;
     unsigned lost; /* everything the gaps say is missing */
@@ -62,6 +65,7 @@ typedef struct summary {
     size_t cache_read;
     size_t cache_written;
     size_t not_found;
+    size_t asked;
     size_t listed;
     size_t checked;
 } summary;
@@ -70,7 +74,10 @@ typedef struct summary {
 
 static void add_to(summary *s, list_id id, const char *path, bool whole) {
     rt_node *node = rt_tree_add(&s->lists[id], path);
-    if (node) node->flags |= whole ? RT_SHOW_WHOLE | RT_SHOW_FILE : RT_SHOW_FILE;
+    if (!node) return;
+    node->flags |= whole ? RT_SHOW_WHOLE | RT_SHOW_FILE : RT_SHOW_FILE;
+    if (rt_is_env_file(path)) node->flags |= RT_SHOW_ALONE;
+    else if (rt_is_known_config(path)) node->flags |= RT_SHOW_KNOWN;
 }
 
 static uint64_t hash_name(const char *path) {
@@ -82,10 +89,17 @@ static uint64_t hash_name(const char *path) {
     return h;
 }
 
+/* Bits in `known_names`. */
+enum { FOUND = 1, WANTED_HERE = 2 /* but not found in the project directory */ };
+
 static void remember_name(void *context, rt_node *node, const char *path) {
     summary *s = context;
-    if (!(node->flags & RT_USED_OK)) return;
-    if (!rt_map_add(&s->found_names, hash_name(path), 1)) s->out.failed = true;
+    size_t what = node->flags & RT_USED_OK ? FOUND : 0;
+    if (node->flags & RT_USED_MISSING && strncmp(path, "$PROJECT/", 9) == 0) what |= WANTED_HERE;
+    if (!what) return;
+    size_t *known = rt_map_add(&s->known_names, hash_name(path), what);
+    if (known) *known |= what;
+    else s->out.failed = true;
 }
 
 static void sort_change(void *context, rt_node *node, const char *path) {
@@ -134,19 +148,40 @@ static void sort_change(void *context, rt_node *node, const char *path) {
     }
 }
 
+/* Shells try the terminal, `ps` everything in /proc, and Node.js looks for settings of AIX. */
+static bool fails_all_the_time(const char *path) {
+    return strcmp(path, "/dev/tty") == 0 || strncmp(path, "/proc/", 6) == 0 ||
+           strcmp(path, "/etc/svc.conf") == 0 || strcmp(path, "/etc/netsvc.conf") == 0;
+}
+
 /*
  * Programs look for most files in many places. What a person wants to know about is
  * the setting that is not there and the file that was found nowhere.
  */
 static bool matters_when_missing(const summary *s, const rt_node *node, const char *path,
                                  rt_class class) {
-    bool found_elsewhere = rt_map_find(&s->found_names, hash_name(path)) != NULL;
-    if (node->flags & RT_USED_NOT_LOADED) return !found_elsewhere;
-    if (class != RT_CLASS_OTHER && class != RT_CLASS_CONFIG) return false;
-    if (class == RT_CLASS_CONFIG) {
-        return strncmp(path, "$PROJECT/", 9) == 0 || strncmp(path, "~/.", 3) == 0;
+    const size_t *name = rt_map_find(&s->known_names, hash_name(path));
+    size_t known = name ? *name : 0;
+    if (rt_is_env_file(path)) return true;
+    if (node->flags & RT_USED_NOT_LOADED) return !(known & FOUND);
+    bool project = strncmp(path, "$PROJECT/", 9) == 0;
+    if (class == RT_CLASS_CONFIG && (project || strncmp(path, "~/.", 3) == 0)) return true;
+    if (!(node->flags & RT_USED_NOT_OPENED) || known & FOUND) return false;
+    /* From the project directory many programs go up and look in each one. */
+    if (!project && known & WANTED_HERE) return false;
+    /* Programs try places such as /etc all the time, but this one has failed. */
+    if (rt_is_shared_place(path)) {
+        return s->failed && class != RT_CLASS_MANAGED && !fails_all_the_time(path);
     }
-    return (node->flags & RT_USED_NOT_OPENED) && !found_elsewhere;
+    return class == RT_CLASS_OTHER || class == RT_CLASS_CONFIG;
+}
+
+/* A program that only asks for a file can still fail without it, as Node.js does. */
+static bool may_be_why(const summary *s, const rt_node *node, const char *path, rt_class class) {
+    const size_t *name = rt_map_find(&s->known_names, hash_name(path));
+    return s->failed && !s->options->all && class == RT_CLASS_OTHER &&
+           node->flags & RT_USED_NOT_THERE && strncmp(path, "$PROJECT/", 9) == 0 &&
+           !(name && *name & FOUND);
 }
 
 static void sort_read(summary *s, const char *path, rt_class class) {
@@ -166,6 +201,7 @@ static void sort_read(summary *s, const char *path, rt_class class) {
 static void sort_failures(summary *s, const rt_node *node, const char *path) {
     unsigned flags = node->flags;
     bool all = s->options->all;
+    if (fails_all_the_time(path) && !all) return;
     if (flags & RT_USED_READ_DENIED) add_to(s, LIST_READ_DENIED, path, false);
     if (flags & (RT_USED_WRITE_DENIED | RT_USED_DELETE_DENIED)) {
         add_to(s, LIST_WRITE_DENIED, path, false);
@@ -213,8 +249,15 @@ static void sort_used(void *context, rt_node *node, const char *path) {
         if (all) add_to(s, LIST_CHECKED, path, false);
     }
     if ((flags & RT_USED_MISSING) && !(flags & (RT_USED_OK | RT_USED_TEMPORARY))) {
-        if (all || matters_when_missing(s, node, path, class)) add_to(s, LIST_MISSING, path, false);
-        else s->not_found++;
+        if (all || matters_when_missing(s, node, path, class)) {
+            add_to(s, LIST_MISSING, path, false);
+        } else {
+            s->not_found++;
+            if (may_be_why(s, node, path, class)) {
+                s->asked++;
+                add_to(s, LIST_ASKED, path, false);
+            }
+        }
     }
 }
 
@@ -230,10 +273,14 @@ static bool is_empty(const summary *s, list_id id) {
     return s->lists[id].top.first_child == NULL;
 }
 
-static void show_list(summary *s, list_id id, const char *prefix) {
+static size_t show_lines(summary *s, list_id id, const char *prefix, size_t lines) {
     bool made = id == LIST_MADE;
-    rt_show_files(&s->out, &s->lists[id], prefix, made ? "directory" : "file",
-                  made ? "directories" : NULL, s->options->all ? RT_NO_LIMIT : list_lines[id]);
+    return rt_show_files(&s->out, &s->lists[id], prefix, made ? "directory" : "file",
+                         made ? "directories" : NULL, s->options->all ? RT_NO_LIMIT : lines);
+}
+
+static size_t show_list(summary *s, list_id id, const char *prefix) {
+    return show_lines(s, id, prefix, list_lines[id]);
 }
 
 static void show_section(summary *s, const char *title, list_id id) {
@@ -329,7 +376,14 @@ static void show_programs(summary *s) {
 }
 
 static void show_failures(summary *s) {
-    show_section(s, s->options->all ? "Not found" : "Looked for, but not found", LIST_MISSING);
+    /* Many of them are a habit of the program, and not why it has failed. */
+    bool asked = s->asked && s->asked <= list_lines[LIST_ASKED];
+    if (!is_empty(s, LIST_MISSING) || asked) {
+        heading(s, s->options->all ? "Not found" : "Looked for, but not found");
+        show_lines(s, LIST_MISSING, "  ", s->failed ? MISSING_LINES : list_lines[LIST_MISSING]);
+        if (asked) show_list(s, LIST_ASKED, "  ");
+        if (asked) s->not_found -= s->asked;
+    }
     if (!is_empty(s, LIST_READ_DENIED) || !is_empty(s, LIST_WRITE_DENIED)) {
         heading(s, "Not allowed");
         show_list(s, LIST_READ_DENIED, "  read     ");
@@ -529,7 +583,7 @@ rt_status rt_summary_print(const rt_record *record, const rt_summary_options *op
     for (int i = 0; i < LIST_COUNT; i++) rt_tree_free(&s.lists[i]);
     rt_activity_free(&s.activity);
     rt_programs_free(&s.programs);
-    rt_map_free(&s.found_names);
+    rt_map_free(&s.known_names);
     rt_text_free(&s.renamed);
     rt_text_free(&s.out);
     return status;

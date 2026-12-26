@@ -1,0 +1,17 @@
+runtell: node main.js
+recorded 2026-12-25T09:00:00Z on linux arm64 with Runtell 0.1.1
+exit code 1 after 10 ms, 1 process
+Changed
+  nothing
+Programs started
+  node main.js  [/usr/bin/node]  -> exit code 1
+Not found
+  ./lib/module
+  ./lib/module.js
+  ./lib/module.json
+  ./lib/module.node
+  ./node_modules/x
+  ./a/main.js
+  /usr/lib/node/x
+Other files read
+  ./main.js

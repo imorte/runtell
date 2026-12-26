@@ -12,6 +12,9 @@
 /* The project directory becomes `.`. A directory gets a slash at the end. */
 void rt_show_path(rt_text *out, const char *path, bool directory);
 
+/* The last name in a path. */
+const char *rt_base_name(const char *path);
+
 /*
  * Shows a command as one would type it, cut off after `columns` characters. `name`
  * replaces the first argument if it is not NULL.
@@ -29,13 +32,17 @@ void rt_show_count(rt_text *out, size_t count, const char *one, const char *many
 
 /*
  * Shows the files in a tree in at most `lines` lines, putting files that are near each
- * other together: "./dist/ (12 files)". Each line starts with `prefix`.
+ * other together: "./dist/ (12 files)". Each line starts with `prefix`. Returns how many
+ * lines there are, which does not matter with RT_NO_LIMIT.
  *
  * Files are the nodes with RT_SHOW_FILE. RT_SHOW_WHOLE is for directories that are never
- * taken apart. `one` and `many` are what to call the files, as in rt_show_count.
+ * taken apart. A node with RT_SHOW_ALONE has a line of its own as long as there is one left.
+ * After those come the ones with RT_SHOW_KNOWN, nearest to the top first; they share a line
+ * only with their variants: "./.mocharc.* (6 variants)". `one` and `many` are what to call
+ * the files, as in rt_show_count.
  */
-enum { RT_SHOW_FILE = 1, RT_SHOW_WHOLE = 2 };
-void rt_show_files(rt_text *out, rt_tree *files, const char *prefix, const char *one,
-                   const char *many, size_t lines);
+enum { RT_SHOW_FILE = 1, RT_SHOW_WHOLE = 2, RT_SHOW_ALONE = 4, RT_SHOW_KNOWN = 8 };
+size_t rt_show_files(rt_text *out, rt_tree *files, const char *prefix, const char *one,
+                     const char *many, size_t lines);
 
 #endif

@@ -1,0 +1,12 @@
+{"type":"header","format":1,"tool":"0.1.1","os":"linux","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["node","main.js"]}
+{"type":"process","proc":1,"t":1000,"parent":0,"path":"/usr/bin/node","argv":["node","main.js"]}
+{"type":"file","proc":1,"t":2000,"op":"read","result":"ok","path":"$PROJECT/main.js"}
+{"type":"file","proc":1,"t":3000,"op":"probe","result":"missing","path":"$PROJECT/lib/module"}
+{"type":"file","proc":1,"t":4000,"op":"probe","result":"missing","path":"$PROJECT/lib/module.js"}
+{"type":"file","proc":1,"t":5000,"op":"probe","result":"missing","path":"$PROJECT/lib/module.json"}
+{"type":"file","proc":1,"t":6000,"op":"probe","result":"missing","path":"$PROJECT/lib/module.node"}
+{"type":"file","proc":1,"t":7000,"op":"probe","result":"missing","path":"$PROJECT/node_modules/x"}
+{"type":"file","proc":1,"t":8000,"op":"probe","result":"missing","path":"/usr/lib/node/x"}
+{"type":"file","proc":1,"t":9000,"op":"probe","result":"missing","path":"$PROJECT/a/main.js"}
+{"type":"exit","proc":1,"t":10000,"code":1}
+{"type":"end","events":10,"code":1}
