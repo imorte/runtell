@@ -54,9 +54,17 @@ typedef struct rt_trace_entry {
     size_t name; /* index */
     rt_trace_kind kind;
     bool matters; /* otherwise it is a file of the system, a cache, or the like */
-    size_t next;  /* the next one with this name, or RT_NONE */
     rt_trace_seen runs[2];
 } rt_trace_entry;
+
+/* A program did this with that name, and when: first, but for deleting it is the last time. */
+typedef struct rt_trace_moment {
+    size_t name; /* index */
+    size_t row;
+    uint64_t what; /* hash of a word, see rt_trace_find */
+    uint64_t time;
+    int side;
+} rt_trace_moment;
 
 /* How busy a program was in each part of its time. */
 #define RT_TRACE_PARTS 64
@@ -79,7 +87,6 @@ typedef struct rt_trace_row {
 typedef struct rt_trace_name {
     const char *text; /* safe to show */
     size_t length;
-    size_t first; /* entry with this name, or RT_NONE */
 } rt_trace_name;
 
 typedef struct rt_trace {
@@ -94,11 +101,16 @@ typedef struct rt_trace {
     rt_trace_name *names; /* also words */
     size_t name_count;
     size_t name_capacity;
-    rt_map by_name;
+    rt_map by_name; /* hash -> index; a file can have two */
 
     rt_trace_entry *entries; /* by row and kind, what matters first, then by time */
     size_t entry_count;
     size_t entry_capacity;
+    size_t *named; /* indexes of the entries, by name and row */
+
+    rt_trace_moment *moments; /* by name, run, what happened, and row */
+    size_t moment_count;
+    size_t moment_capacity;
     bool failed;
 } rt_trace;
 
@@ -106,19 +118,37 @@ typedef struct rt_trace {
 rt_status rt_trace_collect(rt_trace *t, const rt_trace_source *sources, int runs, rt_error *err);
 void rt_trace_free(rt_trace *t);
 
-/* The index of a name, which is added if there is none like it. */
-size_t rt_trace_name_of(rt_trace *t, const char *text, size_t length);
+/* A place in the timeline. */
+typedef struct rt_trace_place {
+    size_t row;
+    size_t entry; /* what was found there, or RT_NONE */
+    uint64_t time[2];
+    bool has_time[2];
+} rt_trace_place;
 
 /*
- * The entry with this name where the runs have seen `words`, or as much of that as there is.
- * Either word can be NULL. Returns RT_NONE if nobody had to do with it.
+ * Finds who did what `words` say with a file, host or variable: the same program in both runs if
+ * there is one, and the first to do it. The words are "written", "deleted" (here the last one
+ * counts), "renamed", "created", "maybe changed", "loaded", "read", "not found", "no access",
+ * "not allowed", "failed", the last two also with " to read" or " to change", those of
+ * rt_network_verb, "set" and "not set". NULL if there is nothing to look for in that run.
+ *
+ * If nobody did that, nothing is found, or with `loose` whatever was done with it. Then a word
+ * can be any text, such as "2.1 kB".
  */
-size_t rt_trace_find(const rt_trace *t, const char *name, size_t length,
-                     const char *const words[2]);
+bool rt_trace_find(const rt_trace *t, const char *name, size_t length,
+                   const char *const words[2], bool loose, rt_trace_place *found);
+
+/*
+ * The same for the first name that starts with `start`. If not `deep`, there must not be another
+ * slash in it.
+ */
+bool rt_trace_find_below(const rt_trace *t, const char *start, size_t length, bool deep,
+                         const char *const words[2], rt_trace_place *found);
 
 /*
  * Puts the entries in order again after `matters` of some has changed. From then on they have
- * other indexes, and rt_trace_find does not work any more.
+ * other indexes, and nothing can be found any more.
  */
 void rt_trace_sort(rt_trace *t);
 

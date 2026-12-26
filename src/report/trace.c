@@ -1,5 +1,6 @@
 #include "trace.h"
 
+#include "activity.h"
 #include "classify.h"
 #include "display.h"
 
@@ -8,7 +9,7 @@
 
 /* ---- Names ---- */
 
-size_t rt_trace_name_of(rt_trace *t, const char *text, size_t length) {
+static size_t name_of(rt_trace *t, const char *text, size_t length) {
     size_t *index = rt_map_add(&t->by_name, rt_hash(0, text, length), t->name_count);
     if (!index) t->failed = true;
     if (!index || *index < t->name_count) return index ? *index : 0;
@@ -29,14 +30,14 @@ size_t rt_trace_name_of(rt_trace *t, const char *text, size_t length) {
     }
     memcpy(copy, text, length);
     copy[length] = '\0';
-    rt_trace_name name = {copy, length, RT_NONE};
+    rt_trace_name name = {copy, length};
     t->names[t->name_count] = name;
     return t->name_count++;
 }
 
 static size_t take_name(rt_trace *t, rt_text *text) {
     if (text->failed) t->failed = true;
-    size_t index = rt_trace_name_of(t, rt_text_string(text), text->length);
+    size_t index = name_of(t, rt_text_string(text), text->length);
     rt_text_free(text);
     return index;
 }
@@ -213,7 +214,7 @@ static void free_owners(owners *o) {
 
 /* ---- Times ---- */
 
-/* `size` 1: only when they started and ended. Then once more to count what is in between. */
+/* First only when they started and ended. Then once more, to count what is in between. */
 static bool measure(rt_trace *t, const rt_trace_source *source, int side, bool counts) {
     const rt_record *record = source->record;
     owners o;
@@ -271,12 +272,16 @@ static void find_ends(rt_trace *t, const rt_trace_source *source, int side) {
 /* Bits in `done`. */
 enum { DONE_READ = 1, DONE_CHANGE = 2, REFUSED_READ = 4, REFUSED_CHANGE = 8, DELETED_LAST = 16 };
 
+/* `rank` of a file: from here on somebody has written to it, or maybe. */
+#define RANK_OPENED 12
+
 typedef struct collector {
     rt_trace *t;
     const rt_trace_source *source;
     int side;
     rt_map files;     /* hash of a path -> index in `known` */
     rt_map entries;   /* hash of a row, a kind and a name -> index */
+    rt_map moments;   /* hash of what belongs together in one -> index */
     rt_map variables; /* hash of a name -> 1 if it matters */
     struct known_file {
         size_t name;
@@ -313,7 +318,6 @@ static rt_trace_seen *seen_by(collector *c, size_t row, rt_trace_kind kind, uint
         new_one.row = row;
         new_one.name = name;
         new_one.kind = kind;
-        new_one.next = RT_NONE;
         new_one.runs[0].word = new_one.runs[1].word = RT_NONE;
         t->entries[t->entry_count++] = new_one;
     }
@@ -328,9 +332,37 @@ static rt_trace_seen *seen_by(collector *c, size_t row, rt_trace_kind kind, uint
 /* The first event with the best outcome counts. */
 static void see(rt_trace *t, rt_trace_seen *seen, uint8_t rank, const char *word, uint64_t time) {
     if (seen->word != RT_NONE && seen->rank >= rank) return;
-    seen->word = rt_trace_name_of(t, word, strlen(word));
+    seen->word = name_of(t, word, strlen(word));
     seen->rank = rank;
     seen->time = time;
+}
+
+/* See rt_trace_find. */
+static void remember(collector *c, size_t row, size_t name, const char *word, uint64_t time) {
+    rt_trace *t = c->t;
+    const uint64_t what = rt_hash(0, word, strlen(word));
+    size_t *index = rt_map_add(&c->moments, hash_number(hash_number(what, row), name),
+                               t->moment_count);
+    if (!index) {
+        t->failed = true;
+        return;
+    }
+    if (*index < t->moment_count) {
+        if (strcmp(word, "deleted") == 0) t->moments[*index].time = time;
+        return;
+    }
+    if (t->moment_count == t->moment_capacity) {
+        size_t bigger = t->moment_capacity ? t->moment_capacity * 2 : 1024;
+        rt_trace_moment *list = realloc(t->moments, bigger * sizeof *list);
+        if (!list) {
+            t->failed = true;
+            return;
+        }
+        t->moments = list;
+        t->moment_capacity = bigger;
+    }
+    const rt_trace_moment new_one = {name, row, what, time, c->side};
+    t->moments[t->moment_count++] = new_one;
 }
 
 static bool is_setting_of_user(const char *path) {
@@ -355,17 +387,22 @@ static const struct known_file *look_at_file(collector *c, const char *path) {
         return NULL;
     }
     const rt_class class = rt_classify(path);
-    rt_text pattern = {0}, name = {0};
+    rt_text pattern = {0}, name = {0}, own = {0};
+    struct known_file *file = &c->known[c->known_count++];
+    rt_show_path(&own, path, false);
     /* Two runs have files with other names that mean the same. */
     if (c->source->made && rt_made_path(c->source->made, path, &pattern)) {
         rt_show_path(&name, rt_text_string(&pattern), false);
+        file->name = take_name(t, &name);
+        /* The comparison uses the name that the file really had. */
+        const uint64_t key = rt_hash(0, rt_text_string(&own), own.length);
+        if (own.failed || !rt_map_add(&t->by_name, key, file->name)) t->failed = true;
+        rt_text_free(&own);
     } else {
-        rt_show_path(&name, path, false);
+        file->name = take_name(t, &own);
     }
     if (pattern.failed) t->failed = true;
     rt_text_free(&pattern);
-    struct known_file *file = &c->known[c->known_count++];
-    file->name = take_name(t, &name);
     file->is_quiet = class != RT_CLASS_OTHER && class != RT_CLASS_CONFIG;
     file->is_wanted = rt_is_env_file(path) ||
                       (class == RT_CLASS_CONFIG && is_setting_of_user(path));
@@ -373,46 +410,62 @@ static const struct known_file *look_at_file(collector *c, const char *path) {
     return file;
 }
 
-static void add_file(collector *c, size_t row, const rt_event *e, const char *path, bool is_new) {
+/* `op` is not always that of the event: a file gets its new name by a rename. */
+static void add_file(collector *c, size_t row, const rt_event *e, const char *path, rt_file_op op) {
     static const struct {
         const char *word;
         uint8_t rank;
         uint8_t done;
     } outcomes[] = {
-        [RT_FILE_WRITE] = {"written", 12, DONE_CHANGE},
+        [RT_FILE_WRITE] = {"written", RANK_OPENED + 1, DONE_CHANGE},
         [RT_FILE_DELETE] = {"deleted", 11, DONE_CHANGE},
         [RT_FILE_RENAME] = {"renamed", 10, DONE_CHANGE},
         [RT_FILE_MKDIR] = {"created", 9, DONE_CHANGE},
         [RT_FILE_LOAD] = {"loaded", 8, DONE_READ},
         [RT_FILE_READ] = {"read", 7, DONE_READ},
-        [RT_FILE_LIST] = {"listed", 6, 0},
+        [RT_FILE_LIST] = {"listed", 6, DONE_READ},
         [RT_FILE_PROBE] = {"there", 5, 0},
     };
-    const rt_file_op op = is_new ? RT_FILE_WRITE : e->u.file.op;
     const rt_result result = e->u.file.result;
+    const uint64_t time = e->time_us;
     const struct known_file *file = look_at_file(c, path);
     if (!file) return;
-    const bool only_asked = op == RT_FILE_PROBE || op == RT_FILE_LIST;
+    const size_t name = file->name;
+    const bool only_asked = op == RT_FILE_PROBE;
     const bool changes = outcomes[op].done == DONE_CHANGE;
     bool matters = false;
-    if (result == RT_RESULT_OK) matters = !file->is_quiet && !only_asked;
+    if (result == RT_RESULT_OK) matters = !file->is_quiet && !only_asked && op != RT_FILE_LIST;
     else if (result == RT_RESULT_MISSING) matters = file->is_wanted;
     else if (result == RT_RESULT_DENIED) matters = !only_asked && !file->is_habit;
-    rt_trace_seen *seen = seen_by(c, row, RT_TRACE_FILE, 0, file->name, matters);
+    rt_trace_seen *seen = seen_by(c, row, RT_TRACE_FILE, 0, name, matters);
     if (!seen) return;
     if (result == RT_RESULT_OK) {
-        see(c->t, seen, outcomes[op].rank, outcomes[op].word, e->time_us);
+        const bool maybe = op == RT_FILE_WRITE && e->u.file.op == RT_FILE_WRITE &&
+                           rt_is_open_for_both(c->source->record,
+                                               (size_t)(e - c->source->record->events));
+        if (maybe) see(c->t, seen, RANK_OPENED, "maybe changed", time);
+        else see(c->t, seen, outcomes[op].rank, outcomes[op].word, time);
         seen->done |= outcomes[op].done;
         if (changes) seen->done &= (uint8_t)~DELETED_LAST;
         if (op == RT_FILE_DELETE) seen->done |= DELETED_LAST;
+        if (maybe) remember(c, row, name, "maybe changed", time);
+        /* Nobody looks for those that only asked. */
+        if (!only_asked && op != RT_FILE_LIST) remember(c, row, name, outcomes[op].word, time);
+        if (op == RT_FILE_LOAD) remember(c, row, name, "read", time);
     } else if (result == RT_RESULT_DENIED && !only_asked) {
-        if (!(seen->done & (REFUSED_READ | REFUSED_CHANGE))) seen->refused_at = e->time_us;
+        if (!(seen->done & (REFUSED_READ | REFUSED_CHANGE))) seen->refused_at = time;
         seen->done |= changes ? REFUSED_CHANGE : REFUSED_READ;
-        see(c->t, seen, 1, "not allowed", e->time_us);
+        see(c->t, seen, 1, "not allowed", time);
+        remember(c, row, name, "not allowed", time);
+        remember(c, row, name, changes ? "not allowed to change" : "not allowed to read", time);
     } else if (result == RT_RESULT_MISSING) {
-        see(c->t, seen, 3, "not found", e->time_us);
+        see(c->t, seen, 3, "not found", time);
+        remember(c, row, name, "not found", time);
     } else {
-        see(c->t, seen, 2, result == RT_RESULT_DENIED ? "no access" : "failed", e->time_us);
+        const char *word = result == RT_RESULT_DENIED ? "no access" : "failed";
+        see(c->t, seen, 2, word, time);
+        remember(c, row, name, word, time);
+        remember(c, row, name, changes ? "failed to change" : "failed to read", time);
     }
 }
 
@@ -422,10 +475,10 @@ static void settle(rt_trace *t, rt_trace_seen *seen) {
     const bool refused = (seen->done & REFUSED_CHANGE && !(seen->done & DONE_CHANGE)) ||
                          (seen->done & REFUSED_READ && !(seen->done & DONE_READ));
     if (refused) {
-        seen->word = rt_trace_name_of(t, "not allowed", 11);
+        seen->word = name_of(t, "not allowed", 11);
         seen->time = seen->refused_at;
-    } else if (seen->done & DELETED_LAST && seen->rank == 12) {
-        seen->word = rt_trace_name_of(t, "written and deleted", 19);
+    } else if (seen->done & DELETED_LAST && seen->rank >= RANK_OPENED) {
+        seen->word = name_of(t, "written and deleted", 19);
     }
 }
 
@@ -436,13 +489,14 @@ static void add_connection(collector *c, size_t row, const rt_event *e) {
         [RT_RESULT_MISSING] = 3, [RT_RESULT_UNREACHABLE] = 2, [RT_RESULT_ERROR] = 1,
     };
     const rt_network *network = c->source->network;
+    const rt_result result = e->u.net.result;
     const rt_peer *peer = rt_network_find(network, e);
     rt_text name = {0};
     rt_peer own;
     memset(&own, 0, sizeof own);
     own.op = e->u.net.op;
     own.proto = e->u.net.proto;
-    own.host = rt_network_host(network, e);
+    own.host = peer ? peer->host : e->u.net.host;
     own.addr = e->u.net.addr;
     own.port = e->u.net.port;
     const bool matters = peer && rt_network_matters(network, peer);
@@ -454,9 +508,11 @@ static void add_connection(collector *c, size_t row, const rt_event *e) {
     } else {
         rt_network_show_place(&name, &own);
     }
-    rt_trace_seen *seen = seen_by(c, row, RT_TRACE_NET, own.op, take_name(c->t, &name), matters);
+    const size_t place = take_name(c->t, &name);
+    rt_trace_seen *seen = seen_by(c, row, RT_TRACE_NET, own.op, place, matters);
     if (!seen) return;
-    see(c->t, seen, ranks[e->u.net.result], rt_network_verb(&own, e->u.net.result), e->time_us);
+    see(c->t, seen, ranks[result], rt_network_verb(&own, result), e->time_us);
+    remember(c, row, place, rt_network_verb(&own, result), e->time_us);
 }
 
 static void add_lookup(collector *c, size_t row, const rt_event *e) {
@@ -464,17 +520,18 @@ static void add_lookup(collector *c, size_t row, const rt_event *e) {
     const size_t *matters = rt_map_find(&c->variables, rt_hash(0, name, strlen(name)));
     rt_text shown = {0}, value = {0};
     rt_show_shortened(&shown, name, 60);
-    rt_trace_seen *seen =
-        seen_by(c, row, RT_TRACE_VARIABLE, 0, take_name(c->t, &shown), matters && *matters);
+    const size_t place = take_name(c->t, &shown);
+    const char *word = e->u.env.is_set ? "set" : "not set";
+    rt_trace_seen *seen = seen_by(c, row, RT_TRACE_VARIABLE, 0, place, matters && *matters);
     if (seen && e->u.env.value) {
         rt_text_putc(&value, '"');
-        rt_show_shortened(&value, e->u.env.value, 60);
+        rt_show_value(&value, name, strlen(name), e->u.env.value, 60);
         rt_text_putc(&value, '"');
     }
     if (seen) {
-        see(c->t, seen, e->u.env.is_set ? 2 : 1,
-            e->u.env.value ? rt_text_string(&value) : e->u.env.is_set ? "set" : "not set",
+        see(c->t, seen, e->u.env.is_set ? 2 : 1, value.length ? rt_text_string(&value) : word,
             e->time_us);
+        remember(c, row, place, word, e->time_us);
     }
     if (value.failed) c->t->failed = true;
     rt_text_free(&value);
@@ -506,9 +563,9 @@ static bool add_events(collector *c) {
         }
         const size_t row = c->t->row_of[c->side][process];
         if (e->type == RT_EVENT_FILE) {
-            add_file(c, row, e, e->u.file.path, false);
+            add_file(c, row, e, e->u.file.path, e->u.file.op);
             if (e->u.file.op == RT_FILE_RENAME && e->u.file.result == RT_RESULT_OK) {
-                add_file(c, row, e, e->u.file.to, true);
+                add_file(c, row, e, e->u.file.to, RT_FILE_WRITE);
             }
         } else if (e->type == RT_EVENT_NET) {
             add_connection(c, row, e);
@@ -540,6 +597,181 @@ void rt_trace_sort(rt_trace *t) {
     if (t->entry_count) qsort(t->entries, t->entry_count, sizeof *t->entries, by_place);
 }
 
+/* ---- Finding ---- */
+
+typedef struct name_key {
+    size_t name;
+    size_t row;
+    size_t entry;
+} name_key;
+
+static int by_name(const void *a, const void *b) {
+    const name_key *x = a, *y = b;
+    if (x->name != y->name) return x->name < y->name ? -1 : 1;
+    if (x->row != y->row) return x->row < y->row ? -1 : 1;
+    return x->entry < y->entry ? -1 : x->entry > y->entry;
+}
+
+/* `row` RT_NONE comes after all others. */
+static int compare_moments(const rt_trace_moment *x, const rt_trace_moment *y) {
+    if (x->name != y->name) return x->name < y->name ? -1 : 1;
+    if (x->side != y->side) return x->side - y->side;
+    if (x->what != y->what) return x->what < y->what ? -1 : 1;
+    return x->row < y->row ? -1 : x->row > y->row;
+}
+
+static int by_moment(const void *a, const void *b) {
+    return compare_moments(a, b);
+}
+
+static bool sort_names(rt_trace *t) {
+    name_key *keys = malloc((t->entry_count + 1) * sizeof *keys);
+    t->named = malloc((t->entry_count + 1) * sizeof *t->named);
+    const bool ok = keys && t->named;
+    for (size_t i = 0; i < t->entry_count && ok; i++) {
+        const name_key key = {t->entries[i].name, t->entries[i].row, i};
+        keys[i] = key;
+    }
+    if (ok) qsort(keys, t->entry_count, sizeof *keys, by_name);
+    for (size_t i = 0; i < t->entry_count && ok; i++) t->named[i] = keys[i].entry;
+    if (t->moment_count) qsort(t->moments, t->moment_count, sizeof *t->moments, by_moment);
+    free(keys);
+    return ok;
+}
+
+/* The first of the moments that is not before this one. */
+static size_t search_moments(const rt_trace *t, const rt_trace_moment *key) {
+    size_t from = 0, to = t->moment_count;
+    while (from < to) {
+        const size_t middle = from + (to - from) / 2;
+        if (compare_moments(&t->moments[middle], key) < 0) from = middle + 1;
+        else to = middle;
+    }
+    return from;
+}
+
+/* The first entry with this name in this row or a later one, as an index in `named`. */
+static size_t search_entries(const rt_trace *t, size_t name, size_t row) {
+    size_t from = 0, to = t->entry_count;
+    while (from < to) {
+        const size_t middle = from + (to - from) / 2;
+        const rt_trace_entry *e = &t->entries[t->named[middle]];
+        if (e->name < name || (e->name == name && e->row < row)) from = middle + 1;
+        else to = middle;
+    }
+    return from;
+}
+
+/* What to look for in one run. */
+typedef struct wish {
+    size_t from, to; /* moments with this word */
+    bool anything;   /* there are none, and so everything counts */
+} wish;
+
+static const rt_trace_moment *moment_in_row(const rt_trace *t, const wish *w, size_t row) {
+    if (w->from == w->to) return NULL;
+    rt_trace_moment key = t->moments[w->from];
+    key.row = row;
+    const size_t i = search_moments(t, &key);
+    return i < w->to && t->moments[i].row == row ? &t->moments[i] : NULL;
+}
+
+/* When a program did what was looked for. */
+static bool find_time(const rt_trace *t, const wish *w, int side, size_t name, size_t row,
+                      uint64_t *time) {
+    if (w->anything) {
+        for (size_t i = search_entries(t, name, row); i < t->entry_count; i++) {
+            const rt_trace_entry *e = &t->entries[t->named[i]];
+            if (e->name != name || e->row != row) return false;
+            if (e->runs[side].word == RT_NONE) continue;
+            *time = e->runs[side].time;
+            return true;
+        }
+        return false;
+    }
+    const rt_trace_moment *moment = moment_in_row(t, w, row);
+    if (moment) *time = moment->time;
+    return moment != NULL;
+}
+
+/* The row where most of what is wished for happened, and then the one where it was first. */
+static bool find_place(const rt_trace *t, size_t name, const wish wishes[2], bool last,
+                       rt_trace_place *found) {
+    const int lead = wishes[0].from == wishes[0].to && wishes[1].from != wishes[1].to;
+    const bool by_moments = wishes[lead].from != wishes[lead].to;
+    size_t i = by_moments ? wishes[lead].from : search_entries(t, name, 0);
+    const size_t end = by_moments ? wishes[lead].to : t->entry_count;
+    int most = 0;
+    uint64_t best = 0;
+    if (!by_moments && !wishes[0].anything && !wishes[1].anything) return false;
+    for (; i < end; i++) {
+        rt_trace_place one;
+        memset(&one, 0, sizeof one);
+        if (!by_moments && t->entries[t->named[i]].name != name) break;
+        one.row = by_moments ? t->moments[i].row : t->entries[t->named[i]].row;
+        for (int side = 0; side < 2; side++) {
+            one.has_time[side] =
+                find_time(t, &wishes[side], side, name, one.row, &one.time[side]);
+        }
+        const int points = one.has_time[0] + one.has_time[1];
+        const uint64_t time = one.time[one.has_time[lead] ? lead : !lead];
+        if (points < most || !points) continue;
+        if (points == most && (last ? time <= best : time >= best)) continue;
+        most = points;
+        best = time;
+        *found = one;
+    }
+    if (!most) return false;
+    const size_t entry = search_entries(t, name, found->row);
+    found->entry = t->named[entry];
+    return true;
+}
+
+static wish wish_for(const rt_trace *t, size_t name, int side, const char *word, bool loose) {
+    wish w = {0, 0, false};
+    if (!word) return w;
+    rt_trace_moment key = {name, 0, rt_hash(0, word, strlen(word)), 0, side};
+    w.from = search_moments(t, &key);
+    key.row = RT_NONE;
+    w.to = search_moments(t, &key);
+    w.anything = loose && w.from == w.to;
+    return w;
+}
+
+static bool is_last(const char *const words[2]) {
+    const char *word = words[0] ? words[0] : words[1];
+    return word && strcmp(word, "deleted") == 0;
+}
+
+bool rt_trace_find(const rt_trace *t, const char *name, size_t length,
+                   const char *const words[2], bool loose, rt_trace_place *found) {
+    /* A directory has a slash at the end, except where it was used. */
+    if (length > 1 && name[length - 1] == '/') length--;
+    const size_t *index = rt_map_find(&t->by_name, rt_hash(0, name, length));
+    if (!index) return false;
+    const wish wishes[2] = {wish_for(t, *index, 0, words[0], loose),
+                            wish_for(t, *index, 1, words[1], loose)};
+    return find_place(t, *index, wishes, is_last(words), found);
+}
+
+bool rt_trace_find_below(const rt_trace *t, const char *start, size_t length, bool deep,
+                         const char *const words[2], rt_trace_place *found) {
+    const rt_trace_moment *best = NULL;
+    for (int side = 0; side < 2; side++) {
+        const uint64_t what = words[side] ? rt_hash(0, words[side], strlen(words[side])) : 0;
+        for (size_t i = 0; i < t->moment_count && words[side]; i++) {
+            const rt_trace_moment *one = &t->moments[i];
+            const rt_trace_name *name = &t->names[one->name];
+            if (one->what != what || one->side != side) continue;
+            if (best && one->time >= best->time) continue;
+            if (name->length <= length || memcmp(name->text, start, length) != 0) continue;
+            if (deep || !strchr(name->text + length, '/')) best = one;
+        }
+    }
+    return best && rt_trace_find(t, t->names[best->name].text, t->names[best->name].length, words,
+                                 false, found);
+}
+
 /* ---- Interface ---- */
 
 rt_status rt_trace_collect(rt_trace *t, const rt_trace_source *sources, int runs, rt_error *err) {
@@ -564,6 +796,7 @@ rt_status rt_trace_collect(rt_trace *t, const rt_trace_source *sources, int runs
         entries = c.entries;
         rt_map_free(&c.files);
         rt_map_free(&c.variables);
+        rt_map_free(&c.moments);
         free(c.known);
     }
     rt_map_free(&entries);
@@ -573,11 +806,7 @@ rt_status rt_trace_collect(rt_trace *t, const rt_trace_source *sources, int runs
         settle(t, &t->entries[i].runs[1]);
     }
     rt_trace_sort(t);
-    for (size_t i = t->entry_count; i-- > 0;) {
-        rt_trace_name *name = &t->names[t->entries[i].name];
-        t->entries[i].next = name->first;
-        name->first = i;
-    }
+    if (!sort_names(t)) t->failed = true;
     return t->failed ? rt_fail(err, RT_ERR_NOMEM, 0, "out of memory") : RT_OK;
 }
 
@@ -589,35 +818,7 @@ void rt_trace_free(rt_trace *t) {
     free(t->row_of[1]);
     free(t->names);
     free(t->entries);
+    free(t->named);
+    free(t->moments);
     memset(t, 0, sizeof *t);
-}
-
-/* A name can have many entries. Looking at some of them is enough. */
-#define MOST_CANDIDATES 1000
-
-size_t rt_trace_find(const rt_trace *t, const char *name, size_t length,
-                     const char *const words[2]) {
-    /* A directory has a slash at the end, except where it was used. */
-    if (length > 1 && name[length - 1] == '/') length--;
-    const size_t *index = rt_map_find(&t->by_name, rt_hash(0, name, length));
-    size_t best = RT_NONE;
-    int most = -1;
-    if (!index) return RT_NONE;
-    size_t i = t->names[*index].first;
-    for (int looked = 0; i != RT_NONE && looked < MOST_CANDIDATES; looked++) {
-        const rt_trace_entry *e = &t->entries[i];
-        int points = 0;
-        for (int side = 0; side < 2; side++) {
-            const char *word = e->runs[side].word == RT_NONE ? NULL
-                                                             : t->names[e->runs[side].word].text;
-            if (word && words[side] && strcmp(word, words[side]) == 0) points += 4;
-            else if (word && words[side]) points += 1;
-        }
-        if (points > most) {
-            most = points;
-            best = i;
-        }
-        i = e->next;
-    }
-    return best;
 }

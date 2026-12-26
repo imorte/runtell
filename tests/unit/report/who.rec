@@ -1,0 +1,80 @@
+{"type": "header", "format": 2, "tool": "0.4.0", "os": "linux", "arch": "arm64", "started": "2026-12-26T10:00:00Z", "cwd": "$PROJECT", "argv": ["sh", "build.sh"], "watched": ["files", "net", "env", "children"]}
+{"type": "process", "proc": 1, "t": 1000, "parent": 0, "path": "/bin/sh", "argv": ["sh", "build.sh"], "env": ["PATH", "DB_PASSWORD"]}
+{"type": "file", "proc": 1, "t": 2000, "op": "probe", "result": "missing", "path": "$PROJECT/out.js"}
+{"type": "file", "proc": 1, "t": 2100, "op": "read", "result": "missing", "path": "$PROJECT/.env"}
+{"type": "process", "proc": 2, "t": 3000, "parent": 1, "path": "/opt/bin/compiler", "argv": ["compiler", "src.js"]}
+{"type": "file", "proc": 2, "t": 4000, "op": "read", "result": "ok", "path": "$PROJECT/src.js"}
+{"type": "file", "proc": 2, "t": 50000, "op": "write", "result": "ok", "path": "$PROJECT/out.js", "existed": false}
+{"type": "file", "proc": 1, "t": 51000, "op": "read", "result": "ok", "path": "$PROJECT/out.js"}
+{"type": "file", "proc": 1, "t": 52000, "op": "write", "result": "ok", "path": "$PROJECT/old.txt", "existed": true}
+{"type": "file", "proc": 1, "t": 53000, "op": "read", "result": "ok", "path": "$PROJECT/old.txt"}
+{"type": "file", "proc": 2, "t": 54000, "op": "write", "result": "ok", "path": "$PROJECT/app.db", "existed": true}
+{"type": "file", "proc": 2, "t": 54000, "op": "read", "result": "ok", "path": "$PROJECT/app.db"}
+{"type": "file", "proc": 2, "t": 55000, "op": "list", "result": "denied", "path": "/opt/private"}
+{"type": "file", "proc": 2, "t": 56000, "op": "write", "result": "denied", "path": "/opt/locked.txt"}
+{"type": "file", "proc": 2, "t": 57000, "op": "mkdir", "result": "ok", "path": "$PROJECT/dist"}
+{"type": "file", "proc": 2, "t": 58000, "op": "write", "result": "ok", "path": "$PROJECT/dist/a.js", "existed": false}
+{"type": "file", "proc": 2, "t": 60000, "op": "write", "result": "ok", "path": "$PROJECT/new.part/late.js", "existed": false}
+{"type": "file", "proc": 2, "t": 61000, "op": "delete", "result": "ok", "path": "$PROJECT/old.txt"}
+{"type": "file", "proc": 1, "t": 62000, "op": "write", "result": "ok", "path": "$PROJECT/old.txt", "existed": false}
+{"type": "exit", "proc": 2, "t": 63000, "code": 0}
+{"type": "process", "proc": 3, "t": 64000, "parent": 1, "path": "/opt/bin/tidy\nup", "argv": ["tidy\nup"]}
+{"type": "file", "proc": 3, "t": 70000, "op": "delete", "result": "ok", "path": "$PROJECT/old.txt"}
+{"type": "file", "proc": 3, "t": 71000, "op": "rename", "result": "ok", "path": "$PROJECT/page0.tmp", "to": "$PROJECT/page0.html", "existed": true}
+{"type": "file", "proc": 3, "t": 71001, "op": "rename", "result": "ok", "path": "$PROJECT/page1.tmp", "to": "$PROJECT/page1.html", "existed": false}
+{"type": "file", "proc": 3, "t": 71002, "op": "rename", "result": "ok", "path": "$PROJECT/page2.tmp", "to": "$PROJECT/page2.html", "existed": false}
+{"type": "file", "proc": 3, "t": 71003, "op": "rename", "result": "ok", "path": "$PROJECT/page3.tmp", "to": "$PROJECT/page3.html", "existed": false}
+{"type": "file", "proc": 3, "t": 71004, "op": "rename", "result": "ok", "path": "$PROJECT/page4.tmp", "to": "$PROJECT/page4.html", "existed": false}
+{"type": "file", "proc": 3, "t": 71005, "op": "rename", "result": "ok", "path": "$PROJECT/page5.tmp", "to": "$PROJECT/page5.html", "existed": false}
+{"type": "file", "proc": 3, "t": 72000, "op": "rename", "result": "ok", "path": "$PROJECT/new.part", "to": "$PROJECT/new", "existed": false}
+{"type": "file", "proc": 3, "t": 73000, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73001, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73002, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73003, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73004, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73005, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73006, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73007, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73008, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73009, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73010, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73011, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73012, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73013, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73014, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73015, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73016, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73017, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73018, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73019, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73020, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73021, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73022, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73023, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73024, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73025, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 73026, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 77000, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 77001, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 77002, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 77003, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 79000, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "file", "proc": 3, "t": 79001, "op": "read", "result": "ok", "path": "$PROJECT/many.txt"}
+{"type": "exit", "proc": 3, "t": 80000, "code": 0}
+{"type": "process", "proc": 4, "t": 81000, "parent": 1, "path": "/opt/bin/evil‮gnp.exe", "argv": ["evil‮gnp.exe"]}
+{"type": "gap", "proc": 4, "t": 81500, "reason": "static", "lost": ["files", "net", "children"]}
+{"type": "exit", "proc": 4, "t": 82000, "code": 1}
+{"type": "net", "proc": 1, "t": 83000, "op": "resolve", "result": "ok", "host": "registry.example.com", "addrs": ["203.0.113.7"]}
+{"type": "net", "proc": 1, "t": 84000, "op": "connect", "proto": "tcp", "result": "ok", "addr": "203.0.113.7", "port": 443}
+{"type": "net", "proc": 1, "t": 85000, "op": "connect", "proto": "tcp", "result": "ok", "addr": "203.0.113.9", "port": 443}
+{"type": "net", "proc": 1, "t": 86000, "op": "resolve", "result": "ok", "host": "api.example.com", "addrs": ["203.0.113.7"]}
+{"type": "net", "proc": 1, "t": 87000, "op": "connect", "proto": "tcp", "result": "ok", "addr": "203.0.113.7", "port": 443}
+{"type": "process", "proc": 5, "t": 88000, "parent": 1, "path": "/opt/bin/late", "argv": ["late"]}
+{"type": "file", "proc": 5, "t": 88500, "op": "read", "result": "ok", "path": "/usr/share/zoneinfo/UTC"}
+{"type": "net", "proc": 5, "t": 89000, "op": "resolve", "result": "ok", "host": "late.example.com", "addrs": ["203.0.113.9"]}
+{"type": "net", "proc": 5, "t": 90000, "op": "connect", "proto": "tcp", "result": "refused", "addr": "203.0.113.9", "port": 443}
+{"type": "exit", "proc": 5, "t": 91000, "code": 0}
+{"type": "env", "proc": 1, "t": 92000, "name": "DB_PASSWORD", "set": true, "value": "made-up-for-this-test"}
+{"type": "env", "proc": 1, "t": 93000, "name": "API_URL", "set": false}
+{"type": "exit", "proc": 1, "t": 100000, "code": 0}
+{"type": "end", "events": 78, "code": 0}

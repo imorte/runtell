@@ -21,7 +21,7 @@
 static void summarize(const char *record, size_t length, bool all, rt_text *out) {
     rt_record r;
     rt_error err = {RT_OK, 0, ""};
-    rt_summary_options options = {all, false, NULL};
+    rt_summary_options options = {all, false, NULL, 0};
     if (rt_record_parse(record, length, &r, &err) != RT_OK) return;
     FILE *f = tmpfile();
     if (!f) {
@@ -240,7 +240,7 @@ static void test_known_result(void) {
     rt_record r;
     rt_text got = {0};
     rt_run_result result = {3, 0};
-    rt_summary_options options = {false, false, &result};
+    rt_summary_options options = {false, false, &result, 0};
     FILE *f = tmpfile();
     if (!f) exit(1);
     CHECK(rt_record_parse(HEADER, strlen(HEADER), &r, NULL) == RT_OK);
@@ -258,7 +258,7 @@ static void test_known_result(void) {
 static void test_color(const char *fixtures) {
     rt_text record = {0}, got = {0};
     rt_record r;
-    rt_summary_options options = {false, true, NULL};
+    rt_summary_options options = {false, true, NULL, 0};
     FILE *f = tmpfile();
     if (!f || !read_file(fixtures, "ok", ".rec", &record)) exit(1);
     CHECK(rt_record_parse(record.data, record.length, &r, NULL) == RT_OK);

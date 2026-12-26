@@ -461,6 +461,12 @@ void rt_survive_write_errors(void) {
     signal(SIGXFSZ, SIG_IGN);
 }
 
+bool rt_is_same_file(const char *a, const char *b) {
+    struct stat x, y;
+    return stat(a, &x) == 0 && stat(b, &y) == 0 && S_ISREG(x.st_mode) && x.st_dev == y.st_dev &&
+           x.st_ino == y.st_ino;
+}
+
 static rt_status fail_with_errno(rt_error *err) {
     int code = errno;
     return rt_fail(err, RT_ERR_IO, 0, "cannot write this file: %s", strerror(code));

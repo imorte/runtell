@@ -117,6 +117,32 @@ async function open(...args) {
 
 const record = name => path.join(records, name + '.rec');
 
+/* Opens the program in this row, or closes it, and shows one of its lists. */
+async function choose(program, tab) {
+    if (!(await count(`.row.open[data-program="${program}"]`))) await click(`.row[data-program="${program}"] .title`);
+    await click(`[data-key="tab-${program}-${tab}"]`);
+}
+
+/* The text of each cell of a table. */
+const cells = selector => read(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(r => [...r.children].map(c => c.textContent))`);
+
+/* What is drawn in the timeline, as [program, run, from, to] with times in ms. */
+const drawn = (selector, end) => read(`[...document.querySelectorAll('.row')].flatMap(row => {
+    const plot = row.querySelector('.plot').getBoundingClientRect(), two = row.closest('.two');
+    const time = x => Math.round((x - plot.left) / plot.width * ${end});
+    return [...row.querySelectorAll(${JSON.stringify(selector)})].map(e => {
+        const b = e.getBoundingClientRect(), dot = e.classList.contains('dot'), middle = time((b.left + b.right) / 2);
+        const lower = (b.top + b.bottom) / 2 > row.getBoundingClientRect().top + 20;
+        return [+row.dataset.program, two && lower ? 'b' : 'a', dot ? middle : time(b.left), dot ? middle : time(b.right)];
+    });
+})`);
+
+function same(got, wanted, within, what) {
+    const near = got && got.length === wanted.length &&
+        got.every((g, i) => g.every((x, k) => typeof x === 'number' ? Math.abs(x - wanted[i][k]) <= within : x === wanted[i][k]));
+    check(near, `${what}: ${JSON.stringify(got)}, not ${JSON.stringify(wanted)}`);
+}
+
 async function testComparison() {
     await open('diff', record('diff/settings.a'), record('diff/settings.b'));
     check(await count('.found tbody tr') === 5, 'the first five differences are shown');
@@ -136,8 +162,93 @@ async function testComparison() {
     check(await count('.more-of') === 0, 'Escape closes the program');
 
     await open('diff', record('diff/same.a'), record('diff/same.b'));
-    check((await text('.found')).startsWith('Nothing that matters'), 'the same twice is no difference');
+    check((await text('.found')).startsWith('No differences that matter'), 'the same twice is no difference');
     check(await count('.dot') === 0, 'and has no marks');
+}
+
+/* Everything in its place: the right program, run and time. */
+async function testPlaces() {
+    await open('diff', record('report/times.a'), record('report/times.b'));
+    if (await count('.found .more')) await click('.found .more');
+    check(await read(`document.activeElement.classList.contains('more')`), 'the button for all differences keeps the focus');
+    same(await drawn('.span', 200), [[0, 'a', 0, 200], [0, 'b', 10, 200], [1, 'a', 50, 90], [1, 'b', 100, 190], [2, 'b', 120, 160]], 1.5, 'bars');
+    const dots = (await drawn('.dot', 200)).sort((x, y) => x[0] - y[0] || (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0) || x[2] - y[2]);
+    const wanted = [[0, 'a', [20, 30, 40, 41, 65, 70]], [0, 'b', [20, 30, 40, 41, 70]], [1, 'a', [50, 90]], [1, 'b', [100, 190]], [2, 'b', [120]]];
+    same(dots, wanted.flatMap(([p, side, times]) => times.map(t => [p, side, t, t])), 1.5, 'marks');
+    const color = side => read(`[getComputedStyle(document.querySelector('.lane.${side} .span')).color, getComputedStyle(document.querySelector('.key.${side}')).backgroundColor]`);
+    const [a, b] = [await color('a'), await color('b')];
+    check(a[0] === a[1] && b[0] === b[1] && a[0] !== b[0], 'each run has its color');
+
+    const table = await cells('.found tbody tr');
+    const row = name => (table.find(r => r[1] === name) || []).slice(2).join(', ');
+    check(row('./config.json') === 'read, not found, node', 'the values are at their run: ' + row('./config.json'));
+    check(row('./report.txt') === 'wrote, no, node', 'only one of them wrote it: ' + row('./report.txt'));
+    check(row('DB_PASSWORD') === '"***", "***", node', 'a password is hidden: ' + row('DB_PASSWORD'));
+    await choose(1, 'files');
+    check((await cells('.more-of .list tbody tr')).join() === './report.txt,read66 ms,not found110 ms', 'a program has what it saw itself');
+    await read(`document.querySelector('[data-key="tab-1-net"]').focus()`);
+    await press('Enter', 13);
+    check(await read(`document.activeElement.dataset.key`) === 'tab-1-net', 'a list that is chosen keeps the focus');
+
+    const ruler = await text('.ruler .plot');
+    await drag(0.1, 0.2);
+    check(await text('.ruler .plot') !== ruler && await count('.row.away') > 0, 'only a part of the time is shown');
+    await read(`[...document.querySelectorAll('.found tr')].find(r => r.textContent.includes('retry')).querySelector('button').click()`);
+    await sleep(50);
+    check(await text('.ruler .plot') === ruler, 'a difference outside of it can be seen');
+}
+
+async function drag(from, to) {
+    const [start, stop] = [await point('.overview .plot', from), await point('.overview .plot', to)];
+    await mouse('mousePressed', start, 'left');
+    await mouse('mouseMoved', stop, 'left');
+    await mouse('mouseReleased', stop, 'left');
+    await sleep(50);
+}
+
+async function search(what) {
+    await read(`document.querySelector('input[type=search]').select()`);
+    await call('Input.insertText', { text: what });
+    await sleep(300);
+}
+
+/* What is not shown must be said. */
+async function testHidden() {
+    await open('show', record('report/who'));
+    check((await text('.note')).startsWith('Incomplete: Runtell could not see everything'), 'a warning is near the top');
+    check((await text('.unseen')).includes('Statically linked'), 'and the reason below');
+    check(await read(`document.querySelectorAll('.row[data-program="2"] .span path')[1].getAttribute('d').startsWith('M28 ')`), 'bars have steps');
+    await choose(0, 'net');
+    const few = await count('.more-of .list tbody tr');
+    check((await text('.more-of')).includes('2 more hardly ever matter'), 'a list says what is not in it');
+    await click('.check input');
+    check(await count('.more-of .list tbody tr') === few + 2, 'everything can be shown');
+    await click('.check input');
+    await search('zoneinfo');
+    check(await count('.row') === 0 && (await text('.trace')).includes('1 more program matches, but only in what hardly ever matters'), 'something is found all the same');
+    await click('.trace .empty button');
+    check(await count('.row') === 2 && await count('mark') === 0, 'and can be shown');
+
+    await open('show', record('report/loop'));
+    check((await text('.runs')).includes('the record was cut short'), 'a record can be cut short');
+    await choose(1, 'files');
+    check((await text('.facts')).includes('its end was not seen'), 'then nobody knows how a program ended');
+
+    await open('show', record('report/long'));
+    check((await text('.runs')).includes('3 h 5 min') && /1 h.*2 h/.test(await text('.ruler .plot')), 'hours are hours');
+
+    const events = [{ type: 'header', format: 2, tool: '0.4.0', os: 'linux', arch: 'x64', started: '', cwd: '/', argv: ['make'], watched: ['files'] }];
+    for (let i = 1; i <= 5101; i++) events.push({ type: 'process', proc: i, t: i, parent: i > 1 ? 1 : 0, path: '/bin/cc', argv: ['cc', i + '.c'] });
+    events.push({ type: 'end', events: 5101, code: 0 });
+    const file = path.join(directory, 'many.rec');
+    fs.writeFileSync(file, events.map(e => JSON.stringify(e)).join('\n') + '\n');
+    await open('show', file);
+    const note = '101 more programs are not in this report';
+    check((await text('.trace')).includes(note), 'programs that are left out are counted');
+    await click('.next');
+    check(await count('.row') === 800 && await read(`document.activeElement.closest('.row').dataset.program`) === '400', 'the next ones can be shown');
+    await search('5101.c');
+    check((await text('.trace')).includes(note), 'also when nothing is found');
 }
 
 async function testOneRun() {
@@ -147,11 +258,7 @@ async function testOneRun() {
     check((await text('.did')).includes('Changed'), 'the page says what the command did');
 
     const ruler = await text('.ruler .plot');
-    const [from, to] = [await point('.overview .plot', 0.2), await point('.overview .plot', 0.4)];
-    await mouse('mousePressed', from, 'left');
-    await mouse('mouseMoved', to, 'left');
-    await mouse('mouseReleased', to, 'left');
-    await sleep(50);
+    await drag(0.2, 0.4);
     check(await text('.ruler .plot') !== ruler, 'dragging shows a part of the time');
     check(await read(`[...document.querySelectorAll('.clip')].every(c => getComputedStyle(c).overflow === 'hidden')`), 'bars are cut off');
     await press('Escape', 27);
@@ -179,6 +286,9 @@ async function testOneRun() {
     await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
     await sleep(100);
     check(await read('document.documentElement.scrollWidth <= innerWidth'), 'it fits on a small screen');
+    await open('diff', record('report/times.a'), record('report/times.b'));
+    check(await read(`[...document.querySelectorAll('.title')].every(t => t.getBoundingClientRect().width > 40)`), 'names can be read there');
+    check(await read(`[...document.querySelectorAll('.tag.diff')].every(t => t.getBoundingClientRect().right <= t.closest('.row').querySelector('.time').getBoundingClientRect().left)`), 'and nothing covers the timeline');
 }
 
 async function testHostile() {
@@ -214,6 +324,8 @@ fs.mkdirSync(profile, { recursive: true });
 try {
     await start();
     await testComparison();
+    await testPlaces();
+    await testHidden();
     await testOneRun();
     await testHostile();
 } catch (e) {

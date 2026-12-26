@@ -37,6 +37,7 @@ typedef struct rt_peer {
 typedef struct rt_network {
     const rt_event *events; /* of the record */
     rt_map peers; /* hash -> index in `list` */
+    rt_map counted; /* hash of the index of an event -> index in `list` */
     rt_map names; /* hash of an address -> index of the event that found it */
     rt_map open;  /* hash of a process and an address -> 1 + index of its last attempt, or 0 */
     rt_map states;       /* hash of a peer and an address or process -> did it work? */
@@ -69,9 +70,6 @@ void rt_network_free(rt_network *n);
  * program to itself.
  */
 const rt_peer *rt_network_find(const rt_network *n, const rt_event *e);
-
-/* The name that belongs to the address of an event, or NULL if nobody has looked it up. */
-const char *rt_network_host(const rt_network *n, const rt_event *e);
 
 /* The best result: a second address that works makes up for the first. */
 rt_result rt_network_outcome(const rt_peer *peer);

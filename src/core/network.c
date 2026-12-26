@@ -23,10 +23,6 @@ static const char *name_of(const rt_network *n, const rt_event *e) {
     return found ? n->events[*found].u.net.host : NULL;
 }
 
-const char *rt_network_host(const rt_network *n, const rt_event *e) {
-    return name_of(n, e);
-}
-
 /* The last lookup counts. */
 static bool remember_name(rt_network *n, const rt_event *e, size_t index) {
     const uint64_t scopes[] = {e->proc, 0};
@@ -81,11 +77,8 @@ static rt_peer *peer_of(rt_network *n, const rt_event *e) {
 }
 
 const rt_peer *rt_network_find(const rt_network *n, const rt_event *e) {
-    const char *host = name_of(n, e);
-    const bool one_line = host && !n->by_address;
-    const size_t *index = rt_map_find(&n->peers, hash_peer(e->u.net.op, e->u.net.proto,
-                                                           e->u.net.port, host,
-                                                           one_line ? NULL : e->u.net.addr));
+    /* Not by its name: later the same address can have got another one. */
+    const size_t *index = rt_map_find(&n->counted, hash_number(0, (uint64_t)(e - n->events)));
     return index ? &n->list[*index] : NULL;
 }
 
@@ -213,6 +206,7 @@ rt_status rt_network_collect(rt_network *n, const rt_record *record, bool by_add
             ok = begin_attempt(n, e, peer);
         }
         if (ok && e->u.net.op == RT_NET_RESOLVE) ok = remember_name(n, e, i);
+        ok = ok && rt_map_add(&n->counted, hash_number(0, i), (size_t)(peer - n->list));
         if (!ok) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
     }
     /* A name that was used is not worth a line of its own. */
@@ -228,6 +222,7 @@ rt_status rt_network_collect(rt_network *n, const rt_record *record, bool by_add
 
 void rt_network_free(rt_network *n) {
     rt_map_free(&n->peers);
+    rt_map_free(&n->counted);
     rt_map_free(&n->names);
     rt_map_free(&n->open);
     rt_map_free(&n->states);

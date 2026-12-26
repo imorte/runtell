@@ -473,6 +473,7 @@ rt_status rt_made_match(rt_made *a, rt_made *b, rt_error *err) {
 /* ---- Asking ---- */
 
 bool rt_is_temporary_place(const char *path) {
+    if (!path[0]) return false;
     for (size_t i = 1; path[i]; i++) {
         if (path[i] == '/' && is_temporary_place(path, i)) return true;
     }

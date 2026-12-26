@@ -61,6 +61,13 @@ typedef struct rt_activity {
 
 /* Free it even if this fails. */
 rt_status rt_activity_collect(rt_activity *a, const rt_record *record, rt_error *err);
+/*
+ * Opening a file for reading and writing is reported as two events with the same time, and `i`
+ * is the first of them. That is all there is to see: later writes to an open file are not
+ * reported.
+ */
+bool rt_is_open_for_both(const rt_record *record, size_t i);
+
 void rt_activity_free(rt_activity *a);
 
 #endif

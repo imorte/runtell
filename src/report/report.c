@@ -5,11 +5,12 @@
 
 #include "compare.h"
 #include "display.h"
+#include "secrets.h"
 #include "sha256.h"
 #include "summary.h"
 
-#include <errno.h>
 #include <inttypes.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -121,67 +122,56 @@ typedef struct report {
     rt_trace trace;
     rt_text out;
     size_t *shown_as; /* by row: its index in the page, or RT_NONE */
+    size_t *name_as;  /* the same for names, */
+    size_t *names;    /* and the other way round */
+    size_t name_count;
+    rt_map programs; /* hash of a path as it is shown -> a row where that program ran */
 } report;
 
-/* A place in the timeline. */
-typedef struct link {
-    size_t row;
-    size_t entry; /* or RT_NONE */
-    uint64_t time[2];
-    bool has_time[2];
-} link;
+static const rt_trace_place nowhere = {RT_NONE, RT_NONE, {0, 0}, {false, false}};
 
-static const link nowhere = {RT_NONE, RT_NONE, {0, 0}, {false, false}};
-
-static link link_to_entry(const rt_trace *t, size_t entry) {
-    link l = nowhere;
-    if (entry == RT_NONE) return l;
-    const rt_trace_entry *e = &t->entries[entry];
-    l.row = e->row;
-    l.entry = entry;
-    for (int side = 0; side < t->runs; side++) {
-        l.time[side] = e->runs[side].time;
-        l.has_time[side] = e->runs[side].word != RT_NONE;
-    }
-    return l;
-}
-
-static link link_to_name(const rt_trace *t, const char *name, const char *const words[2]) {
-    return link_to_entry(t, rt_trace_find(t, name, strlen(name), words));
-}
-
-/* "./dist/ (12 files)" leads to the first of them that somebody has used. */
-static link link_to_files(const rt_trace *t, const char *line, const char *const words[2]) {
-    link l = link_to_name(t, line, words);
+/* Of a line such as "./dist/ (12 files)" or "./.mocharc.* (6 variants)" how the names begin. */
+static size_t start_of_many(const char *line, bool *deep) {
     const char *end = strstr(line, "/ (");
-    if (l.row != RT_NONE || !end) return l;
-    const size_t length = (size_t)(end + 1 - line);
-    size_t first = RT_NONE;
-    for (size_t i = 0; i < t->name_count; i++) {
-        const rt_trace_name *name = &t->names[i];
-        if (name->first < first && name->length > length &&
-            memcmp(name->text, line, length) == 0) {
-            first = name->first;
-        }
-    }
-    return link_to_entry(t, first);
+    *deep = end != NULL;
+    if (end) return (size_t)(end + 1 - line);
+    end = strstr(line, "* (");
+    return end ? (size_t)(end - line) : 0;
 }
 
-static link link_to_processes(const rt_trace *t, const size_t process[2], bool at_end) {
-    link l = nowhere;
+/* `word` is for the run `side`. A line for many files leads to the first of them. */
+static rt_trace_place find_files(const rt_trace *t, const char *line, const char *word, int side) {
+    rt_trace_place place = nowhere;
+    const char *words[2] = {NULL, NULL};
+    bool deep;
+    size_t length = start_of_many(line, &deep);
+    words[side] = word;
+    if (rt_trace_find(t, line, strlen(line), words, false, &place)) return place;
+    if (length && rt_trace_find_below(t, line, length, deep, words, &place)) return place;
+    /* It was not deleted under this name, but moved away first. */
+    if (strcmp(word, "deleted") == 0) return find_files(t, line, "renamed", side);
+    /* It came here together with a directory that was renamed. */
+    for (length = strlen(line); strcmp(word, "written") == 0 && length-- > 1;) {
+        if (line[length] == '/' && rt_trace_find(t, line, length, words, false, &place)) break;
+    }
+    return place;
+}
+
+static rt_trace_place place_of(const rt_trace *t, const size_t process[2], bool at_end) {
+    rt_trace_place place = nowhere;
     for (int side = 0; side < t->runs; side++) {
         if (process[side] == RT_NO_PROCESS) continue;
         const size_t row = t->row_of[side][process[side]];
-        if (l.row != RT_NONE && l.row != row) continue;
+        if (place.row != RT_NONE && place.row != row) continue;
         const rt_trace_run *run = &t->rows[row].runs[side];
-        l.row = row;
-        l.time[side] = at_end ? run->end : run->start;
-        l.has_time[side] = true;
+        place.row = row;
+        place.time[side] = at_end ? run->end : run->start;
+        place.has_time[side] = true;
     }
-    return l;
+    return place;
 }
 
-static void put_link(report *r, const link *l) {
+static void put_place(report *r, const rt_trace_place *l) {
     size_t row = l->row == RT_NONE ? RT_NONE : r->shown_as[l->row];
     put_index(&r->out, "program", row);
     put_key(&r->out, "at");
@@ -310,7 +300,7 @@ static void put_title(rt_text *out, const rt_process *process) {
     const rt_event *e = process->last->event;
     rt_text masked = {0}, name = {0}, all = {0};
     /* Hides secrets in the whole path: without what is before it, `user:x` looks harmless. */
-    rt_show_string(&masked, rt_program_path(e));
+    rt_mask_string(rt_program_path(e), &masked);
     const char *base = rt_base_name(rt_text_string(&masked));
     rt_show_command(&name, base, NULL, NAME_COLUMNS);
     rt_show_command(&all, base, rt_program_arguments(e), COMMAND_COLUMNS);
@@ -323,15 +313,40 @@ static void put_title(rt_text *out, const rt_process *process) {
     rt_text_free(&masked);
 }
 
+/* Only those that the page needs are in it. */
+static size_t use_name(report *r, size_t name) {
+    if (r->name_as[name] == RT_NONE) {
+        r->name_as[name] = r->name_count;
+        r->names[r->name_count++] = name;
+    }
+    return r->name_as[name];
+}
+
+/* No system has longer names, but a record can. */
+#define LONGEST_NAME 4000
+
+static void put_name(rt_text *out, const rt_trace_name *name) {
+    if (name->length <= LONGEST_NAME) {
+        put_string(out, name->text);
+        return;
+    }
+    rt_text cut = {0};
+    size_t length = LONGEST_NAME;
+    while (length && ((unsigned char)name->text[length] & 0xC0) == 0x80) length--;
+    rt_text_add(&cut, name->text, length);
+    rt_text_put(&cut, "...");
+    put_text(out, &cut);
+}
+
 /* [name, does it matter, what A saw, when, what B saw, when] */
 static void put_entry(report *r, const rt_trace_entry *e) {
     rt_text *out = &r->out;
     put_comma(out);
-    rt_text_format(out, "[%zu,%d", e->name, e->matters);
+    rt_text_format(out, "[%zu,%d", use_name(r, e->name), e->matters);
     for (int side = 0; side < r->trace.runs; side++) {
         const rt_trace_seen *seen = &e->runs[side];
         if (seen->word == RT_NONE) rt_text_put(out, ",-1,0");
-        else rt_text_format(out, ",%zu,%" PRIu64, seen->word, seen->time);
+        else rt_text_format(out, ",%zu,%" PRIu64, use_name(r, seen->word), seen->time);
     }
     rt_text_putc(out, ']');
 }
@@ -417,9 +432,9 @@ static void put_programs(report *r) {
     rt_text_putc(out, '\n');
     put_key(out, "names");
     rt_text_putc(out, '[');
-    for (size_t i = 0; i < t->name_count; i++) {
+    for (size_t i = 0; i < r->name_count; i++) {
         put_comma(out);
-        put_string(out, t->names[i].text);
+        put_name(out, &t->names[r->names[i]]);
     }
     rt_text_putc(out, ']');
 }
@@ -432,7 +447,7 @@ typedef struct finding {
     char *what; /* or NULL if there is something for the two sides */
     char *sides[2];
     size_t times;
-    link place;
+    rt_trace_place place;
 } finding;
 
 /* Of one run the same: `what` is "wrote" or NULL. */
@@ -487,54 +502,90 @@ static void free_findings(findings *f) {
     free(f->list);
 }
 
-/* Where a row of the comparison is in the timeline. */
-static link link_to_row(const rt_trace *t, const rt_row *row, bool is_variable) {
-    const char *const words[2] = {row->sides[0], row->sides[1]};
-    if (row->process[0] != RT_NO_PROCESS || row->process[1] != RT_NO_PROCESS) {
-        return link_to_processes(t, row->process, row->is_exit);
+/* The library of the same name was found in another place: each run has a path of its own. */
+static rt_trace_place find_paths(const rt_trace *t, char *const paths[2]) {
+    rt_trace_place place = nowhere, other = nowhere;
+    const char *const words[2][2] = {{"", NULL}, {NULL, ""}};
+    for (int side = 0; side < 2; side++) {
+        if (!paths[side] ||
+            !rt_trace_find(t, paths[side], strlen(paths[side]), words[side], true, &other)) {
+            continue;
+        }
+        if (place.row == RT_NONE) {
+            place = other;
+        } else if (place.row == other.row) {
+            place.time[side] = other.time[side];
+            place.has_time[side] = true;
+        }
     }
-    link l = link_to_name(t, row->name, words);
-    /* "libssl": the paths are what was different. */
-    for (int side = 0; side < 2 && l.row == RT_NONE; side++) {
-        const char *const none[2] = {NULL, NULL};
-        if (row->sides[side]) l = link_to_name(t, row->sides[side], none);
-    }
-    /* Nobody has asked for it, but the command was started with it. */
-    if (l.row == RT_NONE && is_variable && t->row_count) l.row = 0;
-    return l;
+    return place;
 }
 
-/* The program itself was another one. That is no file that somebody has read. */
-static link link_to_program(const rt_trace *t, const char *path) {
+static uint64_t hash_name(const char *name) {
+    return rt_hash(0, name, strlen(name));
+}
+
+/* Where each program ran first. */
+static void find_programs(report *r) {
+    const rt_trace *t = &r->trace;
+    rt_map known = {NULL, 0, 0}; /* hashes of paths: most programs run many times */
     for (size_t i = 0; i < t->row_count; i++) {
         for (int side = 0; side < t->runs; side++) {
             const rt_process *process = t->rows[i].runs[side].process;
             for (const rt_program *p = process ? process->first : NULL; p; p = p->next) {
                 const char *paths[] = {p->event->u.process.path, p->event->u.process.script};
                 for (int k = 0; k < 2; k++) {
+                    const size_t count = known.count;
+                    if (!paths[k]) continue;
+                    if (!rt_map_add(&known, hash_name(paths[k]), 0)) r->out.failed = true;
+                    if (known.count == count) continue;
                     rt_text shown = {0};
-                    if (!paths[k] || strcmp(rt_base_name(paths[k]), rt_base_name(path)) != 0) {
-                        continue;
-                    }
                     rt_show_path(&shown, paths[k], false);
-                    const bool same = strcmp(rt_text_string(&shown), path) == 0;
+                    const uint64_t key = hash_name(rt_text_string(&shown));
+                    if (shown.failed || !rt_map_add(&r->programs, key, i)) r->out.failed = true;
                     rt_text_free(&shown);
-                    if (!same) continue;
-                    link l = nowhere;
-                    l.row = i;
-                    for (int s = 0; s < t->runs; s++) {
-                        l.has_time[s] = t->rows[i].runs[s].process != NULL;
-                        l.time[s] = t->rows[i].runs[s].start;
-                    }
-                    return l;
                 }
             }
         }
     }
-    return nowhere;
+    rt_map_free(&known);
 }
 
-static void add_rows(findings *f, const rt_trace *t, const char *title, rt_rows *rows,
+/* The program itself was another one. That is no file that somebody has read. */
+static rt_trace_place find_program(const report *r, const char *path) {
+    const size_t *row = rt_map_find(&r->programs, hash_name(path));
+    rt_trace_place place = nowhere;
+    if (!row) return place;
+    place.row = *row;
+    for (int side = 0; side < r->trace.runs; side++) {
+        const rt_trace_run *run = &r->trace.rows[*row].runs[side];
+        place.has_time[side] = run->process != NULL;
+        place.time[side] = run->start;
+    }
+    return place;
+}
+
+/* Where a row of the comparison is in the timeline. */
+static rt_trace_place find_row(const report *r, const rt_row *row, bool is_variable) {
+    const rt_trace *t = &r->trace;
+    const bool split = row->sides[0] || row->sides[1];
+    /* "wrote 10 in A, 9 in B" */
+    const char *both = strncmp(row->what, "wrote ", 6) == 0     ? "written"
+                       : strncmp(row->what, "deleted ", 8) == 0 ? "deleted"
+                                                                : "";
+    const char *const words[2] = {split ? row->sides[0] : both, split ? row->sides[1] : both};
+    rt_trace_place place = nowhere;
+    if (row->process[0] != RT_NO_PROCESS || row->process[1] != RT_NO_PROCESS) {
+        return place_of(t, row->process, row->is_exit);
+    }
+    if (rt_trace_find(t, row->name, strlen(row->name), words, true, &place)) return place;
+    if (split) place = find_paths(t, row->sides);
+    /* Nobody has asked for it, but the command was started with it. */
+    if (place.row == RT_NONE && is_variable && t->row_count) place.row = 0;
+    return place.row == RT_NONE ? find_program(r, row->name) : place;
+}
+
+static void add_rows(findings *f, const report *r, const char *title, rt_rows *rows,
                      bool is_variable) {
     rt_rows_sort(rows);
     for (size_t i = 0; i < rows->count; i++) {
@@ -545,73 +596,104 @@ static void add_rows(findings *f, const rt_trace *t, const char *title, rt_rows 
         one->sides[0] = copy_of(f, row->sides[0]);
         one->sides[1] = copy_of(f, row->sides[1]);
         one->times = row->times;
-        one->place = link_to_row(t, row, is_variable);
-        if (one->place.row == RT_NONE) one->place = link_to_program(t, row->name);
+        one->place = find_row(r, row, is_variable);
     }
 }
 
-/* Each line is a file, or a directory with many. `what` is the same for all, or NULL. */
-static void add_files(findings *f, const rt_trace *t, const char *title, const char *what,
-                      rt_tree *tree, const char *one, const char *many, int side) {
+/* Files that are shown together, each with the same thing done to them. */
+typedef struct file_list {
+    const char *title;
+    const char *what; /* or NULL if the title says it */
+    const char *word; /* the same for rt_trace_find */
+    const char *one, *many; /* what to call them */
+} file_list;
+
+/* Each line is a file, or a directory with many. `side` is -1 if there is only one run. */
+static void add_files(findings *f, const rt_trace *t, const file_list *list, rt_tree *tree,
+                      int side) {
     rt_text lines = {0};
     if (!tree->top.first_child) return;
-    rt_show_files(&lines, tree, "", one, many, MOST_LINES);
+    rt_show_files(&lines, tree, "", list->one ? list->one : "file", list->many, MOST_LINES);
     if (lines.failed) f->failed = true;
     char *line = lines.data;
     while (line && *line) {
         char *end = line + strcspn(line, "\n");
-        const char *words[2] = {NULL, NULL};
         const bool last = !*end;
         *end = '\0';
-        finding *new_one = add_finding(f, title, line, side < 0 ? what : NULL);
-        words[side < 0 ? 0 : side] = what;
-        if (new_one) {
-            new_one->place = link_to_files(t, line, words);
-            if (side >= 0) new_one->sides[side] = copy_of(f, what);
+        finding *one = add_finding(f, list->title, line, side < 0 ? list->what : NULL);
+        if (one) {
+            one->place = find_files(t, line, list->word, side < 0 ? 0 : side);
+            if (side >= 0) one->sides[side] = copy_of(f, list->what);
         }
         line = last ? NULL : end + 1;
     }
     rt_text_free(&lines);
 }
 
-static void find_differences(findings *f, const rt_trace *t, rt_comparison *c) {
+/* What the comparison calls it, and what it is called where it happened. */
+static const char *word_for(const char *verb) {
+    return strcmp(verb, "wrote") == 0 ? "written" : verb[0] ? verb : "read";
+}
+
+static void find_differences(findings *f, const report *r, rt_comparison *c) {
     rt_section sections[RT_SECTIONS];
     rt_file_section files[RT_FILE_SECTIONS];
     rt_comparison_sections(c, sections);
     rt_comparison_files(c, files);
     for (int i = 0; i < RT_SECTIONS; i++) {
-        add_rows(f, t, sections[i].title, sections[i].rows, sections[i].rows == &c->variables);
+        add_rows(f, r, sections[i].title, sections[i].rows, sections[i].rows == &c->variables);
     }
     for (int i = 0; i < RT_FILE_SECTIONS; i++) {
-        if (i == RT_CHANGED_SECTION) add_rows(f, t, files[i].title, &c->amounts, false);
+        const char *verb = files[i].verb;
+        const file_list list = {files[i].title, verb[0] ? verb : "read", word_for(verb), NULL,
+                                NULL};
+        if (i == RT_CHANGED_SECTION) add_rows(f, r, files[i].title, &c->amounts, false);
         for (int side = 0; side < 2; side++) {
-            add_files(f, t, files[i].title, files[i].verb[0] ? files[i].verb : "read",
-                      &files[i].trees[side], "file", NULL, side);
+            add_files(f, &r->trace, &list, &files[i].trees[side], side);
         }
     }
 }
 
 /* ---- What one run did ---- */
 
-static void add_changes(findings *f, const rt_trace *t, rt_summary *s) {
-    static const char title[] = "Changed";
-    const char *nothing = rt_summary_nothing(s);
-    rt_text text = {0};
-    add_files(f, t, title, "changed", &s->lists[RT_LIST_CHANGED], "file", NULL, -1);
-    add_files(f, t, title, "wrote", &s->lists[RT_LIST_WRITTEN], "file", NULL, -1);
-    add_files(f, t, title, "created", &s->lists[RT_LIST_MADE], "directory", "directories", -1);
-    add_files(f, t, title, "deleted", &s->lists[RT_LIST_DELETED], "file", NULL, -1);
+/* The lines are "  renamed  old -> new". */
+static void add_renamed(findings *f, const rt_trace *t, const char *title, rt_summary *s) {
     char *line = s->renamed.data;
     while (line && *line) {
         static const char prefix[] = "  renamed  ", arrow[] = " -> ";
-        const char *const words[2] = {"written", NULL};
         char *end = line + strcspn(line, "\n");
         const bool last = !*end;
         *end = '\0';
         const char *names = line + strlen(prefix), *to = strstr(names, arrow);
         finding *one = add_finding(f, title, names, "renamed");
-        if (one && to) one->place = link_to_name(t, to + strlen(arrow), words);
+        if (one && to) {
+            const size_t behind = strlen(RT_REPLACED);
+            if ((size_t)(end - to) > behind && strcmp(end - behind, RT_REPLACED) == 0) {
+                end[-(ptrdiff_t)behind] = '\0';
+            }
+            one->place = find_files(t, to + strlen(arrow), "written", 0);
+        }
         line = last ? NULL : end + 1;
+    }
+}
+
+static void add_changes(findings *f, const rt_trace *t, rt_summary *s) {
+    static const char title[] = "Changed";
+    static const file_list changed = {title, "changed", "written", NULL, NULL};
+    static const file_list written = {title, "wrote", "written", NULL, NULL};
+    static const file_list made = {title, "created", "created", "directory", "directories"};
+    static const file_list deleted = {title, "deleted", "deleted", NULL, NULL};
+    const char *nothing = rt_summary_nothing(s);
+    rt_text text = {0};
+    add_files(f, t, &changed, &s->lists[RT_LIST_CHANGED], -1);
+    add_files(f, t, &written, &s->lists[RT_LIST_WRITTEN], -1);
+    add_files(f, t, &made, &s->lists[RT_LIST_MADE], -1);
+    add_files(f, t, &deleted, &s->lists[RT_LIST_DELETED], -1);
+    add_renamed(f, t, title, s);
+    if (s->renames > s->options->rename_lines) {
+        rt_show_count(&text, s->renames - s->options->rename_lines, "more file", NULL);
+        add_finding(f, title, rt_text_string(&text), "renamed");
+        rt_text_clear(&text);
     }
     if (nothing) add_finding(f, title, nothing, NULL);
     if (s->cache_changed) {
@@ -633,7 +715,7 @@ static void add_peer(findings *f, const rt_trace *t, const rt_peer *peer, rt_res
     rt_text place = {0};
     rt_network_show_place(&place, peer);
     finding *one = add_finding(f, "Network", rt_text_string(&place), words[0]);
-    if (one) one->place = link_to_name(t, rt_text_string(&place), words);
+    if (one) rt_trace_find(t, rt_text_string(&place), place.length, words, false, &one->place);
     if (place.failed) f->failed = true;
     rt_text_free(&place);
 }
@@ -667,10 +749,11 @@ static void add_variables(findings *f, const rt_trace *t, const rt_variables *v)
             if (!(set ? one->set : one->missing) || !rt_variable_matters(v, one, set)) continue;
             rt_text_add(&raw, one->name, one->length);
             rt_show_shortened(&name, rt_text_string(&raw), 60);
-            const link place = link_to_name(t, rt_text_string(&name), words);
+            rt_trace_place place = nowhere;
+            rt_trace_find(t, rt_text_string(&name), name.length, words, false, &place);
             if (set && one->value) {
                 rt_text_putc(&name, '=');
-                rt_show_shortened(&name, one->value, 60);
+                rt_show_value(&name, one->name, one->length, one->value, 60);
             }
             finding *shown = add_finding(f, "Environment variables", rt_text_string(&name),
                                          words[0]);
@@ -684,29 +767,33 @@ static void add_variables(findings *f, const rt_trace *t, const rt_variables *v)
 
 /* The same sections in the same order as in the text. */
 static void find_actions(findings *f, const rt_trace *t, rt_summary *s, const rt_variables *v) {
+    static const file_list opened = {"Opened for writing, maybe changed", NULL, "written", NULL,
+                                     NULL};
+    static const file_list config = {"Configuration read", NULL, "read", NULL, NULL};
     static const struct {
-        const char *title;
-        const char *what;
-        rt_list list;
+        rt_list id;
+        file_list list;
     } rest[] = {
-        {"Looked for, but not found", NULL, RT_LIST_MISSING},
-        {"Looked for, but not found", NULL, RT_LIST_ASKED},
-        {"Not allowed", "read", RT_LIST_READ_DENIED},
-        {"Not allowed", "change", RT_LIST_WRITE_DENIED},
-        {"Checked for access, but has none", NULL, RT_LIST_CHECK_DENIED},
-        {"Failed for another reason", "read", RT_LIST_READ_FAILED},
-        {"Failed for another reason", "change", RT_LIST_WRITE_FAILED},
-        {"Other files read", NULL, RT_LIST_OTHER},
+        {RT_LIST_MISSING, {"Looked for, but not found", NULL, "not found", NULL, NULL}},
+        {RT_LIST_ASKED, {"Looked for, but not found", NULL, "not found", NULL, NULL}},
+        {RT_LIST_READ_DENIED, {"Not allowed", "read", "not allowed to read", NULL, NULL}},
+        {RT_LIST_WRITE_DENIED, {"Not allowed", "change", "not allowed to change", NULL, NULL}},
+        {RT_LIST_CHECK_DENIED,
+         {"Checked for access, but has none", NULL, "no access", NULL, NULL}},
+        {RT_LIST_READ_FAILED,
+         {"Failed for another reason", "read", "failed to read", NULL, NULL}},
+        {RT_LIST_WRITE_FAILED,
+         {"Failed for another reason", "change", "failed to change", NULL, NULL}},
+        {RT_LIST_OTHER, {"Other files read", NULL, "read", NULL, NULL}},
     };
     add_changes(f, t, s);
-    add_files(f, t, "Opened for writing, maybe changed", NULL, &s->lists[RT_LIST_OPENED], "file",
-              NULL, -1);
+    add_files(f, t, &opened, &s->lists[RT_LIST_OPENED], -1);
     add_network(f, t, s);
-    add_files(f, t, "Configuration read", NULL, &s->lists[RT_LIST_CONFIG], "file", NULL, -1);
+    add_files(f, t, &config, &s->lists[RT_LIST_CONFIG], -1);
     add_variables(f, t, v);
     for (size_t i = 0; i < sizeof rest / sizeof *rest; i++) {
-        if (rest[i].list == RT_LIST_ASKED && !s->asked) continue;
-        add_files(f, t, rest[i].title, rest[i].what, &s->lists[rest[i].list], "file", NULL, -1);
+        if (rest[i].id == RT_LIST_ASKED && !s->asked) continue;
+        add_files(f, t, &rest[i].list, &s->lists[rest[i].id], -1);
     }
 }
 
@@ -725,7 +812,7 @@ static void put_findings(report *r, const char *key, const findings *f) {
         if (one->sides[0]) put_field(out, "a", one->sides[0]);
         if (one->sides[1]) put_field(out, "b", one->sides[1]);
         if (one->times > 1) put_number(out, "times", one->times);
-        put_link(r, &one->place);
+        put_place(r, &one->place);
         rt_text_putc(out, '}');
     }
     rt_text_putc(out, ']');
@@ -768,11 +855,11 @@ static rt_text part_of(const unsigned char *data, size_t size) {
     return part;
 }
 
-static rt_status write_page(report *r, FILE *out, rt_error *err) {
+static rt_status make_page(report *r, rt_text *page, rt_error *err) {
     rt_text html = part_of(rt_page_html, rt_page_html_size);
     rt_text css = part_of(rt_page_css, rt_page_css_size);
     rt_text js = part_of(rt_page_js, rt_page_js_size);
-    rt_text css_hash = {0}, js_hash = {0}, page = {0};
+    rt_text css_hash = {0}, js_hash = {0};
     put_hash(&css_hash, &css);
     put_hash(&js_hash, &js);
     const struct {
@@ -784,35 +871,29 @@ static rt_status write_page(report *r, FILE *out, rt_error *err) {
     while (*s) {
         const size_t length = strcspn(s, "@");
         const rt_text *text = NULL;
-        rt_text_add(&page, s, length);
+        rt_text_add(page, s, length);
         s += length;
         for (size_t i = 0; *s && i < sizeof parts / sizeof *parts && !text; i++) {
             if (strncmp(s, parts[i].name, strlen(parts[i].name)) != 0) continue;
             text = parts[i].text;
             s += strlen(parts[i].name);
         }
-        if (text) rt_text_add(&page, rt_text_string(text), text->length);
-        else if (*s) rt_text_putc(&page, *s++);
+        if (text) rt_text_add(page, rt_text_string(text), text->length);
+        else if (*s) rt_text_putc(page, *s++);
     }
-    rt_status status = RT_OK;
-    if (html.failed || css.failed || js.failed || css_hash.failed || js_hash.failed ||
-        page.failed || r->out.failed) {
-        status = rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
-    } else if (fwrite(page.data, 1, page.length, out) != page.length || fflush(out) != 0) {
-        status = rt_fail(err, RT_ERR_IO, 0, "cannot write the report: %s", strerror(errno));
-    }
+    const bool failed = html.failed || css.failed || js.failed || css_hash.failed ||
+                        js_hash.failed || page->failed || r->out.failed;
     rt_text_free(&html);
     rt_text_free(&css);
     rt_text_free(&js);
     rt_text_free(&css_hash);
     rt_text_free(&js_hash);
-    rt_text_free(&page);
-    return status;
+    return failed ? rt_fail(err, RT_ERR_NOMEM, 0, "out of memory") : RT_OK;
 }
 
 /* What Runtell could not see. Takes what is known already, so that it is not worked out again. */
 static void put_gaps(rt_text *out, const rt_trace_source *source) {
-    static const rt_summary_options options = {false, false, NULL};
+    static const rt_summary_options options = {false, false, NULL, 0};
     rt_summary s;
     memset(&s, 0, sizeof s);
     s.record = source->record;
@@ -829,18 +910,20 @@ static void put_gaps(rt_text *out, const rt_trace_source *source) {
 /* `notes` are lines, `left` is what was left out. */
 static rt_status make_report(report *r, const rt_trace_source *sources, int runs,
                              const findings *f, const rt_text *notes, const rt_text *left,
-                             FILE *out, rt_error *err) {
+                             rt_text *page, rt_error *err) {
     rt_trace *t = &r->trace;
     rt_text *data = &r->out;
     bool *wanted = calloc(t->row_count + 1, sizeof *wanted);
     r->shown_as = malloc((t->row_count + 1) * sizeof *r->shown_as);
-    if (!wanted || !r->shown_as) {
+    r->name_as = malloc((t->name_count + 1) * sizeof *r->name_as);
+    r->names = malloc((t->name_count + 1) * sizeof *r->names);
+    if (!wanted || !r->shown_as || !r->name_as || !r->names) {
         free(wanted);
-        free(r->shown_as);
         return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
     }
+    for (size_t i = 0; i < t->name_count; i++) r->name_as[i] = RT_NONE;
     for (size_t i = 0; i < f->count; i++) {
-        const link *place = &f->list[i].place;
+        const rt_trace_place *place = &f->list[i].place;
         if (place->row != RT_NONE) wanted[place->row] = true;
         /* What is talked about can be found at the program, too. */
         if (place->entry != RT_NONE) t->entries[place->entry].matters = true;
@@ -877,18 +960,25 @@ static rt_status make_report(report *r, const rt_trace_source *sources, int runs
     put_programs(r);
     rt_text_putc(data, '}');
     if (notes->failed || left->failed) data->failed = true;
-    free(r->shown_as);
-    return write_page(r, out, err);
+    return make_page(r, page, err);
 }
 
-rt_status rt_report_show(const rt_record *record, const rt_report_options *options, FILE *out,
+static void free_report(report *r) {
+    rt_trace_free(&r->trace);
+    rt_text_free(&r->out);
+    rt_map_free(&r->programs);
+    free(r->shown_as);
+    free(r->name_as);
+    free(r->names);
+}
+
+rt_status rt_report_show(const rt_record *record, const rt_report_options *options, rt_text *page,
                          rt_error *err) {
-    static const rt_summary_options summary_options = {false, false, NULL};
+    static const rt_summary_options summary_options = {false, false, NULL, MOST_LINES};
     report r;
     rt_summary s;
     rt_variables v;
     findings f;
-    rt_text none = {0};
     memset(&r, 0, sizeof r);
     memset(&v, 0, sizeof v);
     memset(&f, 0, sizeof f);
@@ -901,21 +991,24 @@ rt_status rt_report_show(const rt_record *record, const rt_report_options *optio
         status = rt_trace_collect(&r.trace, &source, 1, err);
         if (status == RT_OK) {
             find_actions(&f, &r.trace, &s, &v);
+            rt_summary_warning(&s);
+            rt_text notes = s.out;
+            memset(&s.out, 0, sizeof s.out);
             rt_summary_rest(&s);
             if (v.failed) f.failed = true;
-            status = make_report(&r, &source, 1, &f, &none, &s.out, out, err);
+            status = make_report(&r, &source, 1, &f, &notes, &s.out, page, err);
+            rt_text_free(&notes);
         }
     }
     free_findings(&f);
-    rt_trace_free(&r.trace);
-    rt_text_free(&r.out);
+    free_report(&r);
     rt_variables_free(&v);
     rt_summary_free(&s);
     return status;
 }
 
 rt_status rt_report_diff(const rt_record *a, const rt_record *b, const rt_report_options *options,
-                         FILE *out, bool *differs, rt_error *err) {
+                         rt_text *page, bool *differs, rt_error *err) {
     const rt_diff_options diff_options = {false, false, {options->names[0], options->names[1]}};
     report r;
     rt_comparison c;
@@ -935,18 +1028,18 @@ rt_status rt_report_diff(const rt_record *a, const rt_record *b, const rt_report
         *differs = c.differs || !c.same_exit;
         status = rt_trace_collect(&r.trace, sources, 2, err);
         if (status == RT_OK) {
-            find_differences(&f, &r.trace, &c);
+            find_programs(&r);
+            find_differences(&f, &r, &c);
             rt_comparison_notes(&c);
             rt_text notes = c.out;
             memset(&c.out, 0, sizeof c.out);
             rt_comparison_rest(&c);
-            status = make_report(&r, sources, 2, &f, &notes, &c.out, out, err);
+            status = make_report(&r, sources, 2, &f, &notes, &c.out, page, err);
             rt_text_free(&notes);
         }
     }
     free_findings(&f);
-    rt_trace_free(&r.trace);
-    rt_text_free(&r.out);
+    free_report(&r);
     rt_comparison_free(&c);
     return status;
 }

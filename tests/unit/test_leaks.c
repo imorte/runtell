@@ -154,7 +154,7 @@ static size_t make_events(const char *form, const char *const *argv, const char 
 static void check_summary(const char *where, const char *form, const rt_record *record) {
     for (int all = 0; all < 2; all++) {
         rt_text text = {0};
-        rt_summary_options options = {all, false, NULL};
+        rt_summary_options options = {all, false, NULL, 0};
         FILE *f = tmpfile();
         if (!f) abort();
         CHECK(rt_summary_print(record, &options, f, NULL) == RT_OK);

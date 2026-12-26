@@ -74,6 +74,23 @@ void rt_show_shortened(rt_text *out, const char *s, size_t columns) {
     limit(out, start, columns);
 }
 
+void rt_show_value(rt_text *out, const char *name, size_t length, const char *value,
+                   size_t columns) {
+    rt_text both = {0}, masked = {0};
+    rt_text_add(&both, name, length);
+    rt_text_putc(&both, '=');
+    rt_text_put(&both, value);
+    rt_mask_string(rt_text_string(&both), &masked);
+    /* If the name has changed, too, nobody can tell where the value begins. */
+    const char *shown = rt_text_string(&masked);
+    const bool found = masked.length > length && shown[length] == '=' &&
+                       memcmp(shown, name, length) == 0;
+    rt_show_shortened(out, found ? shown + length + 1 : "***", columns);
+    if (both.failed || masked.failed) out->failed = true;
+    rt_text_free(&both);
+    rt_text_free(&masked);
+}
+
 static void show_argument(rt_text *out, const char *argument) {
     bool plain = argument[0] && !strpbrk(argument, " \t\r\n\"';&|<>()`");
     char quote = strchr(argument, '"') && !strchr(argument, '\'') ? '\'' : '"';
@@ -382,6 +399,11 @@ static size_t take_special(rt_text *out, rt_tree *files, shown_line *shown, size
     size_t count = found.count, left = found.files;
     found.count = 0;
     rt_tree_walk(files, find_special, &found);
+    if (found.count != count) { /* no memory for a path */
+        free(found.list);
+        out->failed = true;
+        return 0;
+    }
     qsort(found.list, count, sizeof *found.list, by_importance);
     for (size_t i = 0, end; i < count; i = end) {
         size_t needed = 0;

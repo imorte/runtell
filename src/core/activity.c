@@ -189,11 +189,7 @@ static void settle(rt_activity *a, const char *path, unsigned refusals) {
     if (node) node->flags &= ~refusals;
 }
 
-/*
- * Opening a file for reading and writing is reported as two events with the same time.
- * That is all there is to see: later writes to an open file are not reported.
- */
-static bool is_open_for_both(const rt_record *record, size_t i) {
+bool rt_is_open_for_both(const rt_record *record, size_t i) {
     const rt_event *e = &record->events[i];
     if (e->u.file.op != RT_FILE_WRITE) return false;
     for (size_t j = i + 1; j < record->count && j - i <= 16; j++) {
@@ -229,7 +225,7 @@ static void on_file(rt_activity *a, const rt_record *record, size_t i) {
         }
     }
     if (flags == RT_USED_WRITTEN && op == RT_FILE_WRITE) {
-        on_create(a, path, is_open_for_both(record, i) ? RT_CHANGE_OPENED : RT_CHANGE_WRITTEN,
+        on_create(a, path, rt_is_open_for_both(record, i) ? RT_CHANGE_OPENED : RT_CHANGE_WRITTEN,
                   e->u.file.existed);
     } else if (flags == RT_USED_WRITTEN && op == RT_FILE_MKDIR) {
         on_create(a, path, RT_CHANGE_MADE, RT_EXISTED_UNKNOWN);

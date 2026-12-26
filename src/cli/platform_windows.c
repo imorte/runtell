@@ -425,10 +425,14 @@ static bool read_at(void *file, uint64_t at, void *buffer, size_t size) {
 /* Reading one of these would download it. Older headers do not know all of them. */
 #define ONLY_IN_THE_CLOUD (FILE_ATTRIBUTE_OFFLINE | 0x00040000 | 0x00400000)
 
+/* Pipes and devices: even asking for their attributes would open them. */
+static bool is_device_path(const char *path) {
+    return strncmp(path, "\\\\.\\", 4) == 0 || strncmp(path, "//./", 4) == 0;
+}
+
 bool rt_measure_file(const char *path, bool whole, uint64_t *size, char *hash) {
     WIN32_FILE_ATTRIBUTE_DATA found;
-    /* Pipes and devices: even asking for their attributes would open them. */
-    if (strncmp(path, "\\\\.\\", 4) == 0 || strncmp(path, "//./", 4) == 0) return false;
+    if (is_device_path(path)) return false;
     wchar_t *wide = to_wide(path);
     if (!wide) return false;
     bool ok = GetFileAttributesExW(wide, GetFileExInfoStandard, &found) != 0 &&
@@ -449,6 +453,24 @@ bool rt_measure_file(const char *path, bool whole, uint64_t *size, char *hash) {
 }
 
 void rt_survive_write_errors(void) {
+}
+
+static bool identify(const char *path, BY_HANDLE_FILE_INFORMATION *info) {
+    wchar_t *wide = is_device_path(path) ? NULL : to_wide(path);
+    if (!wide) return false;
+    HANDLE h = CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(wide);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    const bool ok = GetFileType(h) == FILE_TYPE_DISK && GetFileInformationByHandle(h, info);
+    CloseHandle(h);
+    return ok;
+}
+
+bool rt_is_same_file(const char *a, const char *b) {
+    BY_HANDLE_FILE_INFORMATION x, y;
+    return identify(a, &x) && identify(b, &y) && x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
+           x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
 }
 
 static void forget(rt_output *o) {

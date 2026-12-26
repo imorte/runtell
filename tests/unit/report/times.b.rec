@@ -1,0 +1,14 @@
+{"type": "header", "format": 2, "tool": "0.4.0", "os": "linux", "arch": "arm64", "started": "2026-12-26T10:00:00Z", "cwd": "$PROJECT", "argv": ["node", "app.js"], "watched": ["files", "net", "env", "children"]}
+{"type": "process", "proc": 1, "t": 10000, "parent": 0, "path": "/usr/bin/node", "argv": ["node", "app.js"], "env": []}
+{"type": "file", "proc": 1, "t": 20000, "op": "load", "result": "ok", "path": "/opt/lib/libf.so.1"}
+{"type": "file", "proc": 1, "t": 30000, "op": "read", "result": "missing", "path": "$PROJECT/config.json"}
+{"type": "env", "proc": 1, "t": 40000, "name": "DB_PASSWORD", "set": true, "value": "second-made-up"}
+{"type": "env", "proc": 1, "t": 41000, "name": "NODE_ENV", "set": true, "value": "production"}
+{"type": "net", "proc": 1, "t": 70000, "op": "connect", "proto": "tcp", "result": "refused", "addr": "203.0.113.5", "port": 5432}
+{"type": "process", "proc": 2, "t": 100000, "parent": 1, "path": "/usr/bin/helper", "argv": ["helper", "--password", "second-made-up"]}
+{"type": "file", "proc": 2, "t": 110000, "op": "probe", "result": "missing", "path": "$PROJECT/report.txt"}
+{"type": "process", "proc": 3, "t": 120000, "parent": 1, "path": "/usr/bin/retry", "argv": ["retry"]}
+{"type": "exit", "proc": 3, "t": 160000, "code": 0}
+{"type": "exit", "proc": 2, "t": 190000, "code": 1}
+{"type": "exit", "proc": 1, "t": 200000, "code": 0}
+{"type": "end", "events": 12, "code": 1}

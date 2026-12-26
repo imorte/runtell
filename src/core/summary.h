@@ -23,6 +23,8 @@ typedef struct rt_summary_options {
 
     /* How the command ended, for a record that is cut short although we know it. */
     const rt_run_result *result;
+
+    size_t rename_lines; /* 0 for as many as fit on a screen */
 } rt_summary_options;
 
 /* Files that are shown as one list, with the flags for rt_show_files. */
@@ -85,6 +87,12 @@ typedef struct rt_summary {
 rt_status rt_summary_make(rt_summary *s, const rt_record *record,
                           const rt_summary_options *options, rt_error *err);
 void rt_summary_free(rt_summary *s);
+
+/* A warning at the top, without which all lists look complete. Appends nothing if they are. */
+void rt_summary_warning(rt_summary *s);
+
+/* Behind a line in `renamed`. */
+#define RT_REPLACED "  (replaced the old one)"
 
 /* What to say if the command has changed nothing: how sure that is. NULL if it has. */
 const char *rt_summary_nothing(const rt_summary *s);

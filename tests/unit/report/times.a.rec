@@ -1,0 +1,14 @@
+{"type": "header", "format": 2, "tool": "0.4.0", "os": "linux", "arch": "arm64", "started": "2026-12-26T10:00:00Z", "cwd": "$PROJECT", "argv": ["node", "app.js"], "watched": ["files", "net", "env", "children"]}
+{"type": "process", "proc": 1, "t": 0, "parent": 0, "path": "/usr/bin/node", "argv": ["node", "app.js"], "env": []}
+{"type": "file", "proc": 1, "t": 20000, "op": "load", "result": "ok", "path": "/usr/lib/libf.so.1"}
+{"type": "file", "proc": 1, "t": 30000, "op": "read", "result": "ok", "path": "$PROJECT/config.json"}
+{"type": "env", "proc": 1, "t": 40000, "name": "DB_PASSWORD", "set": true, "value": "first-made-up"}
+{"type": "env", "proc": 1, "t": 41000, "name": "NODE_ENV", "set": true, "value": "test"}
+{"type": "process", "proc": 2, "t": 50000, "parent": 1, "path": "/usr/bin/helper", "argv": ["helper", "--password", "first-made-up"]}
+{"type": "file", "proc": 2, "t": 60000, "op": "probe", "result": "missing", "path": "$PROJECT/report.txt"}
+{"type": "file", "proc": 1, "t": 65000, "op": "write", "result": "ok", "path": "$PROJECT/report.txt", "existed": false}
+{"type": "file", "proc": 2, "t": 66000, "op": "read", "result": "ok", "path": "$PROJECT/report.txt"}
+{"type": "net", "proc": 1, "t": 70000, "op": "connect", "proto": "tcp", "result": "ok", "addr": "203.0.113.5", "port": 5432}
+{"type": "exit", "proc": 2, "t": 90000, "code": 0}
+{"type": "exit", "proc": 1, "t": 200000, "code": 0}
+{"type": "end", "events": 12, "code": 0}

@@ -43,13 +43,13 @@ function duration(us) {
     if (us < 1000) return us <= 0 ? '0 ms' : (us / 1000).toFixed(1) + ' ms';
     if (us < 999500) return Math.round(us / 1000) + ' ms';
     if (us < 59.95e6) return (us / 1e6).toFixed(us < 9.95e6 ? 2 : 1) + ' s';
-    const seconds = Math.round(us / 1e6);
-    return Math.floor(seconds / 60) + ' min ' + seconds % 60 + ' s';
+    const seconds = Math.round(us / 1e6), minutes = Math.floor(seconds / 60);
+    return minutes < 60 ? `${minutes} min ${seconds % 60} s` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 const count = (n, one, many) => n.toLocaleString('en') + ' ' + (n === 1 ? one : many || one + 's');
 const key = i => el('span', {class: 'key ' + sides[i]}, letters[i]);
-const ending = run => run.result || 'still running at the end';
+const ending = run => run.result || 'its end was not seen';
 
 /* The found parts of a search are marked. */
 function marked(text) {
@@ -115,7 +115,7 @@ function head() {
     const same = !two || runs[0].command === runs[1].command;
     const title = same ? runs[0].command : runs[0].command + '  /  ' + runs[1].command;
     document.title = title.slice(0, 80) + ' - Runtell';
-    const systems = {macos: 'macOS', linux: 'Linux', windows: 'Windows'};
+    const systems = new Map([['macos', 'macOS'], ['linux', 'Linux'], ['windows', 'Windows']]);
     return [
         el('header', {class: 'head'}, el('h1', null, title),
            el('div', {class: 'tools'}, switcher)),
@@ -124,12 +124,18 @@ function head() {
             el('span', {class: r.bad || !r.result ? 'bad' : 'good'},
                (r.bad || !r.result ? '\u2715 ' : '\u2713 ') + (r.result || 'the record was cut short')),
             el('span', {class: 'num wide'}, duration(r.took)),
-            el('span', {class: 'dim wide'}, (systems[r.os] || r.os) + ' ' + r.arch),
+            el('span', {class: 'dim wide'}, (systems.get(r.os) || r.os) + ' ' + r.arch),
             el('span', {class: 'dim wide'}, r.started.replace('T', ' ').replace(/(:\d\d)?Z$/, ' UTC'))))),
     ];
 }
 
 /* ---- What was different ---- */
+
+/* Puts a new section in the place of an old one, and the focus where it was. */
+function replace(old, section, selector) {
+    old.replaceWith(section);
+    section.querySelector(selector).focus({preventScroll: true});
+}
 
 /* What both runs saw, or null if it can only be said in one sentence. */
 const halves = f => f.what ? null : [f.a || null, f.b || null];
@@ -143,8 +149,8 @@ function differences() {
     const list = data.findings;
     const section = el('section', null, el('h2', null, 'What was different'), box);
     if (!list.length) {
-        box.append(el('div', {class: 'none'}, runs[0].result === runs[1].result ? 'Nothing that matters. Both runs did the same.'
-                                                                                : 'Nothing but how they ended.'));
+        box.append(el('div', {class: 'none'}, runs[0].result === runs[1].result ? 'No differences that matter.'
+                                                                                : 'No differences but how they ended.'));
     } else {
         box.append(el('table', null, el('thead', null, el('tr', null, el('th'), el('th'),
             el('th', null, key(0)), el('th', null, key(1)), el('th', null, 'Program'))), body));
@@ -164,7 +170,7 @@ function differences() {
             el('td', {class: 'code dim'}, p ? p.name : '')));
     });
     if (list.length > FIRST) {
-        const button = el('button', {class: 'more', onclick: () => { state.all = !state.all; section.replaceWith(differences()); }},
+        const button = el('button', {class: 'more', onclick: () => { state.all = !state.all; replace(section, differences(), '.more'); }},
                           state.all ? 'Show only the first ' + FIRST : 'Show all ' + list.length);
         box.append(button);
     }
@@ -179,16 +185,18 @@ function did() {
     if (two || !data.summary.length) return null;
     const groups = new Map();
     for (const s of data.summary) groups.set(s.section, [...groups.get(s.section) || [], s]);
+    const groupOf = new Map([...groups.keys()].map((title, i) => [title, i]));
     const box = el('div', {class: 'did'}), section = el('section', null, el('h2', null, 'What it did'), box);
     for (const [title, list] of groups) {
+        const button = `[data-group="${groupOf.get(title)}"]`;
         const all = state.whole.has(title), items = el('ul');
         list.slice(0, all ? list.length : EACH).forEach((s, i) => items.append(el('li', {class: s.what ? null : 'wide'},
             s.what ? el('span', {class: isBadWord(s.what) ? 'bad' : 'dim'},
                         i && list[i - 1].what === s.what ? '' : s.what) : null,
             s.program >= 0 ? el('button', {class: 'code', onclick: () => show(s, TAB_OF[title])}, s.name) : el('span', {class: 'code'}, s.name))));
-        if (list.length > EACH) items.append(el('li', {class: 'wide'}, el('button', {class: 'dim', onclick: () => {
+        if (list.length > EACH) items.append(el('li', {class: 'wide'}, el('button', {class: 'dim', 'data-group': groupOf.get(title), onclick: () => {
             if (all) state.whole.delete(title); else state.whole.add(title);
-            section.replaceWith(did());
+            replace(section, did(), button);
         }}, all ? 'Show fewer' : `Show ${list.length - EACH} more`)));
         box.append(el('div', null, el('h3', null, title), items));
     }
@@ -226,9 +234,13 @@ function zoom(from, to) {
     state.to = Math.min(end, Math.max(to, state.from + least));
 }
 
+/* From a quarter of a minute to a day people do not count in tens. */
+const STEPS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map(s => s * 1e6);
+
 function ticks() {
-    const rough = (state.to - state.from) / 6, power = Math.pow(10, Math.floor(Math.log10(rough)));
-    const step = [1, 2, 5, 10].map(n => n * power).find(n => n >= rough), list = [];
+    const rough = (state.to - state.from) / Math.max(2, Math.min(6, Math.floor(scale.clientWidth / 110)));
+    const power = Math.pow(10, Math.floor(Math.log10(rough))), list = [];
+    const step = rough > 10e6 && STEPS.find(n => n >= rough) || [1, 2, 5, 10].map(n => n * power).find(n => n >= rough);
     for (let n = Math.ceil(state.from / step); n * step < state.to; n++) list.push(n * step);
     list.step = step;
     return list;
@@ -236,6 +248,12 @@ function ticks() {
 
 /* All in the same unit, and exact enough to tell them apart. */
 function tickName(t, step) {
+    if (state.to >= 120e6) {
+        const minutes = Math.floor(t / 60e6 + 1e-9), hours = Math.floor(minutes / 60), seconds = Math.max(0, t / 1e6 - minutes * 60);
+        const digits = Math.max(0, Math.ceil(Math.log10(1e6 / step) - 1e-9));
+        return [hours && hours + ' h', (minutes % 60 || !hours && step >= 60e6) && minutes % 60 + ' min',
+                step < 60e6 && seconds.toFixed(digits) + ' s'].filter(Boolean).join(' ');
+    }
     const unit = state.to < 1e6 ? 1000 : 1e6;
     return (t / unit).toFixed(Math.max(0, Math.ceil(Math.log10(unit / step) - 1e-9))) + (unit === 1000 ? ' ms' : ' s');
 }
@@ -350,10 +368,10 @@ function details(p, i) {
     const told = new Set(two ? p.marks.map(f => f.name) : []);
     const amount = id => entries(p, id).list.length + (id === 'diff' ? p.marks.length : 0);
     const box = el('div', {class: 'more-of'}, facts(p), el('div', {class: 'tabs', role: 'tablist'},
-        tabs.map(([id, title]) => el('button', {role: 'tab', 'aria-selected': id === tab ? 'true' : 'false',
+        tabs.map(([id, title]) => el('button', {role: 'tab', 'aria-selected': id === tab ? 'true' : 'false', 'data-key': `tab-${i}-${id}`,
             onclick: () => { state.open.set(i, id); draw(); }}, title + ' ', el('span', {class: 'num dim'}, amount(id).toLocaleString('en'))))));
     if (!list.length && !marks.length) {
-        box.append(el('div', {class: 'empty'}, state.query ? 'Nothing here matches the search.' :
+        box.append(el('div', {class: 'empty'}, state.query ? 'Nothing here matches the search' + (hidden ? ', except for what hardly ever matters.' : '.') :
             hidden ? 'Nothing that matters. Turn on "Show everything" to see the rest.' : 'Nothing.'));
     } else {
         box.append(el('div', {class: 'scroll'}, el('table', {class: 'list'},
@@ -371,10 +389,10 @@ function details(p, i) {
 
 /* ---- Rows ---- */
 
-function isMatch(p) {
+function isMatch(p, all = state.noise) {
     const q = state.query;
     return (p.name + ' ' + p.args).toLowerCase().includes(q) ||
-           [p.files, p.net, p.vars].some(l => l.some(e => (state.noise || e[1]) && found[e[0]]));
+           [p.files, p.net, p.vars].some(l => l.some(e => (all || e[1]) && found[e[0]]));
 }
 
 /* Programs that are shown, with all that lead to them. */
@@ -410,16 +428,16 @@ function row(i, grid) {
         grid.map(t => { const g = el('div', {class: 'grid'}); g.style.left = place(t) + '%'; return g; }),
         runs.map((r, k) => lane(p, k)), marks(p)));
     const tags = [];
-    if (p.missing) tags.push(el('span', {class: 'tag diff'}, 'only in ' + letters[p.runs[0] ? 0 : 1]));
+    if (p.missing) tags.push(el('span', {class: 'tag diff', title: 'only in ' + letters[p.runs[0] ? 0 : 1]}, el('span', {class: 'words'}, 'only in '), letters[p.runs[0] ? 0 : 1]));
     p.runs.forEach((r, k) => { if (r && r.bad) tags.push(el('span', {class: 'tag bad'}, two ? letters[k] + ' ' : '', '\u2715 ', r.result.replace(/^(exit code|killed by) /, ''))); });
     const away = p.runs.every(r => !r || r.end < state.from || r.start > state.to);
     return el('div', {class: 'row' + (state.open.has(i) ? ' open' : '') + (away ? ' away' : ''), 'data-program': i, onclick: () => toggle(i)},
         el('div', {class: 'names'}, el('div', {class: 'name'},
             Array.from({length: p.depth}, () => el('span', {class: 'guide'})),
-            el('button', {class: 'fold' + (many ? '' : ' leaf'), tabindex: -1, 'aria-label': 'Programs it started', 'aria-expanded': state.folded.has(i) ? 'false' : 'true',
+            el('button', {class: 'fold' + (many ? '' : ' leaf'), tabindex: -1, 'data-key': 'fold-' + i, 'aria-label': 'Programs it started', 'aria-expanded': state.folded.has(i) ? 'false' : 'true',
                           onclick: e => { e.stopPropagation(); fold(i); }},
                svg('svg', {width: 8, height: 10, viewBox: '0 0 8 10', fill: 'currentColor'}, svg('path', {d: 'M1 0l6 5-6 5z'}))),
-            el('button', {class: 'title', 'aria-expanded': state.open.has(i) ? 'true' : 'false', title: (p.name + ' ' + p.args).slice(0, 500),
+            el('button', {class: 'title', 'data-key': 'row-' + i, 'aria-expanded': state.open.has(i) ? 'true' : 'false', title: (p.name + ' ' + p.args).slice(0, 500),
                           onclick: e => { e.stopPropagation(); toggle(i); }},
                el('b', null, marked(p.name)), ' ', el('span', null, marked(p.args.slice(0, 300)))),
             state.folded.has(i) ? el('span', {class: 'dim'}, ' +' + below(i)) : null,
@@ -432,6 +450,7 @@ const below = i => children[i].reduce((n, c) => n + 1 + below(c), 0);
 /* ---- The whole timeline ---- */
 
 const search = el('input', {type: 'search', placeholder: 'Find a program, file, variable or host', 'aria-label': 'Search'});
+const noise = el('input', {type: 'checkbox', onchange: () => { state.noise = noise.checked; draw(); }});
 const rows = el('div', {class: 'rows'});
 const scale = el('div', {class: 'plot'});
 const back = el('button', {class: 'plain', hidden: true, onclick: () => { zoom(0, end); draw(); }}, 'Show all of the time');
@@ -458,7 +477,7 @@ function overview() {
 }
 
 function draw() {
-    const grid = ticks(), focus = document.activeElement && document.activeElement.closest && document.activeElement.closest('.row');
+    const grid = ticks(), focus = rows.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     const list = visible();
     overview();
     back.hidden = state.from === 0 && state.to === end;
@@ -466,12 +485,23 @@ function draw() {
     rows.replaceChildren(...list.slice(0, state.rows).flatMap(i => [row(i, grid), state.open.has(i) ? details(programs[i], i) : '']));
     if (list.length > state.rows) {
         const left = list.length - state.rows;
-        rows.append(el('button', {class: 'next', onclick: () => { state.rows += MOST_ROWS; draw(); }},
+        rows.append(el('button', {class: 'next', onclick: () => {
+            const first = state.rows;
+            state.rows += MOST_ROWS;
+            draw();
+            rows.querySelectorAll('.title')[first].focus({preventScroll: true});
+        }},
                        `Show ${Math.min(MOST_ROWS, left).toLocaleString('en')} more of ${count(left, 'program')}`));
     }
-    if (data.hidden && !state.query) rows.append(el('div', {class: 'empty'}, count(data.hidden, 'more program is', 'more programs are') + ' not in this report, because it would be too large.'));
-    if (!list.length) rows.append(el('div', {class: 'empty'}, state.query ? 'No program, file, variable or host matches.' : 'No program was different.'));
-    if (focus) { const same = rows.querySelector(`[data-program="${focus.dataset.program}"] .title`); if (same) same.focus({preventScroll: true}); }
+    const quietly = state.query && !state.noise ? programs.filter(p => (!state.only || p.different) && !isMatch(p) && isMatch(p, true)).length : 0;
+    if (quietly) {
+        rows.append(el('div', {class: 'empty'}, count(quietly, 'more program matches', 'more programs match') + ', but only in what hardly ever matters. ',
+                       el('button', {class: 'plain', onclick: () => { noise.checked = state.noise = true; draw(); search.focus(); }}, 'Show everything')));
+    }
+    if (data.hidden) rows.append(el('div', {class: 'empty'}, count(data.hidden, 'more program is', 'more programs are') + ' not in this report, because it would be too large.'));
+    if (!list.length && !quietly) rows.append(el('div', {class: 'empty'}, state.query ? 'No program, file, variable or host matches.' : 'No program was different.'));
+    const same = focus && rows.querySelector(`[data-key="${focus}"]`);
+    if (same) same.focus({preventScroll: true});
 }
 
 function trace() {
@@ -484,7 +514,7 @@ function trace() {
     const swatch = (...levels) => svg('svg', {width: 27, height: 10}, ...levels.map((o, i) => svg('rect', {x: i * 27 / levels.length, y: 0, width: 27 / levels.length, height: 10, fill: 'var(--ink-2)', 'fill-opacity': o})));
     const bar = el('div', {class: 'bar'}, search,
         two ? el('span', {class: 'pick'}, pick('All programs', false), pick(different + ' different', true)) : null,
-        el('label', {class: 'check'}, el('input', {type: 'checkbox', onchange: e => { state.noise = e.target.checked; draw(); }}), 'Show everything'),
+        el('label', {class: 'check'}, noise, 'Show everything'),
         back,
         el('span', {class: 'legend'}, el('span', null, swatch(.42, .7, 1), 'reads, writes, connects'), el('span', null, swatch(.17), 'nothing seen'),
            notable.some(f => f.program >= 0) ? el('span', null, svg('svg', {width: 12, height: 12, viewBox: '0 0 12 12'}, svg('path', {d: 'M6 0l6 6-6 6-6-6z', fill: 'var(--ink)'})), two ? 'difference' : 'network') : null));
@@ -501,15 +531,19 @@ function drags(map, grip, box) {
     map.addEventListener('pointerdown', e => {
         const area = map.getBoundingClientRect(), at = x => Math.max(0, Math.min(1, (x - area.left) / area.width)) * end;
         const start = at(e.clientX);
+        let last = e.clientX;
         map.setPointerCapture(e.pointerId);
-        const move = m => { const t = at(m.clientX); if (Math.abs(m.clientX - e.clientX) > 3) { zoom(Math.min(start, t), Math.max(start, t)); overview(); } };
-        const up = m => {
-            map.removeEventListener('pointermove', move);
-            if (Math.abs(m.clientX - e.clientX) <= 3) zoom(0, end);
-            draw();
+        const move = m => {
+            last = m.clientX;
+            if (Math.abs(last - e.clientX) > 3) { zoom(Math.min(start, at(last)), Math.max(start, at(last))); overview(); }
         };
         map.addEventListener('pointermove', move);
-        map.addEventListener('pointerup', up, {once: true});
+        /* It also comes if the system takes the pointer away. */
+        map.addEventListener('lostpointercapture', () => {
+            map.removeEventListener('pointermove', move);
+            if (Math.abs(last - e.clientX) <= 3) zoom(0, end);
+            draw();
+        }, {once: true});
     });
     grip.addEventListener('pointerdown', e => {
         const area = box.getBoundingClientRect();
@@ -517,7 +551,7 @@ function drags(map, grip, box) {
         grip.classList.add('on');
         const move = m => document.documentElement.style.setProperty('--names', Math.max(15, Math.min(70, (m.clientX - area.left) / area.width * 100)) + '%');
         grip.addEventListener('pointermove', move);
-        grip.addEventListener('pointerup', () => { grip.removeEventListener('pointermove', move); grip.classList.remove('on'); }, {once: true});
+        grip.addEventListener('lostpointercapture', () => { grip.removeEventListener('pointermove', move); grip.classList.remove('on'); }, {once: true});
     });
 }
 
@@ -592,6 +626,9 @@ document.addEventListener('keydown', e => {
     if (e.key === 'ArrowLeft' && children[i].length && !state.folded.has(i)) fold(i);
     if (e.key === 'ArrowRight' && state.folded.has(i)) fold(i);
 });
+
+let resized = 0;
+addEventListener('resize', () => { clearTimeout(resized); resized = setTimeout(draw, 100); });
 
 let waiting = 0;
 search.addEventListener('input', () => {

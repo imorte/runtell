@@ -1,0 +1,6 @@
+{"type": "header", "format": 2, "tool": "0.4.0", "os": "linux", "arch": "arm64", "started": "2026-12-26T10:00:00Z", "cwd": "$PROJECT", "argv": ["make"], "watched": ["files", "net", "env", "children"]}
+{"type": "process", "proc": 1, "t": 0, "parent": 0, "path": "/usr/bin/make", "argv": ["make"]}
+{"type": "process", "proc": 2, "t": 3600000000, "parent": 1, "path": "/usr/bin/cc", "argv": ["cc"]}
+{"type": "exit", "proc": 2, "t": 7500000000, "code": 0}
+{"type": "exit", "proc": 1, "t": 11100000000, "code": 0}
+{"type": "end", "events": 4, "code": 0}

@@ -77,6 +77,9 @@ bool rt_measure_file(const char *path, bool whole, uint64_t *size, char *hash);
  */
 void rt_survive_write_errors(void);
 
+/* Whether both paths lead to the same file, however they are written. False if one is not there. */
+bool rt_is_same_file(const char *a, const char *b);
+
 /*
  * Where a record goes. An ordinary file can be read only by the user, is written under
  * another name and appears under its own only once it is complete. A pipe, a terminal or

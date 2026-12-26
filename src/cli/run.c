@@ -63,7 +63,7 @@ static int complain_about_file(const char *file, const char *message) {
 
 static rt_status show_summary(const rt_record *record, bool all, const rt_run_result *result,
                               FILE *out, rt_error *err) {
-    rt_summary_options options = {all, rt_terminal_begin(out), result};
+    rt_summary_options options = {all, rt_terminal_begin(out), result, 0};
     rt_status status = rt_summary_print(record, &options, out, err);
     rt_terminal_end();
     return status;
@@ -249,14 +249,23 @@ static rt_status make_page(const rt_record *first, const rt_record *second,
                            rt_error *err) {
     const rt_report_options options = {{names[0], names[1]}, RUNTELL_VERSION};
     rt_output output;
+    rt_text page = {0};
+    for (int i = 0; i < 2; i++) {
+        if (names[i] && rt_is_same_file(names[i], path)) {
+            return rt_fail(err, RT_ERR_IO, 0, "this is the record, the page needs another name");
+        }
+    }
     rt_status status = rt_output_check(&output, path, err);
     if (status != RT_OK) return status;
-    status = rt_output_open(&output, err);
-    if (status == RT_OK && second) {
-        status = rt_report_diff(first, second, &options, output.file, differs, err);
-    } else if (status == RT_OK) {
-        status = rt_report_show(first, &options, output.file, err);
+    rt_survive_write_errors();
+    status = second ? rt_report_diff(first, second, &options, &page, differs, err)
+                    : rt_report_show(first, &options, &page, err);
+    if (status == RT_OK) status = rt_output_open(&output, err);
+    if (status == RT_OK && (fwrite(page.data, 1, page.length, output.file) != page.length ||
+                            fflush(output.file) != 0)) {
+        status = rt_fail(err, RT_ERR_IO, 0, "cannot write the page: %s", strerror(errno));
     }
+    rt_text_free(&page);
     if (status == RT_OK) return rt_output_close(&output, true, err);
     rt_output_close(&output, false, NULL);
     return status;

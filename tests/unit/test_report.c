@@ -1,7 +1,7 @@
 /*
  * Makes pages from the records in tests/unit/summary and from the pairs in tests/unit/diff, and
  * compares the data in them with the expected ones in tests/unit/report: NAME.txt for one record
- * and diff-NAME.txt for a pair.
+ * and diff-NAME.txt for a pair. The records in that directory are about who did it and when.
  *
  * usage: test_report <report directory> <summary directory> <diff directory> [--update]
  *
@@ -25,16 +25,8 @@ static bool make(const rt_text *a, const rt_text *b, rt_text *page) {
         rt_record_free(&records[0]);
         return false;
     }
-    FILE *f = tmpfile();
-    if (!f) {
-        perror("tmpfile");
-        exit(1);
-    }
-    CHECK((b ? rt_report_diff(&records[0], &records[1], &options, f, &differs, &err)
-             : rt_report_show(&records[0], &options, f, &err)) == RT_OK);
-    rewind(f);
-    read_stream(f, page);
-    fclose(f);
+    CHECK((b ? rt_report_diff(&records[0], &records[1], &options, page, &differs, &err)
+             : rt_report_show(&records[0], &options, page, &err)) == RT_OK);
     rt_record_free(&records[0]);
     if (b) rt_record_free(&records[1]);
     return true;
@@ -190,11 +182,14 @@ int main(int argc, char **argv) {
     static const char *const pairs[] = {"settings", "variables", "programs", "shells",  "libraries",
                                         "network",  "files",     "systems",  "short",   "refused",
                                         "chosen",   "amounts",   "arguments", "scripts"};
+    static const char *const own[] = {"who", "loop", "long"}; /* in the first directory */
     if (argc < 4) return 2;
     expected_directory = argv[1];
     update = argc > 4 && strcmp(argv[4], "--update") == 0;
     for (size_t i = 0; i < sizeof single / sizeof *single; i++) test_one(argv[2], single[i]);
     for (size_t i = 0; i < sizeof pairs / sizeof *pairs; i++) test_pair(argv[3], pairs[i]);
+    for (size_t i = 0; i < sizeof own / sizeof *own; i++) test_one(argv[1], own[i]);
+    test_pair(argv[1], "times");
     test_large();
     return failures ? 1 : 0;
 }

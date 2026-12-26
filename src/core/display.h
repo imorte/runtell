@@ -21,6 +21,13 @@ void rt_show_string(rt_text *out, const char *s);
 /* The same, cut off after `columns` characters. */
 void rt_show_shortened(rt_text *out, const char *s, size_t columns);
 
+/*
+ * The value of a variable, cut off as well. Often only the name, which has `length` characters,
+ * tells that it is a secret.
+ */
+void rt_show_value(rt_text *out, const char *name, size_t length, const char *value,
+                   size_t columns);
+
 /* The last name in a path. */
 const char *rt_base_name(const char *path);
 

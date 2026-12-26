@@ -179,7 +179,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
 .row.open { background: var(--raised); }
 .row.flash { animation: flash 1.6s ease-out; }
 @keyframes flash { 0%, 30% { background: var(--mark); } }
-.name { display: flex; align-items: center; height: 100%; padding-right: 10px; }
+.name { display: flex; align-items: center; height: 100%; padding-right: 10px; overflow: hidden; }
 .guide { flex: none; align-self: stretch; width: 18px; position: relative; }
 .guide::before { content: ""; position: absolute; left: 21px; top: 0; bottom: 0; width: 1px; background: var(--line); }
 .fold { flex: none; width: 22px; height: 26px; margin-left: 10px; display: grid; place-items: center; border-radius: 4px; color: var(--ink-2); }
@@ -251,10 +251,16 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 @media (max-width: 760px) {
   main { padding: 16px 12px 40px; }
   :root { --names: 44%; }
-  .runs { grid-template-columns: auto 1fr auto; }
+  .runs { grid-template-columns: auto 1fr; }
   .runs .wide { display: none; }
   .legend { margin-left: 0; flex-wrap: wrap; }
-  .tags .tag:not(.diff) { display: none; }
+  .tags .tag:not(.diff), .tag .words { display: none; }
+  .tag { padding: 1px 5px; }
+  .guide { width: 7px; }
+  .guide::before { left: 9px; }
+  .fold { width: 16px; margin-left: 2px; }
+  .name { padding-right: 5px; }
+  .ruler .names { padding: 6px 8px; }
   :root { --gutter: 62px; }
   .found td:first-child, .found th:first-child, .found td:last-child, .found th:last-child { display: none; }
 }

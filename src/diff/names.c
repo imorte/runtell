@@ -90,13 +90,14 @@ static void collect(entries *e, const rt_side *s, int side) {
 }
 
 /* `says_who`: it makes a difference that one of them came from outside. */
-static void put_knowledge(rt_text *out, const knowledge *k, bool is_set, bool says_who) {
+static void put_knowledge(rt_text *out, const entry *e, int side, bool is_set, bool says_who) {
+    const knowledge *k = &e->runs[side];
     if (!is_set) {
         rt_text_put(out, "not set");
     } else if (k->value_count) {
         for (size_t i = 0; i < k->value_count && i < MOST_VALUES; i++) {
             rt_text_put(out, i ? " and \"" : "\"");
-            rt_show_shortened(out, k->values[i], 40);
+            rt_show_value(out, e->name, e->length, k->values[i], 40);
             rt_text_putc(out, '"');
         }
         if (k->value_count > MOST_VALUES) rt_text_put(out, " and others");
@@ -111,8 +112,8 @@ static void add_variable(rt_rows *rows, const entry *e, int rank, const bool is_
     const bool says_who = is_set[0] && is_set[1] && e->runs[0].given != e->runs[1].given;
     rt_text_add(&raw, e->name, e->length);
     rt_show_shortened(&name, rt_text_string(&raw), 60);
-    put_knowledge(&first, &e->runs[0], is_set[0], says_who);
-    put_knowledge(&second, &e->runs[1], is_set[1], says_who);
+    put_knowledge(&first, e, 0, is_set[0], says_who);
+    put_knowledge(&second, e, 1, is_set[1], says_who);
     if (raw.failed) name.failed = true;
     rt_text_free(&raw);
     rt_rows_add_both(rows, rank, &name, &first, &second);

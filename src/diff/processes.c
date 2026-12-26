@@ -7,6 +7,7 @@
 
 #include "classify.h"
 #include "display.h"
+#include "secrets.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -458,16 +459,27 @@ static bool show_arguments(rt_comparison *c, const size_t numbers[2],
         counts[1]--;
     }
     if (counts[0] == start && counts[1] == start) return false;
-    rt_text name = {0}, shown[2] = {{0}, {0}};
+    rt_text name = {0}, shown[2] = {{0}, {0}}, masked[2] = {{0}, {0}};
     const bool one_each = counts[0] == start + 1 && counts[1] == start + 1;
     for (int side = 0; side < 2; side++) {
-        for (size_t i = start; i < counts[side] && shown[side].length < COLUMNS; i++) {
-            const char *argument = lists[side][i];
-            if (one_each) argument = skip_same_words(argument, lists[!side][i]);
+        /* What an argument is can depend on the ones before: `--password x`. */
+        rt_mask_state mask = {0};
+        for (size_t i = 0; i < counts[side] && shown[side].length < COLUMNS; i++) {
+            rt_text_clear(&masked[side]);
+            rt_mask_argument(&mask, lists[side][i], &masked[side]);
+            if (i < start || one_each) continue;
             if (i > start) rt_text_putc(&shown[side], ' ');
-            rt_show_shortened(&shown[side], argument, COLUMNS - shown[side].length);
+            rt_show_shortened(&shown[side], rt_text_string(&masked[side]),
+                              COLUMNS - shown[side].length);
         }
     }
+    for (int side = 0; side < 2; side++) {
+        const char *own = rt_text_string(&masked[side]), *other = rt_text_string(&masked[!side]);
+        if (one_each) rt_show_shortened(&shown[side], skip_same_words(own, other), COLUMNS);
+        if (masked[side].failed) c->out.failed = true;
+    }
+    rt_text_free(&masked[0]);
+    rt_text_free(&masked[1]);
     put_command(&name, pair[1], false);
     rt_row *row;
     if (counts[0] > start && counts[1] > start) {

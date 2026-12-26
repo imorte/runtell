@@ -1,0 +1,5 @@
+{"type": "header", "format": 2, "tool": "0.4.0", "os": "linux", "arch": "arm64", "started": "2026-12-26T10:00:00Z", "cwd": "$PROJECT", "argv": ["a"], "watched": ["files", "net", "env", "children"]}
+{"type": "process", "proc": 1, "t": 0, "parent": 0, "path": "/bin/a", "argv": ["a"]}
+{"type": "process", "proc": 2, "t": 10, "parent": 3, "path": "/bin/b", "argv": ["b"]}
+{"type": "process", "proc": 3, "t": 20, "parent": 2, "path": "/bin/c", "argv": ["c"]}
+{"type": "file", "proc": 3, "t": 30, "op": "write", "result": "ok", "path": "$PROJECT/x", "existed": false}

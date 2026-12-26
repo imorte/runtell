@@ -60,6 +60,11 @@ static void remember_name(void *context, rt_node *node, const char *path) {
     else s->out.failed = true;
 }
 
+static size_t rename_lines(const rt_summary *s) {
+    if (s->options->all) return RT_NO_LIMIT;
+    return s->options->rename_lines ? s->options->rename_lines : RENAME_LINES;
+}
+
 static void sort_change(void *context, rt_node *node, const char *path) {
     rt_summary *s = context;
     bool all = s->options->all;
@@ -96,13 +101,13 @@ static void sort_change(void *context, rt_node *node, const char *path) {
         break;
     }
     case RT_CHANGE_RENAMED:
-        if (s->renames++ < RENAME_LINES || all) {
+        if (s->renames++ < rename_lines(s)) {
             rt_text_put(&s->renamed, "  renamed  ");
             rt_show_path(&s->renamed, node->origin, false);
             rt_text_put(&s->renamed, " -> ");
             rt_show_path(&s->renamed, path, false);
-            rt_text_put(&s->renamed, node->flags & RT_CHANGE_EXISTED
-                                         ? "  (replaced the old one)\n" : "\n");
+            if (node->flags & RT_CHANGE_EXISTED) rt_text_put(&s->renamed, RT_REPLACED);
+            rt_text_putc(&s->renamed, '\n');
         }
         break;
     }
@@ -314,9 +319,9 @@ static void show_changes(rt_summary *s) {
     show_list(s, RT_LIST_MADE, "  created  ");
     show_list(s, RT_LIST_DELETED, "  deleted  ");
     rt_text_put(&s->out, rt_text_string(&s->renamed));
-    if (s->renames > RENAME_LINES && !s->options->all) {
+    if (s->renames > rename_lines(s)) {
         rt_text_put(&s->out, "  renamed  ");
-        rt_show_count(&s->out, s->renames - RENAME_LINES, "more file", NULL);
+        rt_show_count(&s->out, s->renames - rename_lines(s), "more file", NULL);
         rt_text_putc(&s->out, '\n');
     }
     if (nothing) {
@@ -454,8 +459,7 @@ static void count_gaps(rt_summary *s) {
     }
 }
 
-/* A warning at the top, without which the lists below look complete. */
-static void show_warning(rt_summary *s) {
+void rt_summary_warning(rt_summary *s) {
     gap_list list;
     rt_text masked = {0};
     memset(&list, 0, sizeof list);
@@ -657,7 +661,7 @@ static void sort(rt_summary *s) {
 
 static void show(rt_summary *s) {
     show_title(s);
-    show_warning(s);
+    rt_summary_warning(s);
     show_changes(s);
     show_section(s, "Opened for writing, maybe changed", RT_LIST_OPENED);
     show_text(s, "Network", &s->network_lines);

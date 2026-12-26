@@ -42,12 +42,10 @@ static int complain(const char *message, const char *what) {
     return RT_EXIT_FAILED;
 }
 
-/* NULL if the name of the page is fine. Without this a record could be replaced by its page. */
-static const char *problem_with_page(const char *html, const char *record, bool all) {
-    if (!html[0]) return "--html needs the name of a page";
-    if (all) return "--all does not go with --html: the page has everything";
-    return record && strcmp(html, record) == 0 ? "the page needs another name than the record"
-                                               : NULL;
+/* NULL if there is none. */
+static const char *problem_with_page(const char *html, bool all) {
+    if (html && (!html[0] || strncmp(html, "--", 2) == 0)) return "--html needs the name of a page";
+    return html && all ? "--all does not go with --html: the page has everything" : NULL;
 }
 
 static int show(int argc, char **argv, bool all) {
@@ -60,7 +58,7 @@ static int show(int argc, char **argv, bool all) {
         else file = argv[i];
     }
     if (!file) return complain("show needs a record", "");
-    const char *problem = html ? problem_with_page(html, file, all) : NULL;
+    const char *problem = problem_with_page(html, all);
     return problem ? complain(problem, "") : rt_show(file, all, html);
 }
 
@@ -81,11 +79,8 @@ static int diff(int argc, char **argv, bool all) {
         }
     }
     if (count != 2) return complain("diff needs two records", "");
-    for (int i = 0; i < 2 && html; i++) {
-        const char *problem = problem_with_page(html, files[i], all);
-        if (problem) return complain(problem, "");
-    }
-    return rt_diff(files[0], files[1], all, html);
+    const char *problem = problem_with_page(html, all);
+    return problem ? complain(problem, "") : rt_diff(files[0], files[1], all, html);
 }
 
 int main(int argc, char **argv) {
