@@ -22,6 +22,7 @@ typedef enum list_id {
     LIST_MISSING,
     LIST_READ_DENIED,
     LIST_WRITE_DENIED,
+    LIST_CHECK_DENIED,
     LIST_READ_FAILED,
     LIST_WRITE_FAILED,
     LIST_LOADED,
@@ -36,7 +37,7 @@ static const size_t list_lines[LIST_COUNT] = {
     [LIST_OPENED] = 4,
     [LIST_CONFIG] = 7,       [LIST_OTHER] = 5,       [LIST_MISSING] = 6,
     [LIST_READ_DENIED] = 4,  [LIST_WRITE_DENIED] = 4, [LIST_READ_FAILED] = 3,
-    [LIST_WRITE_FAILED] = 3,
+    [LIST_WRITE_FAILED] = 3, [LIST_CHECK_DENIED] = 3,
 };
 #define PROGRAM_LINES 9
 #define RENAME_LINES 4
@@ -53,6 +54,7 @@ typedef struct summary {
     rt_text renamed;
     size_t renames;
     unsigned lost; /* everything the gaps say is missing */
+    bool failed;   /* the command, as far as we know */
 
     /* What was counted instead of shown. */
     size_t temporary;
@@ -161,6 +163,25 @@ static void sort_read(summary *s, const char *path, rt_class class) {
     }
 }
 
+static void sort_failures(summary *s, const rt_node *node, const char *path) {
+    unsigned flags = node->flags;
+    bool all = s->options->all;
+    if (flags & RT_USED_READ_DENIED) add_to(s, LIST_READ_DENIED, path, false);
+    if (flags & (RT_USED_WRITE_DENIED | RT_USED_DELETE_DENIED)) {
+        add_to(s, LIST_WRITE_DENIED, path, false);
+    }
+    /* "Is this a program?" "No." is not a failure, but it can be the reason for one. */
+    if (flags & RT_USED_CHECK_DENIED) {
+        if (s->failed || all) add_to(s, LIST_CHECK_DENIED, path, false);
+        else if (!(flags & RT_USED_OK)) s->checked++;
+    }
+    /* Reading a directory as if it were a file, or deleting one that is not empty, fails. */
+    if ((flags & (RT_USED_READ_FAILED | RT_USED_WRITE_FAILED)) &&
+        (all || (!node->first_child && !(flags & RT_USED_OK)))) {
+        add_to(s, flags & RT_USED_WRITE_FAILED ? LIST_WRITE_FAILED : LIST_READ_FAILED, path, false);
+    }
+}
+
 static void sort_used(void *context, rt_node *node, const char *path) {
     summary *s = context;
     unsigned flags = node->flags;
@@ -175,13 +196,7 @@ static void sort_used(void *context, rt_node *node, const char *path) {
             if (all) add_to(s, LIST_TEMPORARY, path, false);
         }
     }
-    if (flags & RT_USED_READ_DENIED) add_to(s, LIST_READ_DENIED, path, false);
-    if (flags & RT_USED_WRITE_DENIED) add_to(s, LIST_WRITE_DENIED, path, false);
-    /* Reading a directory as if it were a file, or deleting one that is not empty, fails. */
-    if ((flags & (RT_USED_READ_FAILED | RT_USED_WRITE_FAILED)) &&
-        (all || (!node->first_child && !(flags & RT_USED_OK)))) {
-        add_to(s, flags & RT_USED_WRITE_FAILED ? LIST_WRITE_FAILED : LIST_READ_FAILED, path, false);
-    }
+    sort_failures(s, node, path);
     if (flags & RT_USED_READ) sort_read(s, path, class);
     if ((flags & RT_USED_READ_OWN) && all) add_to(s, LIST_OTHER, path, false);
     if (flags & RT_USED_LOADED) {
@@ -320,6 +335,7 @@ static void show_failures(summary *s) {
         show_list(s, LIST_READ_DENIED, "  read     ");
         show_list(s, LIST_WRITE_DENIED, "  change   ");
     }
+    show_section(s, "Checked for access, but has none", LIST_CHECK_DENIED);
     if (!is_empty(s, LIST_READ_FAILED) || !is_empty(s, LIST_WRITE_FAILED)) {
         heading(s, "Failed for another reason");
         show_list(s, LIST_READ_FAILED, "  read     ");
@@ -462,7 +478,14 @@ static void show_rest(summary *s) {
 
 /* ---- Interface ---- */
 
+static bool has_failed(const summary *s) {
+    const rt_run_result *result = s->options->result;
+    if (result) return result->code || result->signal;
+    return !s->record->complete || s->record->code || s->record->signal;
+}
+
 static void compose(summary *s) {
+    s->failed = has_failed(s);
     for (size_t i = 0; i < s->record->count; i++) {
         if (s->record->events[i].type == RT_EVENT_GAP) s->lost |= s->record->events[i].u.gap.lost;
     }

@@ -1,0 +1,23 @@
+runtell: go build
+exit code 0 after 30 ms, 1 process
+Changed
+  wrote    ./b
+  wrote    ./closed
+  wrote    ./kept
+  wrote    ./locked
+  deleted  ./a
+  deleted  ./old
+  deleted  ./only-deleted
+  renamed  ./temporary -> ./target
+  wrote and deleted again: 1 temporary file
+Not allowed
+  read     ./secret
+  change   ./closed
+  change   ./kept
+  change   ./only-deleted
+Failed for another reason
+  change   /dev/tty
+Other files read
+  ./later
+Left out (--all shows everything)
+  2 files only checked

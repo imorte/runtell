@@ -153,6 +153,8 @@ static unsigned flags_of(rt_file_op op, rt_result result) {
         if (op == RT_FILE_LOAD) return RT_USED_NOT_LOADED;
         return op == RT_FILE_READ || op == RT_FILE_WRITE ? RT_USED_NOT_OPENED : RT_USED_NOT_THERE;
     case RT_RESULT_DENIED:
+        if (op == RT_FILE_DELETE || op == RT_FILE_RENAME) return RT_USED_DELETE_DENIED;
+        if (op == RT_FILE_PROBE) return RT_USED_CHECK_DENIED;
         return change ? RT_USED_WRITE_DENIED : RT_USED_READ_DENIED;
     case RT_RESULT_ERROR:
         /* Something is there: a directory to be made, or not a link when asked for one. */
@@ -160,6 +162,29 @@ static unsigned flags_of(rt_file_op op, rt_result result) {
         return change ? RT_USED_WRITE_FAILED : RT_USED_READ_FAILED;
     }
     return 0;
+}
+
+/*
+ * The refusals that do not matter any more once this has worked. Programs delete a directory
+ * by trying to delete a file first, or ask for less when they do not get everything.
+ */
+static unsigned settled_by(rt_file_op op) {
+    switch (op) {
+    case RT_FILE_READ:
+    case RT_FILE_LOAD:
+    case RT_FILE_LIST: return RT_USED_READ_DENIED | RT_USED_CHECK_DENIED;
+    case RT_FILE_WRITE:
+    case RT_FILE_MKDIR: return RT_USED_WRITE_DENIED | RT_USED_CHECK_DENIED;
+    case RT_FILE_DELETE:
+    case RT_FILE_RENAME: return RT_USED_DELETE_DENIED;
+    case RT_FILE_PROBE: break; /* being able to see it is not much */
+    }
+    return 0;
+}
+
+static void settle(rt_activity *a, const char *path, unsigned refusals) {
+    rt_node *node = rt_tree_add(&a->used, path);
+    if (node) node->flags &= ~refusals;
 }
 
 /*
@@ -198,10 +223,12 @@ static void on_file(rt_activity *a, const rt_record *record, size_t i) {
     }
     mark(a, path, flags);
     if (e->u.file.result != RT_RESULT_OK) return;
+    settle(a, path, settled_by(op));
     if (op == RT_FILE_DELETE) on_delete(a, path);
     else if (op == RT_FILE_RENAME) {
         on_rename(a, path, e->u.file.to, e->u.file.existed);
         mark(a, e->u.file.to, RT_USED_WRITTEN);
+        settle(a, e->u.file.to, settled_by(RT_FILE_WRITE));
     }
 }
 

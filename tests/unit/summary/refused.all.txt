@@ -1,0 +1,28 @@
+runtell: go build
+recorded 2026-12-25T09:00:00Z on macos arm64 with Runtell 0.1.1
+exit code 0 after 30 ms, 1 process
+Changed
+  wrote    ./b
+  wrote    ./locked
+  wrote    ./closed
+  wrote    ./kept
+  deleted  ./old
+  deleted  ./a
+  deleted  ./only-deleted
+  renamed  ./temporary -> ./target
+  wrote and deleted again  $TMP/go-build1/x.o
+Programs started
+  go build  [/usr/local/go/bin/go]
+Not allowed
+  read     ./secret
+  change   ./closed
+  change   ./only-deleted
+  change   ./kept
+Checked for access, but has none
+  ./not-a-program
+Failed for another reason
+  change   /dev/tty
+Other files read
+  ./later
+Only checked
+  ./secret

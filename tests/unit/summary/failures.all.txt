@@ -24,10 +24,11 @@ Not found
   ~/.apprc
   ~/code/package.json
 Not allowed
-  read     /root
   read     ~/.ssh/id_ed25519
   change   /etc/hosts
   change   ./locked
+Checked for access, but has none
+  /root
 Failed for another reason
   read     ./b
   read     ./loop

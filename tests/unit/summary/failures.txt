@@ -13,7 +13,6 @@ Looked for, but not found
   /usr/lib/libmissing.so
 Not allowed
   read     ~/.ssh/id_ed25519
-  read     /root
   change   ./locked
   change   /etc/hosts
 Failed for another reason
@@ -23,4 +22,4 @@ Other files read
   ./.git/HEAD
   ./b/data.json
 Left out (--all shows everything)
-  2 system files, 9 places where nothing was found, 2 files only checked
+  2 system files, 9 places where nothing was found, 3 files only checked

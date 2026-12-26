@@ -29,10 +29,14 @@ enum {
     RT_USED_NOT_THERE = 1 << 9,  /* it does not exist, the program only asked */
     RT_USED_MISSING = RT_USED_NOT_OPENED | RT_USED_NOT_LOADED | RT_USED_NOT_THERE,
 
+    /* Refused, and not done later either. */
     RT_USED_READ_DENIED = 1 << 10,
     RT_USED_WRITE_DENIED = 1 << 11,
-    RT_USED_READ_FAILED = 1 << 12,
-    RT_USED_WRITE_FAILED = 1 << 13
+    RT_USED_DELETE_DENIED = 1 << 12, /* or moving it away */
+    RT_USED_CHECK_DENIED = 1 << 13,  /* the program only asked, and the answer was no */
+
+    RT_USED_READ_FAILED = 1 << 14,
+    RT_USED_WRITE_FAILED = 1 << 15
 };
 
 /* `state` of a node in `changes`. */
