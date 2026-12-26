@@ -71,8 +71,9 @@ into `RUNTELL_LIBRARY_DIR` and installed to `lib/runtell`.
 and `report.js` draws it. Everything from a record reaches the page as text: use `el()` and never
 `innerHTML`, inline styles or inline handlers. The page forbids those itself, and loading anything.
 
-To test it in a browser, configure with `-DRUNTELL_BROWSER=<path of Chrome or a relative>`. That
-needs Node.js 22 or newer.
+`tests/unit/report` has the JSON that is expected for each record in the unit tests. If a change
+in it is right, `test_report` writes the new one with `--update`. To test the page in a browser,
+configure with `-DRUNTELL_BROWSER=<path of Chrome or a relative>`. That needs Node.js 22 or newer.
 
 ## Exit codes
 

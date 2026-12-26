@@ -119,7 +119,7 @@ to get to the program and the moment. Drag over the small timeline at the top to
 
 The page is a single file. It needs no network and loads nothing, so you can send it to somebody
 or keep it with a failed build. It says as much about you as the records do, see
-[below](#records-and-secrets).
+[below](#records-and-secrets), and like them it can be read only by you until you change that.
 
 ### What it cannot tell you
 
