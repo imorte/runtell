@@ -23,6 +23,34 @@ static int complain(const char *message) {
     return RT_EXIT_FAILED;
 }
 
+/*
+ * A message can quote what it is about. In `mysql -px: command not found` nothing tells the
+ * command from the rest, so it is masked before it is put back.
+ */
+static int complain_about_command(const rt_error *err, const char *const *argv) {
+    const char *message = err->message[0] ? err->message : "cannot run the command";
+    const char *command = argv[0];
+    size_t length = strlen(command);
+    const char *quoted = length ? strstr(message, command) : NULL;
+    /* A long message is cut off, perhaps in the middle of the command. */
+    if (!quoted && strlen(message) == sizeof err->message - 1) {
+        quoted = strchr(message, command[0]);
+        while (quoted && strncmp(quoted, command, strlen(quoted)) != 0) {
+            quoted = strchr(quoted + 1, command[0]);
+        }
+    }
+    if (!quoted) return complain(message);
+    rt_mask_state state = {0};
+    rt_text text = {0};
+    size_t rest = strlen(quoted);
+    rt_text_add(&text, message, (size_t)(quoted - message));
+    rt_mask_argument(&state, command, &text);
+    if (rest > length) rt_text_put(&text, quoted + length);
+    complain(text.failed ? "cannot run the command" : rt_text_string(&text));
+    rt_text_free(&text);
+    return RT_EXIT_FAILED;
+}
+
 static int complain_about_file(const char *file, const char *message) {
     rt_text text = {0};
     rt_text_format(&text, "%s: %s", file, message);
@@ -124,7 +152,7 @@ int rt_run(const char *const *argv, const char *output_path, bool all) {
     rt_status status = record_command(observer, argv, &record, &result, &err);
     if (status != RT_OK) {
         if (output_path) rt_output_close(&output, false, NULL);
-        complain(err.message[0] ? err.message : "cannot run the command");
+        complain_about_command(&err, argv);
         return status == RT_ERR_NOT_FOUND      ? RT_EXIT_NOT_FOUND
                : status == RT_ERR_NOT_RUNNABLE ? RT_EXIT_NOT_RUNNABLE
                                                : RT_EXIT_FAILED;

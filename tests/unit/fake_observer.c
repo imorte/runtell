@@ -60,11 +60,15 @@ static rt_status check_options(const rt_run_options *o, rt_error *err) {
     return RT_OK;
 }
 
+static rt_status cannot_start(const char *command, int problem, rt_error *err) {
+    if (problem == ENOENT) return rt_fail(err, RT_ERR_NOT_FOUND, 0, "%s: no such command", command);
+    return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0, "%s: cannot start it", command);
+}
+
 #ifdef _WIN32
 static rt_status run_command(const char *const *argv, rt_run_result *result, rt_error *err) {
     intptr_t code = _spawnvp(_P_WAIT, argv[0], argv);
-    if (code == -1 && errno == ENOENT) return rt_fail(err, RT_ERR_NOT_FOUND, 0, "no such command");
-    if (code == -1 && errno) return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0, "cannot start it");
+    if (code == -1 && errno) return cannot_start(argv[0], errno, err);
     result->code = (int64_t)(unsigned)code;
     return RT_OK;
 }
@@ -84,8 +88,7 @@ static rt_status run_command(const char *const *argv, rt_run_result *result, rt_
     if (read(channel[0], &problem, sizeof problem) != sizeof problem) problem = 0;
     close(channel[0]);
     while (waitpid(child, &status, 0) < 0 && errno == EINTR) continue;
-    if (problem == ENOENT) return rt_fail(err, RT_ERR_NOT_FOUND, 0, "no such command");
-    if (problem) return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0, "cannot start it");
+    if (problem) return cannot_start(argv[0], problem, err);
     if (WIFSIGNALED(status)) result->signal = WTERMSIG(status);
     else result->code = WEXITSTATUS(status);
     return RT_OK;
