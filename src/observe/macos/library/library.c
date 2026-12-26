@@ -10,6 +10,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +21,10 @@
 
 #define MARKS 16
 
+/* What a thread is doing: how many quiet calls it is in, and whether it looks up a name. */
+#define QUIET ((uintptr_t)0xffff)
+#define LOOKING_UP ((uintptr_t)0x10000)
+
 static struct {
     _Atomic(bool) ready;
     _Atomic(pid_t) pid;
@@ -27,7 +32,7 @@ static struct {
     _Atomic(uint64_t) segments; /* made by this process, for their names */
     _Atomic(unsigned) lost;     /* what has been reported so far */
     _Atomic(void *) marks[MARKS]; /* for calls in progress, the ones not in use */
-    pthread_key_t quiet;        /* unlike __thread it never allocates */
+    pthread_key_t busy;         /* what the thread is doing; unlike __thread it never allocates */
     uint64_t nearest;
     uint64_t runtell;
     char library[PATH_MAX];
@@ -115,20 +120,56 @@ static void append(const rt_event *event) {
 
 bool rt_observing(void) {
     return atomic_load_explicit(&state.ready, memory_order_acquire) &&
-           !pthread_getspecific(state.quiet);
+           !((uintptr_t)pthread_getspecific(state.busy) & QUIET);
+}
+
+bool rt_observing_network(void) {
+    return atomic_load_explicit(&state.ready, memory_order_acquire) &&
+           !pthread_getspecific(state.busy);
+}
+
+bool rt_lookup_begin(void) {
+    if (!rt_observing_network()) return false;
+    pthread_setspecific(state.busy, (void *)LOOKING_UP);
+    return true;
+}
+
+void rt_lookup_end(void) {
+    pthread_setspecific(state.busy, NULL);
 }
 
 void rt_quiet_begin(void) {
     if (!atomic_load(&state.ready)) return;
-    uintptr_t depth = (uintptr_t)pthread_getspecific(state.quiet);
-    pthread_setspecific(state.quiet, (void *)(depth + 1));
+    uintptr_t busy = (uintptr_t)pthread_getspecific(state.busy);
+    pthread_setspecific(state.busy, (void *)(busy + 1));
 }
 
 void rt_quiet_end(void) {
     if (!atomic_load(&state.ready)) return;
-    uintptr_t depth = (uintptr_t)pthread_getspecific(state.quiet);
-    if (depth) pthread_setspecific(state.quiet, (void *)(depth - 1));
+    uintptr_t busy = (uintptr_t)pthread_getspecific(state.busy);
+    if (busy & QUIET) pthread_setspecific(state.busy, (void *)(busy - 1));
 }
+
+/*
+ * A signal handler can leave any call for good, and programs do that when a lookup takes too
+ * long. Then this thread is not inside of ours any more.
+ */
+static void leave_calls(void) {
+    if (atomic_load(&state.ready) && pthread_getspecific(state.busy)) {
+        pthread_setspecific(state.busy, NULL);
+    }
+}
+
+#define JUMP_HOOK(name, type)                                              \
+    static __attribute__((noreturn)) void hook_##name(type to, int value) { \
+        leave_calls();                                                     \
+        name(to, value);                                                   \
+    }                                                                      \
+    RT_INTERPOSE(hook_##name, name)
+
+JUMP_HOOK(longjmp, jmp_buf);
+JUMP_HOOK(_longjmp, jmp_buf);
+JUMP_HOOK(siglongjmp, sigjmp_buf);
 
 static void report_start(rt_start_kind kind, uint64_t pid, uint64_t parent, uint64_t time_us,
                          const char *script, const char *const *names) {
@@ -157,6 +198,7 @@ static void notice_fork(void) {
     if (now == before || !atomic_load(&state.ready)) return;
     int saved = errno;
     atomic_store(&state.lost, 0);
+    rt_network_forked();
     /* These speak for the other process. */
     for (size_t i = 0; i < MARKS; i++) atomic_store(&state.marks[i], NULL);
     rt_report_fork((uint64_t)now, (uint64_t)before, rt_clock_us());
@@ -187,6 +229,20 @@ void rt_report_lost(unsigned lost) {
 
 /* ---- Calls in progress ---- */
 
+void *rt_unless_finished(rt_event *event) {
+    int saved = errno;
+    notice_fork();
+    event->proc = (uint64_t)atomic_load(&state.pid);
+    void *mark = add(event, true);
+    if (mark) rt_segment_switch_on(mark, rt_clock_us());
+    errno = saved;
+    return mark;
+}
+
+void rt_finished(void *mark) {
+    if (mark) rt_segment_switch_off(mark);
+}
+
 static void *new_mark(void) {
     rt_event e;
     memset(&e, 0, sizeof e);
@@ -196,6 +252,16 @@ static void *new_mark(void) {
     e.u.gap.lost = RT_LOST_FILES;
     e.u.gap.what = state.program;
     return add(&e, true);
+}
+
+void *rt_lost_unless_finished(unsigned lost) {
+    rt_event e;
+    memset(&e, 0, sizeof e);
+    e.type = RT_EVENT_GAP;
+    e.u.gap.reason = RT_GAP_DROPPED;
+    e.u.gap.lost = lost;
+    e.u.gap.what = state.program;
+    return rt_unless_finished(&e);
 }
 
 void *rt_change_begin(void) {
@@ -375,7 +441,7 @@ __attribute__((constructor)) static void set_up(int argc, char **argv, char **en
     const char *script = rt_env_get(env, RT_ENV_SCRIPT);
     hide_variables(env, behind);
     atomic_store(&state.pid, getpid());
-    if (pthread_key_create(&state.quiet, NULL) != 0) return;
+    if (pthread_key_create(&state.busy, NULL) != 0) return;
     /* Without a session there is nobody to report to. */
     if (access(state.directory, W_OK) == 0) {
         uint64_t self = (uint64_t)getpid(), parent = (uint64_t)getppid();

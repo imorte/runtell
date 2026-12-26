@@ -405,6 +405,7 @@ static void report_children(void) {
 void rt_hook_exit(int code) {
     if (rt_observing()) {
         rt_event e;
+        rt_network_settle();
         report_children();
         memset(&e, 0, sizeof e);
         e.type = RT_EVENT_EXIT;

@@ -124,6 +124,7 @@ static const call calls[] = {
     [SYS_chmod_extended] = LOST(RT_LOST_FILES),
     [SYS_mkfifo_extended] = LOST(RT_LOST_FILES),
     [SYS_mkdir_extended] = LOST(RT_LOST_FILES),
+    [SYS_sendmsg_x] = LOST(RT_LOST_NET),
 #ifdef SYS_openat_dprotected_np /* newer than the others */
     [SYS_openat_dprotected_np] = LOST(RT_LOST_FILES),
 #endif
@@ -185,6 +186,42 @@ static void report_call(int number, const long *a, long rc, rt_change change) {
     }
 }
 
+static void *pointer(long argument) {
+    return (void *)(uintptr_t)argument;
+}
+
+/* These go through the hooks. If it is one, it is made here. */
+static bool is_network_call(int number, const long *a, long *result) {
+    int fd = (int)a[0];
+    switch (number) {
+    case SYS_bind: *result = rt_hook_bind(fd, pointer(a[1]), (socklen_t)a[2]); break;
+    case SYS_listen: *result = rt_hook_listen(fd, (int)a[1]); break;
+    case SYS_connect:
+    case SYS_connect_nocancel:
+        *result = rt_hook_connect(fd, pointer(a[1]), (socklen_t)a[2]);
+        break;
+    case SYS_connectx:
+        *result = rt_hook_connectx(fd, pointer(a[1]), (sae_associd_t)a[2], (unsigned)a[3],
+                                   pointer(a[4]), (unsigned)a[5], pointer(a[6]), pointer(a[7]));
+        break;
+    case SYS_sendto:
+    case SYS_sendto_nocancel:
+        *result = rt_hook_sendto(fd, pointer(a[1]), (size_t)a[2], (int)a[3], pointer(a[4]),
+                                 (socklen_t)a[5]);
+        break;
+    case SYS_sendmsg:
+    case SYS_sendmsg_nocancel: *result = rt_hook_sendmsg(fd, pointer(a[1]), (int)a[2]); break;
+    case SYS_getsockopt:
+        *result = rt_hook_getsockopt(fd, (int)a[1], (int)a[2], pointer(a[3]), pointer(a[4]));
+        break;
+    case SYS_shutdown: *result = rt_hook_shutdown(fd, (int)a[1]); break;
+    case SYS_close:
+    case SYS_close_nocancel: *result = rt_hook_close(fd); break;
+    default: return false;
+    }
+    return true;
+}
+
 static long hook_syscall(int number, ...) {
     long a[ARGUMENTS];
     va_list args;
@@ -198,9 +235,8 @@ static long hook_syscall(int number, ...) {
         return rt_hook_execve(text(a[0]), (char *const *)(uintptr_t)a[1],
                               (char *const *)(uintptr_t)a[2]);
     }
-    if (number == SYS_bind) {
-        return rt_hook_bind((int)a[0], (const struct sockaddr *)(uintptr_t)a[1], (socklen_t)a[2]);
-    }
+    long result;
+    if (is_network_call(number, a, &result)) return result;
     bool interesting =
         number >= 0 && (size_t)number < sizeof calls / sizeof *calls && calls[number].kind;
     if (interesting && calls[number].lost) {

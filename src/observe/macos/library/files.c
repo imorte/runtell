@@ -9,7 +9,6 @@
 #include <ptrauth.h>
 #include <stdarg.h>
 #include <stdatomic.h>
-#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +19,6 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/time.h>
-#include <sys/un.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 #include <utime.h>
@@ -617,29 +615,6 @@ OPEN_HOOK(fremovexattr, (int fd, const char *name, int options), (fd, name, opti
 /* fchmodx_np, acl_set_fd and acl_set_fd_np: every hook makes all programs start later. */
 OPEN_HOOK(fchmod_extended, (int fd, uid_t uid, gid_t gid, int mode, void *security),
           (fd, uid, gid, mode, security));
-
-/* A socket with a name is a file. */
-int rt_hook_bind(int fd, const struct sockaddr *address, socklen_t length) {
-    const size_t at = offsetof(struct sockaddr_un, sun_path);
-    rt_change change = rt_before_change(RT_EXISTED_NO);
-    int rc = bind(fd, address, length), saved = errno, error = rc == -1 ? errno : 0;
-    /* Other errors can come before the kernel has looked at the address. */
-    bool looked = error == 0 || error == EADDRINUSE || error == EACCES || error == ENOENT ||
-                  error == ENOTDIR;
-    char *path = NULL;
-    if (rt_observing() && looked && length > at && address->sa_family == AF_UNIX) {
-        path = rt_buffer_take();
-    }
-    if (path) { /* does not have to end with a zero; the kernel accepts up to 255 bytes */
-        memcpy(path, (const char *)address + at, length - at);
-        path[length - at] = '\0';
-    }
-    errno = saved;
-    changed(change, RT_FILE_WRITE, AT_FDCWD, path, rc);
-    rt_buffer_give(path);
-    return rc;
-}
-RT_INTERPOSE(rt_hook_bind, bind);
 
 /* ---- The same, returning something else ---- */
 

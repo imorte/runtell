@@ -34,8 +34,11 @@ endforeach()
 unset(CMAKE_REQUIRED_FLAGS)
 
 add_library(runtell_library SHARED
+  library/address.c
   library/files.c
   library/library.c
+  library/lookups.c
+  library/network.c
   library/processes.c
   library/syscalls.c
   copy.c
@@ -60,7 +63,8 @@ endif()
 # Private functions that this SDK may not know, and that an older macOS may not have.
 foreach(name creat$NOCANCEL openat_dprotected_np guarded_open_np guarded_open_dprotected_np
     openat_authenticated_np openbyid_np rename_ext __fchmod_extended
-    dlopen_from)
+    dlopen_from guarded_close_np sendmsg_x getaddrinfo_async_start DNSServiceGetAddrInfo
+    DNSServiceGetAddrInfoEx dnssd_getaddrinfo_activate os_channel_create_extended)
   target_link_options(runtell_library PRIVATE "LINKER:-U,_${name}")
 endforeach()
 set_target_properties(runtell_library PROPERTIES
