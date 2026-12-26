@@ -509,6 +509,21 @@ static void report_running(const run *r, uint64_t time) {
     }
 }
 
+/*
+ * The command can delete our files, for example if it cleans up the temporary directory.
+ * Runtell's own ones have been there from the beginning, so they are gone then, too.
+ */
+static bool has_lost_files(const run *r) {
+    HANDLE search = NULL;
+    wchar_t *live = join(r->session, RT_LIVE_FILE);
+    wchar_t *own = next_segment(r, &search, RT_SEGMENT_MORE, GetCurrentProcessId());
+    bool lost = !own || !live || GetFileAttributesW(live) == INVALID_FILE_ATTRIBUTES;
+    if (own) FindClose(search);
+    free(own);
+    free(live);
+    return lost;
+}
+
 /* The first segment of a process is empty only if our library did not start in it. */
 static void report_unseen(const run *r) {
     WIN32_FIND_DATAW found;
@@ -554,13 +569,26 @@ typedef struct filter {
     process_list known;
     uint64_t root;
     uint64_t until;
+    bool dropped; /* there is a gap for lost events */
 } filter;
+
+static void report_dropped(filter *f, uint64_t time, unsigned lost) {
+    rt_event gap;
+    memset(&gap, 0, sizeof gap);
+    gap.type = RT_EVENT_GAP;
+    gap.proc = f->root;
+    gap.time_us = time;
+    gap.u.gap.reason = RT_GAP_DROPPED;
+    gap.u.gap.lost = lost;
+    f->sink.event(f->sink.context, &gap);
+}
 
 static void pass(void *context, const rt_event *event) {
     filter *f = context;
     bool lost = event->type == RT_EVENT_GAP && event->u.gap.reason == RT_GAP_DROPPED;
     rt_event own;
     if (event->time_us > f->until && !lost) return;
+    if (lost) f->dropped = true;
     if (event->proc == GetCurrentProcessId()) {
         own = *event; /* a gap that Runtell noticed itself */
         own.proc = f->root;
@@ -577,14 +605,7 @@ static void pass(void *context, const rt_event *event) {
         /* By its parent and then, because that was ended, by us. */
         if (event->type == RT_EVENT_PROCESS && known) return;
         if (event->type == RT_EVENT_PROCESS && !add_process(&f->known, pid, NULL)) {
-            rt_event gap; /* its end will be missing */
-            memset(&gap, 0, sizeof gap);
-            gap.type = RT_EVENT_GAP;
-            gap.proc = f->root;
-            gap.time_us = event->time_us;
-            gap.u.gap.reason = RT_GAP_DROPPED;
-            gap.u.gap.lost = RT_LOST_CHILDREN;
-            f->sink.event(f->sink.context, &gap);
+            report_dropped(f, event->time_us, RT_LOST_CHILDREN); /* its end will be missing */
         }
         if (event->type == RT_EVENT_EXIT && !known) return;
         if (event->type == RT_EVENT_EXIT) remove_process(&f->known, i);
@@ -622,13 +643,14 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
     rt_command_free(&command);
     if (status == RT_OK) {
         DWORD code = 0;
-        filter f = {sink, {NULL, 0, 0}, r.root.pid, 0};
+        filter f = {sink, {NULL, 0, 0}, r.root.pid, 0, false};
         rt_sink through = {pass, &f};
         uint64_t until = wait_for_command(&r);
         f.until = until - start_us;
         GetExitCodeProcess(r.root.handle, &code);
         result->code = (int64_t)code;
         result->signal = 0;
+        bool lost = has_lost_files(&r);
         /* From here on nobody creates new segments. */
         CloseHandle(r.live);
         r.live = INVALID_HANDLE_VALUE;
@@ -637,6 +659,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
         rt_log_stop();
         /* The command has run, so its exit code counts. What is lost becomes a gap. */
         rt_segments_replay(options->session_dir, start_us, f.root, through, NULL);
+        if (lost && !f.dropped) report_dropped(&f, f.until, RT_LOST_ALL);
         free(f.known.items);
     }
     finish(&r);

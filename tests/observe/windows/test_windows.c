@@ -1153,6 +1153,30 @@ static void test_damaged(void) {
     release(&o);
 }
 
+/* The command deletes what Runtell has written, as many do to clean up. */
+static void test_deleted(void) {
+    static const wchar_t *const patterns[] = {L"*", L"*.ev"};
+    for (size_t i = 0; i < COUNT(patterns); i++) {
+        wchar_t line[3000];
+        int before = failures;
+        swprintf(line, 3000,
+                 L"cmd.exe /d /c \"del /q /f /s \"%ls\\%ls\" >nul 2>&1 & \"%ls\" create after.txt "
+                 L"& \"%ls\" exit 6\"",
+                 join(base, L"session"), patterns[i], probe64, probe64);
+        outcome o = run_typed(NULL, line);
+        CHECK(o.tool_code == 0 && o.record.code == 6 && o.left == 0);
+        CHECK(GetFileAttributesW(in_home(L"after.txt")) != INVALID_FILE_ATTRIBUTES);
+        size_t dropped = 0;
+        for (size_t k = 0; k < o.record.count; k++) {
+            const rt_event *e = &o.record.events[k];
+            dropped += e->type == RT_EVENT_GAP && e->u.gap.reason == RT_GAP_DROPPED;
+        }
+        CHECK(dropped == 1);
+        if (failures != before) dump(&o, 100);
+        release(&o);
+    }
+}
+
 /* What a process does not need of its segment is given back when it ends. */
 static void test_disk(void) {
     int before = failures;
@@ -1820,6 +1844,7 @@ int wmain(int argc, wchar_t **argv) {
         {L"control", test_control},
         {L"crash", test_crash},
         {L"damaged", test_damaged},
+        {L"deleted", test_deleted},
         {L"disk", test_disk},
         {L"existed", test_existed},
         {L"files", test_files},

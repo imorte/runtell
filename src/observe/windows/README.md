@@ -80,7 +80,7 @@ deleted at once. Older versions of Windows may refuse that until the command has
 | `arch` | There is no library for this processor |
 | `inject` | The library did not start for another reason, or could not hook everything |
 | `running` | The process outlived the command |
-| `dropped` | The disk or memory was full, or a segment could not be read |
+| `dropped` | The disk or memory was full, a segment could not be read, or the command has deleted Runtell's files, for example all of `%TEMP%` |
 
 A program that is started by a service is not a child of the one that asked for it, and
 Runtell cannot follow it. It notices these requests and reports a gap for the program that
