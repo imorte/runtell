@@ -21,8 +21,8 @@ static void report(const UNICODE_STRING *name) {
 
 /* ---- Hooks for libraries that may come later ---- */
 
-static rt_late_library *const late[] = {&rt_logon, &rt_service_control, &rt_rpc,
-                                        &rt_shell, &rt_sockets,         &rt_lookups};
+static rt_late_library *const late[] = {&rt_logon,   &rt_service_control, &rt_rpc,  &rt_shell,
+                                        &rt_sockets, &rt_lookups,         &rt_ucrt, &rt_msvcrt};
 #define LATE (sizeof late / sizeof *late)
 
 /*

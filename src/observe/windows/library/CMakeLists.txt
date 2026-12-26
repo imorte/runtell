@@ -43,6 +43,7 @@ add_library(${name} SHARED
   processes.c
   seen.c
   services.c
+  variables.c
   ../shared/child.c
   ../shared/environment.c
   ../shared/log.c

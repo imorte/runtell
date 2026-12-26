@@ -49,6 +49,7 @@ static inline bool rt_quiet(void) {
 LONG rt_files_attach(void);
 LONG rt_processes_attach(void);
 LONG rt_network_attach(void);
+LONG rt_variables_attach(void);
 
 /* Finds out where a program of Cygwin that is about to start another one has its variables. */
 void rt_cygwin_look(const STARTUPINFOW *startup, rt_start *start);
@@ -72,7 +73,8 @@ typedef struct rt_late_library {
 } rt_late_library;
 
 /* modules.c takes care of them. */
-extern rt_late_library rt_logon, rt_service_control, rt_rpc, rt_shell, rt_sockets, rt_lookups;
+extern rt_late_library rt_logon, rt_service_control, rt_rpc, rt_shell, rt_sockets, rt_lookups,
+    rt_ucrt, rt_msvcrt;
 
 /* Called for the program and every library that appears: some tell what is going to happen. */
 void rt_services_found_module(const UNICODE_STRING *path);
