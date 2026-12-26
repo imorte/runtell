@@ -508,11 +508,11 @@ static void add_connection(collector *c, size_t row, const rt_event *e) {
     } else {
         rt_network_show_place(&name, &own);
     }
-    const size_t place = take_name(c->t, &name);
-    rt_trace_seen *seen = seen_by(c, row, RT_TRACE_NET, own.op, place, matters);
+    const size_t name_index = take_name(c->t, &name);
+    rt_trace_seen *seen = seen_by(c, row, RT_TRACE_NET, own.op, name_index, matters);
     if (!seen) return;
     see(c->t, seen, ranks[result], rt_network_verb(&own, result), e->time_us);
-    remember(c, row, place, rt_network_verb(&own, result), e->time_us);
+    remember(c, row, name_index, rt_network_verb(&own, result), e->time_us);
 }
 
 static void add_lookup(collector *c, size_t row, const rt_event *e) {
@@ -520,9 +520,9 @@ static void add_lookup(collector *c, size_t row, const rt_event *e) {
     const size_t *matters = rt_map_find(&c->variables, rt_hash(0, name, strlen(name)));
     rt_text shown = {0}, value = {0};
     rt_show_shortened(&shown, name, 60);
-    const size_t place = take_name(c->t, &shown);
+    const size_t name_index = take_name(c->t, &shown);
     const char *word = e->u.env.is_set ? "set" : "not set";
-    rt_trace_seen *seen = seen_by(c, row, RT_TRACE_VARIABLE, 0, place, matters && *matters);
+    rt_trace_seen *seen = seen_by(c, row, RT_TRACE_VARIABLE, 0, name_index, matters && *matters);
     if (seen && e->u.env.value) {
         rt_text_putc(&value, '"');
         rt_show_value(&value, name, strlen(name), e->u.env.value, 60);
@@ -531,7 +531,7 @@ static void add_lookup(collector *c, size_t row, const rt_event *e) {
     if (seen) {
         see(c->t, seen, e->u.env.is_set ? 2 : 1, value.length ? rt_text_string(&value) : word,
             e->time_us);
-        remember(c, row, place, word, e->time_us);
+        remember(c, row, name_index, word, e->time_us);
     }
     if (value.failed) c->t->failed = true;
     rt_text_free(&value);
