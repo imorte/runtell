@@ -1,0 +1,24 @@
+{"tool":"test","end":59000,"runs":[
+{"name":"a.rec","command":"./update.sh \"my file\"","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","result":"exit code 0","bad":false,"took":59000}],"summary":[
+{"section":"Changed","name":"./README","what":"changed","program":0,"at":[15000]},
+{"section":"Changed","name":"./package.json","what":"changed","program":0,"at":[44000]},
+{"section":"Changed","name":"./app.conf","what":"wrote","program":0,"at":[11000]},
+{"section":"Changed","name":"./dist/app.js","what":"wrote","program":0,"at":[3000]},
+{"section":"Changed","name":"./node_modules/pkg/index.js","what":"wrote","program":0,"at":[6000]},
+{"section":"Changed","name":"./reused","what":"wrote","program":0,"at":[47000]},
+{"section":"Changed","name":"./v2/bin/tool","what":"wrote","program":-1,"at":[null]},
+{"section":"Changed","name":"./x.toml","what":"wrote","program":0,"at":[42000]},
+{"section":"Changed","name":"./empty/","what":"created","program":0,"at":[26000]},
+{"section":"Changed","name":"./fresh/","what":"created","program":0,"at":[55000]},
+{"section":"Changed","name":"./lost","what":"deleted","program":0,"at":[17000]},
+{"section":"Changed","name":"./node_modules/pkg/gone.js","what":"deleted","program":-1,"at":[null]},
+{"section":"Changed","name":"./old/ (2 files)","what":"deleted","program":0,"at":[28000]},
+{"section":"Changed","name":"./one","what":"deleted","program":0,"at":[57000]},
+{"section":"Changed","name":"./app.conf -\u003e ./app.conf.old","what":"renamed","program":0,"at":[10000]},
+{"section":"Changed","name":"./old.yaml -\u003e ./old.bak","what":"renamed","program":0,"at":[46000]},
+{"section":"Changed","name":"1 file in caches","what":"changed","program":-1,"at":[null]},
+{"section":"Changed","name":"2 temporary files, and deleted again","what":"wrote","program":-1,"at":[null]},
+{"section":"Configuration read","name":"./old.yaml","program":0,"at":[46000]},
+{"section":"Configuration read","name":"./package.json","program":0,"at":[44000]}],"notes":[],"left":"2 system files, 1 cache file read, 1 directory listed, 2 files only checked","gaps":[["The network and environment variables: Runtell does not watch this here yet"]],"programs":[
+{"up":-1,"args":"\"my file\"","name":"update.sh","runs":[{"start":1000,"end":59000,"events":59,"result":"exit code 0","bad":false,"busy":"3333333333033333333330333333333033333333330333333333303333333333","command":"./update.sh \"my file\"","path":"./update.sh","via":[]}],"files":[[0,1,1,2000],[2,1,1,3000],[6,1,1,6000],[11,1,1,10000],[10,1,1,11000],[13,1,1,12000],[12,1,1,13000],[14,1,1,15000],[15,1,54,17000],[16,1,54,19000],[19,1,54,23000],[17,1,8,25000],[20,1,18,26000],[23,1,8,28000],[24,1,8,29000],[25,1,8,30000],[26,1,8,31000],[39,1,1,40000],[40,1,1,42000],[41,1,1,44000],[42,1,4,46000],[43,1,1,46000],[44,1,1,47000],[46,1,18,51000],[47,1,1,52000],[45,1,4,53000],[48,1,1,53000],[49,1,1,54000],[50,1,18,55000],[51,1,8,56000],[52,1,4,57000],[53,1,54,57000],[3,0,4,4000],[5,0,54,4000],[7,0,8,7000],[9,0,8,8000],[21,0,22,27000],[27,0,1,32000],[28,0,1,33000],[29,0,30,34000],[31,0,30,35000],[32,0,33,36000],[34,0,30,37000],[35,0,36,38000],[37,0,38,39000]],"net":[],"vars":[]}]
+,"names":["./dist/app.js.tmp","written","./dist/app.js","./node_modules/pkg","renamed","./node_modules/.pkg-x1","./node_modules/pkg/index.js","./node_modules/.pkg-x1/index.js","deleted","./node_modules/.pkg-x1/gone.js","./app.conf","./app.conf.old","./same","./other","./README","./lost","$TMP/a1","$TMP/d1","created","$TMP/d1/x","./empty","./dist","failed","./old/a","./old/b/c","./old/b","./old","/dev/null","~/.cache/tool/1","~/.cache/tool/2","read","/dev/urandom","/usr/lib/libc.so.6","loaded","/etc/passwd",".","listed","./src","there","./x.lock","./x.toml","./package.json","./old.yaml","./old.bak","./reused","$TMP/stage","$TMP/stage/bin","$TMP/stage/bin/tool","./v1","./v2","./fresh","./fresh/unseen","./one","./two","written and deleted"]}

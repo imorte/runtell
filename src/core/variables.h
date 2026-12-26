@@ -43,6 +43,18 @@ typedef struct rt_variables {
 rt_status rt_variables_collect(rt_variables *v, const rt_record *record, bool all, rt_error *err);
 void rt_variables_free(rt_variables *v);
 
+/*
+ * Adds those whose value is known and that a program was started with, even if no lookup was
+ * seen. That can fail, see `failed`.
+ */
+void rt_variables_add_values(rt_variables *v, const rt_record *record);
+
+/*
+ * Whether it is worth showing that this one was set, or that it was not. False for what every
+ * program or tool of its kind asks for.
+ */
+bool rt_variable_matters(const rt_variables *v, const rt_variable *one, bool set);
+
 /* What was counted instead of shown. */
 typedef struct rt_variables_rest {
     size_t common; /* looked up by every program or tool of its kind */

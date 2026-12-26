@@ -1,0 +1,18 @@
+{"tool":"test","end":30000,"runs":[
+{"name":"a.rec","command":"go build","os":"macos","arch":"arm64","started":"2026-12-25T09:00:00Z","result":"exit code 0","bad":false,"took":30000}],"summary":[
+{"section":"Changed","name":"./kept","what":"changed","program":0,"at":[27000]},
+{"section":"Changed","name":"./locked","what":"changed","program":0,"at":[14000]},
+{"section":"Changed","name":"./b","what":"wrote","program":0,"at":[10000]},
+{"section":"Changed","name":"./closed","what":"wrote","program":0,"at":[22000]},
+{"section":"Changed","name":"./a","what":"deleted","program":0,"at":[11000]},
+{"section":"Changed","name":"./old","what":"deleted","program":0,"at":[8000]},
+{"section":"Changed","name":"./only-deleted","what":"deleted","program":0,"at":[25000]},
+{"section":"Changed","name":"./temporary -\u003e ./target  (replaced the old one)","what":"renamed","program":-1,"at":[null]},
+{"section":"Changed","name":"1 temporary file, and deleted again","what":"wrote","program":-1,"at":[null]},
+{"section":"Not allowed","name":"./secret","what":"read","program":0,"at":[28000]},
+{"section":"Not allowed","name":"./closed","what":"change","program":0,"at":[22000]},
+{"section":"Not allowed","name":"./kept","what":"change","program":0,"at":[27000]},
+{"section":"Not allowed","name":"./only-deleted","what":"change","program":0,"at":[25000]},
+{"section":"Other files read","name":"./later","program":0,"at":[18000]}],"notes":[],"left":"2 files only checked","gaps":[["The network and environment variables: Runtell does not watch this here yet"]],"programs":[
+{"up":-1,"args":"build","name":"go","runs":[{"start":1000,"end":30000,"events":30,"result":"exit code 0","bad":false,"busy":"3030303030030303030300303030303003030303030030303030300303030303","command":"go build","path":"/usr/local/go/bin/go","via":[]}],"files":[[2,1,24,3000],[0,1,4,6000],[5,1,4,8000],[8,1,3,10000],[7,1,4,11000],[9,1,3,14000],[10,1,3,16000],[11,1,12,16000],[13,1,14,18000],[19,1,3,22000],[20,1,4,25000],[21,1,3,27000],[22,1,6,28000],[15,0,16,19000],[17,0,18,20000]],"net":[],"vars":[]}]
+,"names":["$TMP/go-build1","created","$TMP/go-build1/x.o","written","deleted","./old","not allowed","./a","./b","./locked","./target","./temporary","renamed","./later","read","./not-a-program","no access","/dev/tty","failed","./closed","./only-deleted","./kept","./secret","there","written and deleted"]}

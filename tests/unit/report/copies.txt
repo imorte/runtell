@@ -1,0 +1,27 @@
+{"tool":"test","end":3800,"runs":[
+{"name":"a.rec","command":"node start.js","os":"windows","arch":"x86_64","started":"2026-12-26T09:00:00Z","result":"exit code 0","bad":false,"took":3800}],"summary":[
+{"section":"Changed","name":"nothing","program":-1,"at":[null]},
+{"section":"Network","name":"127.0.0.1:50002","what":"listened on","program":0,"at":[700]},
+{"section":"Network","name":"127.0.0.1:3000","what":"listened on","program":0,"at":[900]},
+{"section":"Network","name":"127.0.0.1:3000","what":"connected to","program":0,"at":[1000]},
+{"section":"Network","name":"127.0.0.1:50002","what":"connected to","program":0,"at":[800]},
+{"section":"Environment variables","name":"MY_PORT","what":"set","program":0,"at":[200]},
+{"section":"Environment variables","name":"FROM_FILE","what":"set","program":0,"at":[1550]},
+{"section":"Environment variables","name":"API_KEY","what":"set","program":0,"at":[1100]},
+{"section":"Environment variables","name":"DATABASE_URL","what":"set","program":0,"at":[1200]},
+{"section":"Environment variables","name":"SERVICE_B","what":"set","program":0,"at":[1800]},
+{"section":"Environment variables","name":"OPT_00","what":"set","program":2,"at":[2800]},
+{"section":"Environment variables","name":"OPT_01","what":"set","program":2,"at":[2900]},
+{"section":"Environment variables","name":"OPT_02","what":"set","program":2,"at":[3000]},
+{"section":"Environment variables","name":"OPT_03","what":"set","program":2,"at":[3100]},
+{"section":"Environment variables","name":"OPT_04","what":"set","program":2,"at":[3200]},
+{"section":"Environment variables","name":"OPT_05","what":"set","program":2,"at":[3300]},
+{"section":"Environment variables","name":"OPT_06","what":"set","program":2,"at":[3400]},
+{"section":"Environment variables","name":"OPT_07","what":"set","program":2,"at":[3500]},
+{"section":"Environment variables","name":"OPT_08","what":"set","program":2,"at":[3600]},
+{"section":"Environment variables","name":"MISSING_ONE","what":"not set","program":0,"at":[300]},
+{"section":"Environment variables","name":"FROM_FILE","what":"not set","program":0,"at":[1550]}],"notes":[],"left":"8 variables read all at once, 1 connection of a program to itself","gaps":[[]],"programs":[
+{"up":-1,"args":"start.js","name":"node","runs":[{"start":100,"end":3800,"events":24,"result":"exit code 0","bad":false,"busy":"1101111010101101010110101301010110100000000000000000000000000001","command":"node start.js","path":"/usr/bin/node","via":[]}],"files":[],"net":[[9,1,6,700],[9,1,8,800],[10,1,6,900],[10,1,8,1000],[5,0,6,400],[5,0,8,600]],"vars":[[0,1,1,200],[2,1,3,300],[11,1,1,1100],[12,1,1,1200],[4,1,1,1550],[18,1,1,1800],[13,0,1,1300],[14,0,1,1400],[15,0,1,1500],[16,0,1,1600],[17,0,1,1700],[19,0,1,1900],[20,0,1,2000],[21,0,1,2100]]},
+{"up":0,"args":"work.js","name":"node","runs":[{"start":2200,"end":2600,"events":5,"result":"exit code 0","bad":false,"busy":"3000000000000000300000000000000030000000000000003000000000000003","command":"node work.js","path":"/usr/bin/node","via":[]}],"files":[],"net":[[9,1,8,2500]],"vars":[[12,1,1,2300],[18,1,1,2400]]},
+{"up":0,"args":"","name":"app","runs":[{"start":2700,"end":3700,"events":11,"result":"exit code 0","bad":false,"busy":"3000003000003000000300000300000030000030000030000003000003000003","command":"app","path":"/usr/bin/app","via":[]}],"files":[],"net":[],"vars":[[22,1,1,2800],[23,1,1,2900],[24,1,1,3000],[25,1,1,3100],[26,1,1,3200],[27,1,1,3300],[28,1,1,3400],[29,1,1,3500],[30,1,1,3600]]}]
+,"names":["MY_PORT","set","MISSING_ONE","not set","FROM_FILE","127.0.0.1:50001","listened on","tried","connected to","127.0.0.1:50002","127.0.0.1:3000","API_KEY","DATABASE_URL","HOME","MY_CACHE","PATH","PWD","SERVICE_A","SERVICE_B","SERVICE_C","USER","ZETA","OPT_00","OPT_01","OPT_02","OPT_03","OPT_04","OPT_05","OPT_06","OPT_07","OPT_08"]}

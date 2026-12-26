@@ -23,6 +23,10 @@ static const char *name_of(const rt_network *n, const rt_event *e) {
     return found ? n->events[*found].u.net.host : NULL;
 }
 
+const char *rt_network_host(const rt_network *n, const rt_event *e) {
+    return name_of(n, e);
+}
+
 /* The last lookup counts. */
 static bool remember_name(rt_network *n, const rt_event *e, size_t index) {
     const uint64_t scopes[] = {e->proc, 0};
@@ -74,6 +78,15 @@ static rt_peer *peer_of(rt_network *n, const rt_event *e) {
     peer->addr = e->u.net.addr;
     peer->port = e->u.net.port;
     return peer;
+}
+
+const rt_peer *rt_network_find(const rt_network *n, const rt_event *e) {
+    const char *host = name_of(n, e);
+    const bool one_line = host && !n->by_address;
+    const size_t *index = rt_map_find(&n->peers, hash_peer(e->u.net.op, e->u.net.proto,
+                                                           e->u.net.port, host,
+                                                           one_line ? NULL : e->u.net.addr));
+    return index ? &n->list[*index] : NULL;
 }
 
 /* A connection with no outcome yet. */

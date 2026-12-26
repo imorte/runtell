@@ -524,7 +524,9 @@ static void compare_exits(rt_comparison *c) {
                 put_command(&name, process->last->event, true);
                 rt_show_exit(&first, other->exit->u.exit.code, other->exit->u.exit.signal);
                 rt_show_exit(&last, process->exit->u.exit.code, process->exit->u.exit.signal);
-                set_processes(rt_rows_add_both(&c->processes, 0, &name, &first, &last), pair);
+                rt_row *row = rt_rows_add_both(&c->processes, 0, &name, &first, &last);
+                set_processes(row, pair);
+                if (row) row->is_exit = true;
                 below = true;
             }
         }

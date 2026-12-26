@@ -1,0 +1,14 @@
+{"tool":"test","end":1100,"runs":[
+{"name":"a.rec","command":"node app.js","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 0","bad":false,"took":1100},
+{"name":"b.rec","command":"node app.js","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 1","bad":true,"took":1100}],"findings":[
+{"section":"Environment variables","name":"DATABASE_URL","a":"set","b":"not set","program":0,"at":[200,200]},
+{"section":"Environment variables","name":"API_KEY","a":"set by a program of the run itself","b":"set from outside","program":0,"at":[900,900]},
+{"section":"Environment variables","name":"LATE_KEY","a":"set","b":"not set","program":0,"at":[1000,1000]},
+{"section":"Environment variables","name":"CI","a":"\"true\"","b":"not set","program":0,"at":[300,300]},
+{"section":"Environment variables","name":"LANG","a":"\"C\"","b":"\"ru_RU.UTF-8\"","program":0,"at":[800,800]},
+{"section":"Environment variables","name":"NODE_ENV","a":"not set","b":"\"production\"","program":0,"at":[400,400]},
+{"section":"Environment variables","name":"NODE_OPTIONS","a":"set","b":"not set","program":0,"at":[500,500]},
+{"section":"Environment variables","name":"LC_ALL","a":"not set","b":"set","program":0,"at":[700,700]},
+{"section":"Environment variables","name":"UNASKED_ONE","a":"set","b":"not set","program":0,"at":[null,null]}],"notes":[],"left":"","gaps":[[],[]],"programs":[
+{"up":-1,"args":"app.js","name":"node","runs":[{"start":100,"end":1100,"events":11,"result":"exit code 0","bad":false,"busy":"3000003000003000000300000300000030000030000030000003000003000003","command":"node app.js","path":"/usr/bin/node","via":[]},{"start":100,"end":1100,"events":11,"result":"exit code 1","bad":true,"busy":"3000003000003000000300000300000030000030000030000003000003000003","command":"node app.js","path":"/usr/bin/node","via":[]}],"files":[],"net":[],"vars":[[0,1,1,200,5,200],[2,1,3,300,5,300],[4,1,5,400,13,400],[6,1,1,500,5,500],[8,1,5,700,1,700],[9,1,10,800,14,800],[11,1,1,900,1,900],[12,1,1,1000,5,1000],[7,0,1,600,1,600]]}]
+,"names":["DATABASE_URL","set","CI","\"true\"","NODE_ENV","not set","NODE_OPTIONS","HOME","LC_ALL","LANG","\"C\"","API_KEY","LATE_KEY","\"production\"","\"ru_RU.UTF-8\""]}

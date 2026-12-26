@@ -416,15 +416,15 @@ static bool was_given(const char *const *env, const rt_variable *v) {
  * A tool that asks for its settings is no news, and neither are those that it makes for itself,
  * as npm does by the dozen. But one that the user has set matters.
  */
-static bool is_worth_showing(const char *const *env, const rt_variable *v, bool set) {
-    if (v->value && set) return !(v->length == 4 && strncmp(v->name, "LANG", 4) == 0);
-    rt_variable_class class = rt_classify_variable(v->name, v->length);
+bool rt_variable_matters(const rt_variables *v, const rt_variable *one, bool set) {
+    if (one->value && set) return !(one->length == 4 && strncmp(one->name, "LANG", 4) == 0);
+    rt_variable_class class = rt_classify_variable(one->name, one->length);
     return class == RT_VARIABLE_OWN ||
-           (class == RT_VARIABLE_TOOL && set && was_given(env, v));
+           (class == RT_VARIABLE_TOOL && set && was_given(v->given, one));
 }
 
-/* The ones with a value are worth it even if no lookup was seen, but LANG is everywhere. */
-static void add_values(rt_variables *v, const rt_record *record) {
+/* LANG is everywhere. */
+void rt_variables_add_values(rt_variables *v, const rt_record *record) {
     for (size_t i = 0; i < record->count && !v->failed; i++) {
         const rt_event *e = &record->events[i];
         if (e->type != RT_EVENT_PROCESS || !e->u.process.env) continue;
@@ -438,12 +438,11 @@ static void add_values(rt_variables *v, const rt_record *record) {
 
 static void show_lookups(const rt_variables *v, bool all, bool set,
                          rt_text *out, rt_variables_rest *rest) {
-    const char *const *env = v->given;
     name_list names = {out, set ? "set" : "not set", all ? RT_NO_LIMIT : LINES, 0, 0, 0};
     for (size_t i = 0; i < v->count; i++) {
         const rt_variable *one = &v->list[i];
         if (set ? !one->set : !one->missing) continue;
-        if (all || is_worth_showing(env, one, set)) {
+        if (all || rt_variable_matters(v, one, set)) {
             put_name(&names, one->name, one->length, set ? one->value : NULL);
         } else {
             rest->common++;
@@ -506,7 +505,7 @@ void rt_variables_show(const rt_record *record, bool all, rt_text *out, rt_varia
     rt_error err;
     memset(rest, 0, sizeof *rest);
     rt_variables_collect(&v, record, all, &err);
-    if (!all) add_values(&v, record);
+    if (!all) rt_variables_add_values(&v, record);
     show_lookups(&v, all, true, out, rest);
     show_lookups(&v, all, false, out, rest);
     for (size_t i = 0; i < v.count; i++) {

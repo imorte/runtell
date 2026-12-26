@@ -128,14 +128,14 @@ run(0 show old.rec)
 
 # A record that cannot be saved is found out before the command runs.
 run(125 -o no/such/directory/x.rec ${COMMAND} wait ${DIRECTORY}/started)
-expect_err("^runtell: no/such/directory/x.rec: cannot write the record")
+expect_err("^runtell: no/such/directory/x.rec: cannot write this file")
 if(EXISTS ${DIRECTORY}/started)
   fail("the command was started")
 endif()
 # If it goes wrong afterwards, we say so, but the command keeps its exit code.
 file(MAKE_DIRECTORY ${DIRECTORY}/work/gone)
 run(0 -o gone/x.rec ${COMMAND} rmdir gone)
-expect_err("runtell: gone/x.rec: cannot write the record")
+expect_err("runtell: gone/x.rec: cannot write this file")
 # And if there is nothing to save, an old one stays.
 run(127 -o x.rec no-such-command-anywhere)
 file(READ ${DIRECTORY}/work/x.rec again)
@@ -254,7 +254,7 @@ shell(0 "\"$1\" -o /dev/stderr \"$2\" exit 0 2> e")
 file(READ ${DIRECTORY}/work/e out)
 expect_out("^{\"type\":\"header\".*\"events\":3[^\n]*\n\nruntell: ")
 shell(125 "\"$1\" -o /dev/fd/77 \"$2\" exit 0")
-expect_err("^runtell: /dev/fd/77: cannot write the record")
+expect_err("^runtell: /dev/fd/77: cannot write this file")
 
 # A pipe with a name is opened once, and nobody else holds it open.
 shell(5 "mkfifo pipe; cat pipe > f7 & \"$1\" -o pipe \"$2\" exit 5 2> e; code=$?; wait; exit $code")
@@ -266,4 +266,4 @@ shell(5 "cat pipe > f8 & \"$1\" -o pipe sh -c 'sleep 6 > e 2>&1 & exit 5' 2> e; 
 # Nobody reads: our problem, not the command's.
 shell(5 "{ \"$1\" -o /dev/stdout \"$2\" wait-for-reader 5; echo $? > code; } 2> e | true; exit $(cat code)")
 file(READ ${DIRECTORY}/work/e err)
-expect_err("\nruntell: /dev/stdout: cannot write the record: ")
+expect_err("\nruntell: /dev/stdout: cannot write this file: ")

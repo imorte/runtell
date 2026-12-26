@@ -1,0 +1,17 @@
+{"tool":"test","end":23000,"runs":[
+{"name":"a.rec","command":"run\\x1b[2J \"a\\nb\" \"\" \"it's\" 'say \"hi\"' \\u{202e}gnp.exe","os":"linux\\x1b]0;x\\x07","arch":"x86_64","started":"\\r\\n","took":23000}],"summary":[
+{"section":"Changed","name":"./ (7 files)","what":"wrote","program":4,"at":[5000]},
+{"section":"Changed","name":"/ (2 files)","what":"wrote","program":-1,"at":[null]},
+{"section":"Changed","name":"relative","what":"wrote","program":4,"at":[13000]},
+{"section":"Changed","name":"./x -\u003e ./x/y","what":"renamed","program":4,"at":[15000]},
+{"section":"Changed","name":"./p/q -\u003e ./p","what":"renamed","program":4,"at":[16000]},
+{"section":"Not allowed","name":"./secret\\x1b[8m","what":"read","program":4,"at":[18000]},
+{"section":"Other files read","name":"./lost","program":5,"at":[19000]}],"notes":[],"left":"","gaps":[["Statically linked, so library calls are invisible: /bin/\\x1b[2J (its files)","Events were lost on the way from: an unknown program (programs it started)","The network and environment variables: Runtell does not watch this here yet","How 3 processes started"]],"programs":[
+{"up":-1,"args":"","name":"x1b[31mred","runs":[{"start":1000,"end":23000,"events":1,"busy":"3000000000000000000000000000000000000000000000000000000000000000","command":"\\x1b[31mred","path":"/bin/\\x1b[31mred","via":[]}],"files":[],"net":[],"vars":[]},
+{"up":-1,"args":"","name":"a","runs":[{"start":2000,"end":22000,"events":3,"result":"exit code 0xC0000005","bad":true,"busy":"3000000000000000000000000000000000000000000000000000000003000003","command":"a","path":"/bin/a","via":[]}],"files":[],"net":[],"vars":[]},
+{"up":1,"args":"","name":"b","runs":[{"start":3000,"end":23000,"events":2,"result":"killed by \\x1b[31mSIGUSR1\\n","bad":true,"busy":"3000000000000000000000000000000000000000000000000000000000000003","command":"b","path":"/bin/b","via":[]}],"files":[],"net":[],"vars":[]},
+{"up":1,"args":"\"\"","name":"\"\"","runs":[{"start":4000,"end":23000,"events":1,"busy":"3000000000000000000000000000000000000000000000000000000000000000","command":"\"\" \"\"","path":"\"\"","via":[]}],"files":[],"net":[],"vars":[]},
+{"up":-1,"name":"unknown program","args":"","runs":[{"start":5000,"end":23000,"events":14,"busy":"3003000300300030030003003000300030030003003000300000000000000000"}],"files":[[0,1,1,5000],[2,1,1,6000],[3,1,1,7000],[4,1,1,8000],[5,1,1,9000],[6,1,1,10000],[7,1,1,11000],[8,1,1,12000],[9,1,1,13000],[10,1,1,14000],[11,1,12,15000],[13,1,1,15000],[14,1,12,16000],[15,1,1,16000],[16,1,1,17000],[17,1,18,18000]],"net":[],"vars":[]},
+{"up":-1,"name":"unknown program","args":"","runs":[{"start":19000,"end":23000,"events":1,"busy":"3000000000000000000000000000000000000000000000000000000000000000"}],"files":[[19,1,20,19000]],"net":[],"vars":[]},
+{"up":-1,"name":"unknown program","args":"","runs":[{"start":21000,"end":23000,"events":1,"busy":"3000000000000000000000000000000000000000000000000000000000000000"}],"files":[],"net":[],"vars":[]}]
+,"names":["./\\x1b[1A\\x1b[2Kfake","written","./line\\nbreak\\r\\t\\x07\\x7f","./\\u{202e}txt.exe","./\\u{9b}2J","./\\xff\\x9b2J","./zero\\u{200b}width","\"\"","/","relative",".","./x","renamed","./x/y","./p/q","./p","./z","./secret\\x1b[8m","not allowed","./lost","read"]}

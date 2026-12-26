@@ -64,6 +64,15 @@ rt_status rt_network_collect(rt_network *n, const rt_record *record, bool by_add
                              rt_error *err);
 void rt_network_free(rt_network *n);
 
+/*
+ * The peer that an event of the record was counted for, or NULL if it was a connection of a
+ * program to itself.
+ */
+const rt_peer *rt_network_find(const rt_network *n, const rt_event *e);
+
+/* The name that belongs to the address of an event, or NULL if nobody has looked it up. */
+const char *rt_network_host(const rt_network *n, const rt_event *e);
+
 /* The best result: a second address that works makes up for the first. */
 rt_result rt_network_outcome(const rt_peer *peer);
 

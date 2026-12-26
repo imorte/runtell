@@ -463,7 +463,7 @@ void rt_survive_write_errors(void) {
 
 static rt_status fail_with_errno(rt_error *err) {
     int code = errno;
-    return rt_fail(err, RT_ERR_IO, 0, "cannot write the record: %s", strerror(code));
+    return rt_fail(err, RT_ERR_IO, 0, "cannot write this file: %s", strerror(code));
 }
 
 /* The number in /dev/fd/3, or -1. */

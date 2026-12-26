@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.20)
 if(NOT CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
   set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Oldest macOS that can run the result" FORCE)
 endif()
-project(runtell VERSION 0.3.0 LANGUAGES C)
+project(runtell VERSION 0.4.0 LANGUAGES C)
 
 option(RUNTELL_WERROR "Treat compiler warnings as errors" OFF)
 option(RUNTELL_SANITIZE "Build with address and undefined behaviour sanitizers" OFF)
@@ -75,9 +75,21 @@ add_library(runtell_core STATIC
   src/diff/made.c
   src/diff/names.c
   src/diff/processes.c
-  src/diff/rows.c)
+  src/diff/rows.c
+  src/report/report.c
+  src/report/trace.c
+  ${PROJECT_BINARY_DIR}/report_page.c)
 target_link_libraries(runtell_core PUBLIC runtell_options)
-target_include_directories(runtell_core PRIVATE src/core)
+target_include_directories(runtell_core PRIVATE src/core src/diff src/report)
+
+# The page of a report is a part of the program.
+set(page ${PROJECT_SOURCE_DIR}/src/report/report)
+add_custom_command(OUTPUT ${PROJECT_BINARY_DIR}/report_page.c
+  COMMAND ${CMAKE_COMMAND} -DOUTPUT=${PROJECT_BINARY_DIR}/report_page.c
+    -DNAMES=html,css,js -DFILES=${page}.html,${page}.css,${page}.js
+    -P ${PROJECT_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS ${page}.html ${page}.css ${page}.js cmake/embed.cmake
+  VERBATIM)
 
 # The program looks for the libraries it loads into other programs in
 # ../lib/runtell, both here and once installed. $<1:> keeps Visual Studio from
@@ -110,7 +122,7 @@ endif()
 # Everything of the program except the observer, so that tests can bring their own.
 add_library(runtell_cli STATIC src/cli/run.c
   $<IF:$<BOOL:${WIN32}>,src/cli/platform_windows.c,src/cli/platform_unix.c>)
-target_include_directories(runtell_cli PUBLIC src/cli src/core src/diff)
+target_include_directories(runtell_cli PUBLIC src/cli src/core src/diff src/report)
 target_link_libraries(runtell_cli PUBLIC runtell_core)
 target_compile_definitions(runtell_cli PUBLIC RUNTELL_VERSION="${PROJECT_VERSION}")
 if(WIN32)

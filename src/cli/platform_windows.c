@@ -411,7 +411,7 @@ bool rt_session_remove(rt_session *session) {
 
 /* ---- The record ---- */
 
-static const char cannot_write[] = "cannot write the record";
+static const char cannot_write[] = "cannot write this file";
 
 static bool read_at(void *file, uint64_t at, void *buffer, size_t size) {
     OVERLAPPED place;

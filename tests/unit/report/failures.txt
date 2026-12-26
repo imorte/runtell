@@ -1,0 +1,19 @@
+{"tool":"test","end":33000,"runs":[
+{"name":"a.rec","command":"app","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","result":"exit code 0","bad":false,"took":33000}],"summary":[
+{"section":"Changed","name":"./out.json","what":"wrote","program":0,"at":[9000]},
+{"section":"Configuration read","name":"./.git/config","program":0,"at":[29000]},
+{"section":"Configuration read","name":"/etc/npmrc","program":0,"at":[32000]},
+{"section":"Looked for, but not found","name":"./.env.local","program":0,"at":[13000]},
+{"section":"Looked for, but not found","name":"./input.csv","program":0,"at":[12000]},
+{"section":"Looked for, but not found","name":"~/.apprc","program":0,"at":[14000]},
+{"section":"Looked for, but not found","name":"/lib/libmissing.so","program":0,"at":[11000]},
+{"section":"Looked for, but not found","name":"/usr/lib/libmissing.so","program":0,"at":[10000]},
+{"section":"Not allowed","name":"~/.ssh/id_ed25519","what":"read","program":0,"at":[20000]},
+{"section":"Not allowed","name":"./locked","what":"change","program":0,"at":[23000]},
+{"section":"Not allowed","name":"/etc/hosts","what":"change","program":0,"at":[21000]},
+{"section":"Failed for another reason","name":"./loop","what":"read","program":0,"at":[26000]},
+{"section":"Failed for another reason","name":"./disk-full","what":"change","program":0,"at":[25000]},
+{"section":"Other files read","name":"./.git/HEAD","program":0,"at":[30000]},
+{"section":"Other files read","name":"./b/data.json","program":0,"at":[7000]}],"notes":[],"left":"2 system files, 9 places where nothing was found, 3 files only checked","gaps":[["The network and environment variables: Runtell does not watch this here yet"]],"programs":[
+{"up":-1,"args":"","name":"app","runs":[{"start":1000,"end":33000,"events":33,"result":"exit code 0","bad":false,"busy":"3030303030303030303030303030303030303030303030303030303030303033","command":"app","path":"/usr/local/bin/app","via":[]}],"files":[[8,1,9,7000],[10,1,11,9000],[12,1,1,10000],[13,1,1,11000],[14,1,1,12000],[15,1,1,13000],[16,1,1,14000],[22,1,23,20000],[24,1,23,21000],[27,1,23,23000],[30,1,29,25000],[31,1,29,26000],[34,1,9,29000],[35,1,9,30000],[37,1,9,32000],[0,0,1,2000],[2,0,3,3000],[4,0,1,4000],[5,0,6,5000],[7,0,1,6000],[17,0,1,15000],[18,0,1,16000],[19,0,1,17000],[20,0,1,18000],[21,0,1,19000],[25,0,26,22000],[28,0,29,24000],[32,0,29,27000],[33,0,1,28000],[36,0,9,31000]],"net":[],"vars":[]}]
+,"names":["/usr/local/lib/libz.so","not found","/usr/lib/libz.so","loaded","/usr/local/bin/git","/usr/bin/git","there","./a/data.json","./b/data.json","read","./out.json","written","/usr/lib/libmissing.so","/lib/libmissing.so","./input.csv","./.env.local","~/.apprc","./plugin","/etc/app.conf","./stale","./node_modules/x/package.json","~/code/package.json","~/.ssh/id_ed25519","not allowed","/etc/hosts","/root","no access","./locked","./b","failed","./disk-full","./loop","./not-a-link","./.git/packed-refs","./.git/config","./.git/HEAD","/opt/homebrew/lib/node_modules/npm/index.js","/etc/npmrc"]}

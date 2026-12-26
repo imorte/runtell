@@ -3,6 +3,7 @@
 #include "clean.h"
 #include "diff.h"
 #include "platform.h"
+#include "report.h"
 #include "secrets.h"
 #include "summary.h"
 #include "text.h"
@@ -242,16 +243,38 @@ static bool read_file(const char *path, const char *command, rt_record *record) 
     return false;
 }
 
-int rt_show(const char *path, bool all) {
-    rt_error err = {RT_OK, 0, ""};
-    rt_record record;
-    if (!read_file(path, "show", &record)) return RT_EXIT_FAILED;
-    rt_status status = show_summary(&record, all, NULL, stdout, &err);
-    rt_record_free(&record);
-    return status == RT_OK ? 0 : complain(err.message);
+/* `second` is NULL for a single run. */
+static rt_status make_page(const rt_record *first, const rt_record *second,
+                           const char *const names[2], const char *path, bool *differs,
+                           rt_error *err) {
+    const rt_report_options options = {{names[0], names[1]}, RUNTELL_VERSION};
+    rt_output output;
+    rt_status status = rt_output_check(&output, path, err);
+    if (status != RT_OK) return status;
+    status = rt_output_open(&output, err);
+    if (status == RT_OK && second) {
+        status = rt_report_diff(first, second, &options, output.file, differs, err);
+    } else if (status == RT_OK) {
+        status = rt_report_show(first, &options, output.file, err);
+    }
+    if (status == RT_OK) return rt_output_close(&output, true, err);
+    rt_output_close(&output, false, NULL);
+    return status;
 }
 
-int rt_diff(const char *a, const char *b, bool all) {
+int rt_show(const char *path, bool all, const char *html) {
+    rt_error err = {RT_OK, 0, ""};
+    rt_record record;
+    const char *const names[2] = {path, NULL};
+    if (!read_file(path, "show", &record)) return RT_EXIT_FAILED;
+    rt_status status = html ? make_page(&record, NULL, names, html, NULL, &err)
+                            : show_summary(&record, all, NULL, stdout, &err);
+    rt_record_free(&record);
+    if (status == RT_OK) return 0;
+    return html ? complain_about_file(html, err.message) : complain(err.message);
+}
+
+int rt_diff(const char *a, const char *b, bool all, const char *html) {
     rt_error err = {RT_OK, 0, ""};
     rt_record first, second;
     bool differs = false;
@@ -260,10 +283,17 @@ int rt_diff(const char *a, const char *b, bool all) {
         rt_record_free(&first);
         return RT_EXIT_FAILED;
     }
-    rt_diff_options options = {all, rt_terminal_begin(stdout), {a, b}};
-    rt_status status = rt_diff_print(&first, &second, &options, stdout, &differs, &err);
-    rt_terminal_end();
+    rt_status status;
+    if (html) {
+        const char *const names[2] = {a, b};
+        status = make_page(&first, &second, names, html, &differs, &err);
+    } else {
+        rt_diff_options options = {all, rt_terminal_begin(stdout), {a, b}};
+        status = rt_diff_print(&first, &second, &options, stdout, &differs, &err);
+        rt_terminal_end();
+    }
     rt_record_free(&first);
     rt_record_free(&second);
-    return status != RT_OK ? complain(err.message) : differs ? 1 : 0;
+    if (status == RT_OK) return differs ? 1 : 0;
+    return html ? complain_about_file(html, err.message) : complain(err.message);
 }

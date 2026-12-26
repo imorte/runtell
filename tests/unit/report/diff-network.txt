@@ -1,0 +1,10 @@
+{"tool":"test","end":1000,"runs":[
+{"name":"a.rec","command":"node app.js","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 0","bad":false,"took":1000},
+{"name":"b.rec","command":"node app.js","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 1","bad":true,"took":1000}],"findings":[
+{"section":"Network","name":"db.example.com:5432","a":"connected to","b":"no answer from","program":0,"at":[300,300]},
+{"section":"Network","name":"api.example.com","a":"looked up","b":"no such host","program":0,"at":[400,400]},
+{"section":"Network","name":"127.0.0.1:3000","a":"listened on","b":"already in use","program":0,"at":[600,500]},
+{"section":"Network","name":"[::1]:9000","b":"refused by","program":0,"at":[null,900]},
+{"section":"Network","name":"api.example.com:443","a":"connected to","program":0,"at":[500,null]}],"notes":[],"left":"2 connections","gaps":[[],[]],"programs":[
+{"up":-1,"args":"app.js","name":"node","runs":[{"start":100,"end":1000,"events":10,"result":"exit code 0","bad":false,"busy":"3000000300000030000003000000300000030000003000000300000030000003","command":"node app.js","path":"/usr/bin/node","via":[]},{"start":100,"end":1000,"events":10,"result":"exit code 1","bad":true,"busy":"3000000300000030000003000000300000030000003000000300000030000003","command":"node app.js","path":"/usr/bin/node","via":[]}],"files":[],"net":[[2,1,3,300,12,300],[4,1,1,400,13,400],[5,1,3,500,-1,0],[6,1,7,600,14,500],[10,1,3,800,3,700],[16,1,-1,0,7,800],[11,1,7,900,-1,0],[17,1,-1,0,18,900],[0,0,1,200,1,200],[15,0,-1,0,9,600],[8,0,9,700,-1,0]],"vars":[]}]
+,"names":["db.example.com","looked up","db.example.com:5432","connected to","api.example.com","api.example.com:443","127.0.0.1:3000","listened on","10.0.0.53:53","sent to","127.0.0.1:6379","127.0.0.1:45001","no answer from","no such host","already in use","10.0.0.54:53","127.0.0.1:45999","[::1]:9000","refused by"]}

@@ -231,6 +231,8 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
 .list tr.other { background: var(--surface); }
 .list .at { color: var(--ink-2); font-size: 12px; margin-left: 6px; }
 .empty { padding: 14px 10px; color: var(--ink-2); }
+.next { width: 100%; padding: 10px 14px; border-top: 1px solid var(--line); color: var(--ink-2); }
+.next:hover { background: var(--hover); color: var(--ink); }
 mark { background: var(--mark); color: inherit; border-radius: 2px; }
 
 .unseen { margin-top: 22px; }

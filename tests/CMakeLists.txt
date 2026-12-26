@@ -3,11 +3,12 @@ target_link_libraries(test_record PRIVATE runtell_core)
 target_include_directories(test_record PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 add_test(NAME record COMMAND test_record ${CMAKE_CURRENT_SOURCE_DIR}/fixtures)
 
-foreach(name shell secrets leaks paths clean classify contents tree variables summary diff made)
+foreach(name shell secrets leaks paths clean classify contents tree variables summary diff made report)
   add_executable(test_${name} unit/test_${name}.c)
   target_link_libraries(test_${name} PRIVATE runtell_core)
   target_include_directories(test_${name} PRIVATE
-    ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/src/diff)
+    ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/src/diff
+    ${PROJECT_SOURCE_DIR}/src/report)
 endforeach()
 add_test(NAME shell COMMAND test_shell)
 add_test(NAME secrets COMMAND test_secrets)
@@ -23,12 +24,26 @@ add_test(NAME summary COMMAND test_summary
   ${CMAKE_CURRENT_SOURCE_DIR}/fixtures ${CMAKE_CURRENT_SOURCE_DIR}/unit/summary)
 add_test(NAME diff COMMAND test_diff
   ${CMAKE_CURRENT_SOURCE_DIR}/unit/diff ${CMAKE_CURRENT_SOURCE_DIR}/unit/summary)
-set_tests_properties(summary diff PROPERTIES TIMEOUT 60)
+add_test(NAME report COMMAND test_report
+  ${CMAKE_CURRENT_SOURCE_DIR}/unit/report ${CMAKE_CURRENT_SOURCE_DIR}/unit/summary
+  ${CMAKE_CURRENT_SOURCE_DIR}/unit/diff)
+set_tests_properties(summary diff report PROPERTIES TIMEOUT 60)
+
+# Needs Chrome or a relative of it, and starts it without a window and with a profile of its own.
+set(RUNTELL_BROWSER "" CACHE FILEPATH "Browser to test the page of a report with")
+find_program(RUNTELL_NODE node)
+mark_as_advanced(RUNTELL_NODE)
+if(RUNTELL_BROWSER AND RUNTELL_NODE)
+  add_test(NAME page COMMAND ${RUNTELL_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/page/test.mjs
+    $<TARGET_FILE:runtell> ${RUNTELL_BROWSER} ${CMAKE_CURRENT_SOURCE_DIR}/unit
+    ${CMAKE_CURRENT_BINARY_DIR}/page)
+  set_tests_properties(page PROPERTIES TIMEOUT 90)
+endif()
 add_test(NAME made COMMAND test_made)
 
 add_test(NAME cli COMMAND ${CMAKE_COMMAND}
   -DRUNTELL=$<TARGET_FILE:runtell> -DVERSION=${PROJECT_VERSION}
-  -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures
+  -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures -DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cli
   -P ${CMAKE_CURRENT_SOURCE_DIR}/cli.cmake)
 
 # The whole program with an observer that needs nothing from the system.

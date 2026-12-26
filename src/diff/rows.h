@@ -14,6 +14,7 @@ typedef struct rt_row {
     char *what;     /* "read in A, not found in B" */
     char *sides[2]; /* "read" and "not found", if `what` is made of that. One can be NULL. */
     size_t process[2]; /* of each run that this is about, or RT_NO_PROCESS */
+    bool is_exit; /* it is about how they ended */
     int rank;
     size_t order;
     size_t times;

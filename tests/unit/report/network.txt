@@ -1,0 +1,29 @@
+{"tool":"test","end":6000,"runs":[
+{"name":"a.rec","command":"./deploy.sh --fast","os":"linux","arch":"arm64","started":"2026-12-26T09:00:00Z","result":"exit code 1","bad":true,"took":6000}],"summary":[
+{"section":"Changed","name":"nothing","program":-1,"at":[null]},
+{"section":"Network","name":"db.internal","what":"no such host","program":1,"at":[1900]},
+{"section":"Network","name":"cache.internal","what":"lookup failed","program":1,"at":[2000]},
+{"section":"Network","name":"[::1]:5432","what":"refused by","program":1,"at":[2200]},
+{"section":"Network","name":"192.0.2.9:6379","what":"no answer from","program":1,"at":[2300]},
+{"section":"Network","name":"192.0.2.11:80","what":"not allowed","program":1,"at":[2500]},
+{"section":"Network","name":"$TMP/agent.sock","what":"no such socket","program":1,"at":[2700]},
+{"section":"Network","name":"port 8080","what":"already in use","program":1,"at":[3200]},
+{"section":"Network","name":"an unknown address","what":"failed","program":1,"at":[3500]},
+{"section":"Network","name":"api.example.com:443","what":"connected to","program":1,"at":[1600]},
+{"section":"Network","name":"192.0.2.10:80","what":"tried","program":1,"at":[2400]},
+{"section":"Network","name":"/var/run/docker.sock","what":"connected to","program":1,"at":[2600]},
+{"section":"Network","name":"@/tmp/.X11-unix/X0","what":"connected to","program":1,"at":[2900]},
+{"section":"Network","name":"port 3000","what":"listened on","program":1,"at":[3000]},
+{"section":"Network","name":"127.0.0.1:9229","what":"listened on","program":1,"at":[3100]},
+{"section":"Network","name":"127.0.0.1:5000","what":"listened on","program":1,"at":[3300]},
+{"section":"Network","name":"192.0.2.8:8125","what":"sent to","program":1,"at":[3400]},
+{"section":"Environment variables","name":"API_TOKEN","what":"set","program":1,"at":[3600]},
+{"section":"Environment variables","name":"RETRIES","what":"set","program":1,"at":[4400]},
+{"section":"Environment variables","name":"CI=","what":"set","program":-1,"at":[null]},
+{"section":"Environment variables","name":"NODE_ENV=production","what":"set","program":-1,"at":[null]},
+{"section":"Environment variables","name":"NODE_ENV=test","what":"set","program":-1,"at":[null]},
+{"section":"Environment variables","name":"DATABASE_URL","what":"not set","program":1,"at":[4200]},
+{"section":"Environment variables","name":"RETRIES","what":"not set","program":0,"at":[4300]}],"notes":[],"left":"5 common variables looked up, 1 host looked up only, 1 name server asked, 1 service of the system used","gaps":[[]],"programs":[
+{"up":-1,"args":"--fast","name":"deploy.sh","runs":[{"start":0,"end":6000,"events":3,"result":"exit code 1","bad":true,"busy":"3000000000000000000000000000000000000000000003000000000000000003","command":"/bin/sh ./deploy.sh --fast","path":"/usr/bin/dash","via":[]}],"files":[],"net":[],"vars":[[44,1,37,4300]]},
+{"up":0,"args":"./bin/tool up","name":"node","runs":[{"start":1000,"end":5000,"events":35,"result":"exit code 1","bad":true,"busy":"3303303033033030330330303303303033033030330330303303003000000003","command":"node ./bin/tool up","path":"/usr/bin/node","via":["./bin/tool"]}],"files":[],"net":[[4,1,7,1600],[8,1,9,1900],[10,1,11,2000],[13,1,14,2200],[15,1,16,2300],[17,1,6,2400],[18,1,19,2500],[20,1,7,2600],[21,1,22,2700],[24,1,7,2900],[25,1,26,3000],[27,1,26,3100],[28,1,29,3200],[30,1,26,3300],[31,1,3,3400],[32,1,33,3500],[0,0,1,1200],[2,0,3,1300],[12,0,1,2100],[23,0,22,2800]],"vars":[[34,1,35,3600],[43,1,37,4200],[44,1,35,4400],[36,0,37,3700],[38,0,35,3800],[39,0,35,3900],[40,0,41,4000],[42,0,37,4100]]}]
+,"names":["api.example.com","looked up","192.0.2.53:53","sent to","api.example.com:443","no way to","tried","connected to","db.internal","no such host","cache.internal","lookup failed","unused.example.com","[::1]:5432","refused by","192.0.2.9:6379","no answer from","192.0.2.10:80","192.0.2.11:80","not allowed","/var/run/docker.sock","$TMP/agent.sock","no such socket","/var/run/nscd/socket","@/tmp/.X11-unix/X0","port 3000","listened on","127.0.0.1:9229","port 8080","already in use","127.0.0.1:5000","192.0.2.8:8125","an unknown address","failed","API_TOKEN","set","NODE_OPTIONS","not set","NODE_EXTRA_CA_CERTS","HOME","LANG","\"C\"","TZ","DATABASE_URL","RETRIES"]}

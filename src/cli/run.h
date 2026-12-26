@@ -18,10 +18,13 @@
  */
 int rt_run(const char *const *argv, const char *output, bool all);
 
-/* Prints the summary of a saved record to stdout. */
-int rt_show(const char *file, bool all);
+/* Prints the summary of a saved record to stdout, or makes a page from it if `html` is a file. */
+int rt_show(const char *file, bool all, const char *html);
 
-/* Compares two saved records. Returns 0 if nothing that matters is different, otherwise 1. */
-int rt_diff(const char *a, const char *b, bool all);
+/*
+ * Compares two saved records, the same way. Returns 0 if nothing that matters is different,
+ * otherwise 1.
+ */
+int rt_diff(const char *a, const char *b, bool all, const char *html);
 
 #endif

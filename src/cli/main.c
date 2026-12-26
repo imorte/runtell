@@ -12,12 +12,13 @@ static const char help[] =
     "\n"
     "Usage:\n"
     "  runtell [-o FILE] [--all] [--] <command> [arguments]\n"
-    "  runtell show FILE [--all]\n"
-    "  runtell diff FILE FILE [--all]\n"
+    "  runtell show FILE [--all | --html PAGE]\n"
+    "  runtell diff FILE FILE [--all | --html PAGE]\n"
     "\n"
     "Options:\n"
     "  -o FILE        Save a record of the run to a file\n"
     "      --all      Show everything, not only what fits on a screen\n"
+    "      --html PAGE  Make a page with a timeline instead, for a browser\n"
     "  -h, --help     Show this help\n"
     "      --version  Show the version\n"
     "\n"
@@ -41,24 +42,36 @@ static int complain(const char *message, const char *what) {
     return RT_EXIT_FAILED;
 }
 
+/* NULL if the name of the page is fine. Without this a record could be replaced by its page. */
+static const char *problem_with_page(const char *html, const char *record, bool all) {
+    if (!html[0]) return "--html needs the name of a page";
+    if (all) return "--all does not go with --html: the page has everything";
+    return record && strcmp(html, record) == 0 ? "the page needs another name than the record"
+                                               : NULL;
+}
+
 static int show(int argc, char **argv, bool all) {
-    const char *file = NULL;
+    const char *file = NULL, *html = NULL;
     for (int i = 0; i < argc; i++) {
         if (strcmp(argv[i], "--all") == 0) all = true;
+        else if (strcmp(argv[i], "--html") == 0) html = ++i < argc ? argv[i] : "";
         else if (argv[i][0] == '-' && argv[i][1]) return complain("unknown option ", argv[i]);
         else if (file) return complain("show takes one record", "");
         else file = argv[i];
     }
     if (!file) return complain("show needs a record", "");
-    return rt_show(file, all);
+    const char *problem = html ? problem_with_page(html, file, all) : NULL;
+    return problem ? complain(problem, "") : rt_show(file, all, html);
 }
 
 static int diff(int argc, char **argv, bool all) {
-    const char *files[2] = {NULL, NULL};
+    const char *files[2] = {NULL, NULL}, *html = NULL;
     size_t count = 0;
     for (int i = 0; i < argc; i++) {
         if (strcmp(argv[i], "--all") == 0) {
             all = true;
+        } else if (strcmp(argv[i], "--html") == 0) {
+            html = ++i < argc ? argv[i] : "";
         } else if (argv[i][0] == '-' && argv[i][1]) {
             fputs("To run the diff command of your system: runtell -- diff ...\n", stderr);
             return complain("unknown option ", argv[i]);
@@ -68,7 +81,11 @@ static int diff(int argc, char **argv, bool all) {
         }
     }
     if (count != 2) return complain("diff needs two records", "");
-    return rt_diff(files[0], files[1], all);
+    for (int i = 0; i < 2 && html; i++) {
+        const char *problem = problem_with_page(html, files[i], all);
+        if (problem) return complain(problem, "");
+    }
+    return rt_diff(files[0], files[1], all, html);
 }
 
 int main(int argc, char **argv) {
