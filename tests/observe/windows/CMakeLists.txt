@@ -35,6 +35,7 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
 endif()
 
 add_executable(test_windows
+  run.c
   test_windows.c
   ${PROJECT_SOURCE_DIR}/src/observe/windows/shared/text.c)
 target_include_directories(test_windows PRIVATE ${PROJECT_SOURCE_DIR}/src/observe/windows/shared)
