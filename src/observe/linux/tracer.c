@@ -463,7 +463,8 @@ static void stopped(session *s, pid_t tid, int status) {
     default:
         break;
     }
-    resume(tid, PTRACE_CONT, 0);
+    /* Else its number can already belong to a thread that has just started a program. */
+    if (is_still_at(tid, status)) resume(tid, PTRACE_CONT, 0);
 }
 
 /* ---- Start ---- */
