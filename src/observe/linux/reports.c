@@ -3,9 +3,18 @@
 #include "library/report.h"
 #include "remote.h"
 
+#include <arpa/inet.h>
 #include <limits.h>
+#include <netinet/in.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
+
+/* No lookup uses more of the stack than this, and no program leaves more at once. */
+#define DEEP (8u << 20)
+
+/* More addresses than any name has. */
+#define ADDRESSES 4096
 
 void rt_report_silence(const rt_process *process, bool quiet) {
     uint64_t value = quiet;
@@ -42,6 +51,112 @@ static void read_variable(rt_tracer *t, rt_task *task) {
     if (rt_reported_add(&owner->reported, hash)) rt_follow_event(t, owner, &e);
 }
 
+/* ---- Lookups ---- */
+
+/* An address needs no lookup. The older ways to write one are allowed as well. */
+static bool is_address(const char *host) {
+    char text[INET6_ADDRSTRLEN];
+    struct in_addr in;
+    struct in6_addr in6;
+    size_t length = strcspn(host, "%");
+    if (inet_aton(host, &in)) return true;
+    if (length >= sizeof text) return false;
+    memcpy(text, host, length);
+    text[length] = '\0';
+    return inet_pton(AF_INET6, text, &in6) == 1;
+}
+
+/* Reports the lookup and forgets it. */
+static void finish(rt_tracer *t, rt_task *task, rt_result result) {
+    rt_lookup *l = task->lookup;
+    rt_event e = {.type = RT_EVENT_NET};
+    if (!l) return;
+    e.u.net.op = RT_NET_RESOLVE;
+    e.u.net.result = result;
+    e.u.net.host = l->host;
+    if (l->addrs) l->addrs[l->count] = NULL;
+    e.u.net.addrs = (const char *const *)l->addrs;
+    if (l->host) rt_follow_event(t, task->process, &e);
+    rt_task_forget_lookup(task);
+}
+
+bool rt_report_is_lookup(rt_tracer *t, rt_task *task) {
+    const rt_lookup *l = task->lookup;
+    uint64_t check;
+    if (!l) return false;
+    bool below = task->stack < l->stack;
+    uint64_t distance = below ? l->stack - task->stack : task->stack - l->stack;
+    if (distance > DEEP) return false; /* a signal handler with a stack of its own */
+    if (below && rt_remote_read(task->tid, l->mark, &check, sizeof check) && check == ~l->mark) {
+        return true;
+    }
+    finish(t, task, RT_RESULT_ERROR); /* it was left with longjmp */
+    return false;
+}
+
+static void begin(rt_tracer *t, rt_task *task) {
+    char host[PATH_MAX] = "";
+    if (rt_report_is_lookup(t, task)) return; /* one inside the other */
+    if (task->args[3] && !rt_remote_path(task->tid, task->args[3], host)) return;
+    rt_lookup *l = calloc(1, sizeof *l);
+    if (!l) {
+        t->queue.dropped = true;
+        return;
+    }
+    l->mark = task->args[2];
+    l->stack = task->stack;
+    if (host[0] && !is_address(host)) l->host = strdup(host);
+    task->lookup = l;
+}
+
+static void add_address(rt_lookup *l, const unsigned char *bytes) {
+    char text[INET6_ADDRSTRLEN];
+    struct in6_addr in6;
+    memcpy(&in6, bytes, sizeof in6);
+    if (IN6_IS_ADDR_V4MAPPED(&in6)) inet_ntop(AF_INET, bytes + 12, text, sizeof text);
+    else inet_ntop(AF_INET6, bytes, text, sizeof text);
+    for (size_t i = 0; i < l->count; i++) {
+        if (strcmp(l->addrs[i], text) == 0) return;
+    }
+    char **addrs = realloc(l->addrs, (l->count + 2) * sizeof *addrs);
+    if (!addrs) return;
+    l->addrs = addrs;
+    addrs[l->count] = strdup(text);
+    if (addrs[l->count]) l->count++;
+}
+
+static void found(rt_task *task) {
+    unsigned char addresses[16][16];
+    uint64_t count = task->args[4];
+    if (count > 16 || task->lookup->count + count > ADDRESSES ||
+        !rt_remote_read(task->tid, task->args[3], addresses, (size_t)count * 16)) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) add_address(task->lookup, addresses[i]);
+}
+
+void rt_report_end(rt_tracer *t, rt_task *task) {
+    finish(t, task, RT_RESULT_ERROR);
+}
+
 void rt_report_read(rt_tracer *t, rt_task *task) {
-    if (task->args[1] == RT_REPORT_ENV) read_variable(t, task);
+    const uint64_t *args = task->args;
+    bool ours = task->lookup && task->lookup->mark == args[2];
+    switch (args[1]) {
+    case RT_REPORT_ENV:
+        read_variable(t, task);
+        break;
+    case RT_REPORT_LOOKUP:
+        begin(t, task);
+        break;
+    case RT_REPORT_FOUND:
+        if (ours) found(task);
+        break;
+    case RT_REPORT_LOOKUP_END:
+        if (ours && args[3] <= RT_RESULT_PENDING) finish(t, task, (rt_result)args[3]);
+        else if (ours) rt_task_forget_lookup(task);
+        break;
+    default:
+        break;
+    }
 }

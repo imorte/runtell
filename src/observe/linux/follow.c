@@ -17,10 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
-#include <sys/un.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -201,18 +199,7 @@ static char *argument(rt_task *task, uint64_t address, int dir, bool below_dir, 
     return absolute_path(task, path, dir, below_dir, look);
 }
 
-/* Not every socket has a path: some have a name that is no file, and starts with a NUL. */
-static char *socket_path(rt_task *task, uint64_t address, unsigned size) {
-    struct sockaddr_un socket;
-    char path[sizeof socket.sun_path + 1] = "";
-    const size_t start = offsetof(struct sockaddr_un, sun_path);
-    if (size <= start || size > sizeof socket) return NULL;
-    if (!rt_remote_read(task->tid, address, &socket, size)) {
-        task->hidden = errno;
-        return NULL;
-    }
-    if (socket.sun_family != AF_UNIX) return NULL;
-    memcpy(path, socket.sun_path, size - start); /* may come without a NUL at the end */
+char *rt_follow_path(rt_task *task, const char *path) {
     return absolute_path(task, path, AT_FDCWD, false, false);
 }
 
@@ -394,13 +381,14 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call) {
         task->call = call;
         filters_itself(task, true);
         return true;
+    case RT_CALL_CONNECT:
     case RT_CALL_BIND:
-        task->path = socket_path(task, args[1], (unsigned)args[2]);
-        if (!task->path) {
-            report_hidden(t, process, task->hidden);
-            return false;
-        }
-        break;
+    case RT_CALL_LISTEN:
+    case RT_CALL_SEND:
+    case RT_CALL_SEND_MESSAGE:
+    case RT_CALL_SEND_MANY:
+    case RT_CALL_ASK_ERROR:
+        return rt_net_enter(t, task, call);
     default:
         break;
     }
@@ -427,7 +415,7 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call) {
     return call->path < 0 || task->path || task->to;
 }
 
-static rt_result to_result(int64_t value) {
+rt_result rt_follow_result(int64_t value) {
     if (value >= 0) return RT_RESULT_OK;
     switch (-value) {
     case ENOENT:
@@ -450,13 +438,13 @@ static rt_result to_probe_result(int64_t value) {
     case EOPNOTSUPP:
         return RT_RESULT_OK;
     default:
-        return to_result(value);
+        return rt_follow_result(value);
     }
 }
 
 static void opened(rt_tracer *t, rt_task *task, int64_t value) {
     rt_process *process = task->process;
-    rt_result result = to_result(value);
+    rt_result result = rt_follow_result(value);
     int fd = value >= 0 ? (int)value : -1;
     int flags = (int)task->flags;
     char found[RT_LINK_SIZE], name[24];
@@ -509,11 +497,16 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
      * A call that this system does not have did nothing. From 512 on it was
      * interrupted by a signal and will be made again.
      */
-    if (!call || process->starting || value == -ENOSYS || (value <= -512 && value >= -516)) {
+    bool again = value <= -512 && value >= -516;
+    if (again && call && call->kind == RT_CALL_CONNECT) {
+        value = -EINTR; /* here the attempt goes on even without the call */
+        again = false;
+    }
+    if (!call || process->starting || value == -ENOSYS || again) {
         rt_task_forget_call(task);
         return;
     }
-    rt_result result = to_result(value);
+    rt_result result = rt_follow_result(value);
     switch (call->kind) {
     case RT_CALL_OPEN:
     case RT_CALL_OPENAT2:
@@ -529,7 +522,6 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         if (result != RT_RESULT_OK) file(t, process, RT_FILE_PROBE, result, task->path);
         break;
     case RT_CALL_CREATE:
-    case RT_CALL_BIND:
         change(t, process, RT_FILE_WRITE, result, task->path, NULL, RT_EXISTED_NO);
         break;
     case RT_CALL_CHANGE:
@@ -584,6 +576,20 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
     case RT_CALL_PTRACE: /* a process can have only one tracer, and that is us */
         if (value == -EPERM) rt_follow_gap(t, process, RT_GAP_TRACE, RT_LOST_CHILDREN);
         break;
+    case RT_CALL_BIND:
+        if (task->path && task->path[0] == '/') {
+            change(t, process, RT_FILE_WRITE, result, task->path, NULL, RT_EXISTED_NO);
+        }
+        rt_net_leave(t, task, value);
+        break;
+    case RT_CALL_CONNECT:
+    case RT_CALL_LISTEN:
+    case RT_CALL_SEND:
+    case RT_CALL_SEND_MESSAGE:
+    case RT_CALL_SEND_MANY:
+    case RT_CALL_ASK_ERROR:
+        rt_net_leave(t, task, value);
+        break;
     case RT_CALL_PRCTL:
     case RT_CALL_SECCOMP: /* stays with everything that it starts */
         if (value < 0 && task->silenced) filters_itself(task, false);
@@ -601,6 +607,11 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         break;
     }
     rt_task_forget_call(task);
+}
+
+void rt_follow_ending(rt_tracer *t, rt_task *task) {
+    rt_report_end(t, task);
+    rt_net_settle(t, task);
 }
 
 /* True for calls that can leave something different on the disk. */
@@ -646,6 +657,9 @@ static bool was_not_made(const rt_task *task) {
 }
 
 void rt_follow_lost(rt_tracer *t, rt_task *task) {
+    if (task->call && task->call->kind == RT_CALL_BIND && (!task->path || task->path[0] != '/')) {
+        return;
+    }
     if (!task->call || !may_write(task->call, task->flags) || was_not_made(task)) return;
     rt_follow_gap(t, task->process, RT_GAP_DROPPED, RT_LOST_FILES);
 }
@@ -770,6 +784,7 @@ void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
         rt_follow_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
     }
     if (lost_privileges(t, process->pid)) rt_follow_gap(t, process, RT_GAP_PROTECTED, RT_LOST_ALL);
+    rt_task_forget_lookup(task);
     rt_task_forget_call(task);
 }
 
@@ -782,6 +797,7 @@ void rt_follow_orphan(rt_tracer *t, rt_process *process) {
 }
 
 void rt_follow_exit(rt_tracer *t, rt_process *process, int64_t code, int signal) {
+    rt_net_forget(t, process);
     if (process->starting) return;
     announce(t, process);
     rt_event e = {.type = RT_EVENT_EXIT};

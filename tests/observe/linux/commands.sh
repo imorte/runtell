@@ -1,9 +1,10 @@
 #!/bin/sh
 # Runs real commands with and without the observer and compares what they print and
-# how they end. usage: commands.sh <observe> <case>
+# how they end. usage: commands.sh <observe> <directory of our library> <case>
 set -u
 observe=$1
-case=$2
+libraries=$2
+case=$3
 work=$(mktemp -d /tmp/runtell-test-XXXXXX)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/session" "$work/project"
@@ -32,7 +33,7 @@ compare() {
 
 run() {
     rm -f "$work/out.rec"
-    "$observe" /nonexistent "$work/session" "$work/out.rec" "$@" \
+    "$observe" "$libraries" "$work/session" "$work/out.rec" "$@" \
         >"$work/out" 2>"$work/err" </dev/null || fail "observe: $? $(cat "$work/err")"
 }
 
@@ -42,6 +43,11 @@ has() {
 
 hasnot() {
     grep -- "$1" "$work/out.rec" && fail "should not be there: $1"
+}
+
+# used <operation and result> <protocol> <address pattern>
+used() {
+    has "\"type\":\"net\",.*\"op\":\"${1% *}\",\"proto\":\"$2\",\"result\":\"${1#* }\",\"addr\":\"$3\""
 }
 
 # started <path pattern> <arguments pattern>
@@ -115,6 +121,95 @@ END
     # The program has no C library.
     compare ./prog
     started '[^"]*/project/prog' '"./prog"\]'
+    ;;
+node-net)
+    need node
+    cat >net.js <<'END'
+const http = require('http');
+const server = http.createServer((request, response) => response.end('hello'));
+server.listen(0, '127.0.0.1', () => {
+  http.get({ host: 'localhost', family: 4, port: server.address().port }, response => {
+    response.on('data', data => console.log(String(data)));
+    response.on('end', () => {
+      server.close();
+      http.get('http://127.0.0.1:1/').on('error', error => {
+        console.log(error.code, process.env.LD_PRELOAD);
+        require('dns').lookup('no-such-host.invalid', () => process.exit(4));
+      });
+    });
+  });
+});
+END
+    compare node net.js
+    grep -q hello "$work/out" || fail "no answer: $(cat "$work/out" "$work/err")"
+    used 'listen ok' tcp '127\.0\.0\.1'
+    has '"op":"resolve","result":"ok","host":"localhost","addrs":\[.*"127\.0\.0\.1"'
+    used 'connect pending' tcp '127\.0\.0\.1'
+    used 'connect ok' tcp '127\.0\.0\.1'
+    used 'connect refused' tcp '127\.0\.0\.1'
+    has '"op":"resolve","result":"\(missing\|unreachable\)","host":"no-such-host\.invalid"'
+    ;;
+python-net)
+    need python3
+    compare python3 -c 'import http.server, os, threading, urllib.request
+server = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+server.RequestHandlerClass.log_message = lambda *all: None
+threading.Thread(target=server.serve_forever, daemon=True).start()
+print(urllib.request.urlopen("http://localhost:%d/" % server.server_port).status)
+print(sorted(os.environ))'
+    grep -q 200 "$work/out" || fail "no answer: $(cat "$work/out" "$work/err")"
+    used 'listen ok' tcp '127\.0\.0\.1'
+    has '"op":"resolve","result":"ok","host":"localhost"'
+    used 'connect ok' tcp '127\.0\.0\.1'
+    has '"type":"env",.*"name":"PYTHONPATH","set":false'
+    ;;
+go-net)
+    need go
+    export GOFLAGS=-buildvcs=false GOCACHE="$work/cache" GOTOOLCHAIN=local CGO_ENABLED=0
+    echo 'module x' >go.mod
+    cat >main.go <<'END'
+package main
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+)
+
+func main() {
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "hello")
+	}))
+	r, err := http.Get("http://" + l.Addr().String())
+	if err == nil {
+		body, _ := io.ReadAll(r.Body)
+		fmt.Println(string(body))
+	}
+	_, err = net.Dial("tcp", "127.0.0.1:1")
+	fmt.Println(err)
+}
+END
+    go build -o prog . || fail "go build"
+    compare ./prog
+    grep -q hello "$work/out" || fail "no answer: $(cat "$work/out" "$work/err")"
+    used 'listen ok' tcp '127\.0\.0\.1'
+    used 'connect ok' tcp '127\.0\.0\.1'
+    used 'connect refused' tcp '127\.0\.0\.1'
+    ;;
+git-net)
+    need git
+    compare git ls-remote git://localhost:1/x
+    has '"op":"resolve","result":"ok","host":"localhost"'
+    used 'connect refused' tcp '[0-9.:]*'
+    ;;
+curl)
+    need curl
+    compare curl -s http://127.0.0.1:1/ # its message says how long it took
+    used 'connect refused' tcp '127\.0\.0\.1'
+    compare curl -s http://no-such-host.invalid/
+    has '"op":"resolve","result":"\(missing\|unreachable\)","host":"no-such-host\.invalid"'
     ;;
 busybox)
     need busybox

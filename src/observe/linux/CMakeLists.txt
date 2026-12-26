@@ -6,11 +6,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
     command.c
     follow.c
     library.c
+    net.c
     observer.c
     queue.c
     remote.c
     reports.c
     signals.c
+    sockets.c
     stack.c
     tasks.c
     tracer.c)
@@ -18,7 +20,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
   # Loaded into other programs, with whatever C library they have. So it needs none, and no
   # sanitizer, and it must not switch off what the others are protected with.
   include(CheckCCompilerFlag)
-  add_library(runtell_library SHARED library/observe.c)
+  add_library(runtell_library SHARED library/observe.c library/symbols.c)
   target_include_directories(runtell_library PRIVATE ${PROJECT_SOURCE_DIR}/include)
   target_compile_definitions(runtell_library PRIVATE _GNU_SOURCE)
   target_compile_options(runtell_library PRIVATE -Wall -Wextra -Wshadow -Wstrict-prototypes

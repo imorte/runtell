@@ -14,8 +14,23 @@
 
 typedef enum rt_report {
     /* Name of the variable, 1 if it is set, its value or 0. */
-    RT_REPORT_ENV
+    RT_REPORT_ENV,
+
+    /*
+     * rt_lookup_mark, name of the host or 0 if it is none. Until the end all sockets are part of
+     * the lookup.
+     */
+    RT_REPORT_LOOKUP,
+
+    /* rt_lookup_mark, addresses of 16 bytes, how many. IPv4 is written as ::ffff:1.2.3.4. */
+    RT_REPORT_FOUND,
+
+    /* rt_lookup_mark, rt_result or RT_NO_RESULT. */
+    RT_REPORT_LOOKUP_END
 } rt_report;
+
+/* The program has to ask again with more room for the answer. */
+#define RT_NO_RESULT 0xffu
 
 /*
  * What the tracer tells the library. It is on the stack of the program, right before the text
@@ -29,5 +44,13 @@ typedef struct rt_library_note {
 } rt_library_note;
 
 #define RT_PAGE 4096 /* the smallest there is */
+
+/*
+ * In the frame of a function that looks up a host. It holds its own address, inverted, so that
+ * the tracer notices if the function was left with longjmp.
+ */
+typedef struct rt_lookup_mark {
+    uint64_t check;
+} rt_lookup_mark;
 
 #endif

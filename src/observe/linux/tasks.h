@@ -62,11 +62,21 @@ typedef struct rt_process {
     uint64_t library; /* the rt_library_note for our library, or 0 */
     enum { RT_LOADED, RT_ADDED, RT_OPENED_LIBRARY } loading; /* what the loader does with it */
     rt_reported reported;
+    size_t sockets; /* how many rt_sockets has for it */
     unsigned char gaps[RT_GAP_RUNNING + 1]; /* what was already reported as lost, by reason */
     rt_opened opened[RT_OPENED];
     unsigned next_opened;
     struct rt_process *next;
 } rt_process;
+
+/* A thread that looks up a host with the help of our library. */
+typedef struct rt_lookup {
+    uint64_t mark;  /* the rt_lookup_mark in its stack */
+    uint64_t stack; /* everything below is part of the lookup */
+    char *host;
+    char **addrs;
+    size_t count;
+} rt_lookup;
 
 /* A thread. `call` is what it is doing right now, NULL if nothing we follow. */
 typedef struct rt_task {
@@ -80,8 +90,11 @@ typedef struct rt_task {
     rt_existed existed; /* whether there was something where the call puts a file */
     uint64_t flags;
     uint64_t args[6]; /* of the call */
+    uint64_t stack; /* its stack pointer in the call */
     int fd;
+    int port;
     bool silenced; /* because of this call our library is quiet */
+    rt_lookup *lookup; /* or NULL */
     struct rt_task *next;
 } rt_task;
 
@@ -107,6 +120,7 @@ void rt_process_copy(rt_process *process, const rt_process *parent);
 
 /* The thread is no longer inside a call. */
 void rt_task_forget_call(rt_task *task);
+void rt_task_forget_lookup(rt_task *task);
 
 /* `text` holds `size` bytes: the arguments, each with its NUL. May be NULL. */
 rt_program *rt_program_new(const char *path, const char *text, size_t size);

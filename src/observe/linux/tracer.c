@@ -333,9 +333,16 @@ static void dying(session *s, pid_t tid) {
     /* One that was killed right at its start is heard of for the first and last time. */
     rt_task *task = s->quiet ? NULL : find_task(s, tid);
     int64_t result;
-    if (task && task->call && get_last_result(tid, task, &result)) {
-        rt_follow_leave(&s->t, task, result);
+    if (!task) return;
+    if (task->call) {
+        bool known = get_last_result(tid, task, &result);
+        if (task->call->kind == RT_CALL_CONNECT && (!known || result == -ENOSYS)) {
+            result = -EINTR; /* it was waiting for the answer */
+            known = true;
+        }
+        if (known) rt_follow_leave(&s->t, task, result);
     }
+    rt_follow_ending(&s->t, task);
 }
 
 /* The program is about to make one of our calls. */
@@ -350,6 +357,7 @@ static void enter(session *s, pid_t tid, int status) {
         if (task && info.seccomp.args[0] & CLONE_NEWNS) task->process->own_view = true;
     } else if (call && task) {
         for (size_t i = 0; i < 6; i++) task->args[i] = info.seccomp.args[i];
+        task->stack = info.stack_pointer;
         if (rt_follow_enter(&s->t, task, call)) how = PTRACE_SYSCALL;
         /* If it has been killed by now, the call will not be made. */
         if (how == PTRACE_CONT || !is_still_at(tid, status)) rt_task_forget_call(task);

@@ -62,6 +62,9 @@ bool rt_remote_stat(pid_t tid, const char *name, struct stat *st);
 
 bool rt_remote_is_directory(pid_t tid, int fd);
 
+/* Reads an extended attribute of what the link leads to. */
+bool rt_remote_attribute(pid_t tid, const char *name, const char *attribute, char *to, size_t size);
+
 /*
  * True if the io_uring `fd` has only requests waiting that use files the program
  * has already opened. False if there are others or it is not known.

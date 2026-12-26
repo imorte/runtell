@@ -29,9 +29,20 @@ void rt_task_forget_call(rt_task *task) {
     task->path = NULL;
     task->to = NULL;
     task->hidden = 0;
+    task->port = 0;
     task->silenced = false;
     task->existed = RT_EXISTED_UNKNOWN;
     task->call = NULL;
+}
+
+void rt_task_forget_lookup(rt_task *task) {
+    rt_lookup *l = task->lookup;
+    if (!l) return;
+    for (size_t i = 0; i < l->count; i++) free(l->addrs[i]);
+    free(l->addrs);
+    free(l->host);
+    free(l);
+    task->lookup = NULL;
 }
 
 void rt_tasks_remove(rt_tasks *t, pid_t tid) {
@@ -41,6 +52,7 @@ void rt_tasks_remove(rt_tasks *t, pid_t tid) {
     if (!task) return;
     *p = task->next;
     rt_task_forget_call(task);
+    rt_task_forget_lookup(task);
     free(task);
 }
 

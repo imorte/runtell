@@ -48,7 +48,20 @@ endif()
 add_library(plugin MODULE plugin.c)
 set_target_properties(plugin PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${actors})
 
-# Another C library.
+# The network. resolver.so knows names that no network has; one program is without it, and one
+# has another C library.
+add_library(resolver SHARED resolver.c)
+set_target_properties(resolver PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${actors})
+add_executable(net_actor net_actor.c)
+target_link_libraries(net_actor PRIVATE resolver)
+add_executable(net_actor_plain net_actor.c)
+target_compile_definitions(resolver PRIVATE _GNU_SOURCE)
+foreach(name net_actor net_actor_plain)
+  target_compile_definitions(${name} PRIVATE _GNU_SOURCE)
+  target_link_libraries(${name} PRIVATE Threads::Threads)
+  add_actor(${name})
+endforeach()
+
 find_program(RUNTELL_MUSL_GCC musl-gcc)
 mark_as_advanced(RUNTELL_MUSL_GCC)
 function(add_musl_actor name source)
@@ -61,6 +74,8 @@ function(add_musl_actor name source)
     DEPENDS ${source} VERBATIM)
   add_custom_target(${name} ALL DEPENDS ${actors}/${name})
 endfunction()
+add_musl_actor(net_actor_musl net_actor.c)
+
 add_executable(env_actor env_actor.c)
 add_library(early SHARED early.c)
 target_compile_definitions(early PRIVATE _GNU_SOURCE)
@@ -97,6 +112,7 @@ function(add_scene_test name)
   target_compile_definitions(${name} PRIVATE RUNTELL_LIBRARIES="${RUNTELL_LIBRARY_DIR}")
 endfunction()
 add_scene_test(test_observer)
+add_scene_test(test_net)
 add_scene_test(test_env)
 
 foreach(name files static descriptors existed every-call no-files addresses deep own-root
@@ -106,6 +122,12 @@ foreach(name files static descriptors existed every-call no-files addresses deep
         traces listener ring forbidden nested other-user unreadable privileges)
   add_test(NAME linux-${name} COMMAND test_observer $<TARGET_FILE:observe> ${actors} ${name})
   set_tests_properties(linux-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
+endforeach()
+
+foreach(name tcp ipv6 pending unasked interrupted hangs fails threads fast-open datagrams unix
+        not-borrowed not-borrowed-more silent other names impatient real-names musl)
+  add_test(NAME linux-net-${name} COMMAND test_net $<TARGET_FILE:observe> ${actors} ${name})
+  set_tests_properties(linux-net-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()
 
 foreach(name asks threads many-names forks levels levels-static scripts secret clean same early
@@ -133,8 +155,8 @@ endforeach()
 add_order_test(random many)
 add_order_test(random ends-unseen)
 
-foreach(name shell npm git python go busybox strace gdb sudo)
+foreach(name shell npm git python go busybox strace gdb sudo node-net python-net go-net git-net curl)
   add_test(NAME linux-command-${name} COMMAND
-    sh ${CMAKE_CURRENT_SOURCE_DIR}/commands.sh $<TARGET_FILE:observe> ${name})
+    sh ${CMAKE_CURRENT_SOURCE_DIR}/commands.sh $<TARGET_FILE:observe> ${RUNTELL_LIBRARY_DIR} ${name})
   set_tests_properties(linux-command-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 endforeach()

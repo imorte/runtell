@@ -5,6 +5,7 @@
 #include <linux/seccomp.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 
 /* Newer than some system headers. These numbers are the same on every system. */
@@ -102,6 +103,12 @@ static const rt_call calls[] = {
     OTHER(prctl, PRCTL),
     OTHER(landlock_restrict_self, RESTRICT),
     OTHER(clone, CLONE),
+    OTHER(connect, CONNECT),
+    OTHER(listen, LISTEN),
+    OTHER(sendto, SEND),
+    OTHER(sendmsg, SEND_MESSAGE),
+    OTHER(sendmmsg, SEND_MANY),
+    OTHER(getsockopt, ASK_ERROR),
 #ifdef __x86_64__
     {SYS_open, RT_CALL_OPEN, -1, 0, 1, -1, -1},
     {SYS_rename, RT_CALL_RENAME, -1, 0, -1, -1, 1},
@@ -227,6 +234,22 @@ const struct sock_fprog *rt_call_filter(void) {
             load_argument(0);
             add(BPF_JMP | BPF_JEQ | BPF_K, RT_REPORT, 1, 0);
             add(BPF_JMP | BPF_JEQ | BPF_K, PR_SET_SECCOMP, 0, 1);
+            stop(id);
+            break;
+        case RT_CALL_SEND: /* the address is not NULL */
+            begin(number, 4);
+            load_argument(4);
+            add(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 2);
+            load(offsetof(struct seccomp_data, args) + 4 * 8 + 4);
+            add(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0);
+            stop(id);
+            break;
+        case RT_CALL_ASK_ERROR:
+            begin(number, 4);
+            load_argument(1);
+            add(BPF_JMP | BPF_JEQ | BPF_K, SOL_SOCKET, 0, 3);
+            load_argument(2);
+            add(BPF_JMP | BPF_JEQ | BPF_K, SO_ERROR, 0, 1);
             stop(id);
             break;
         default:

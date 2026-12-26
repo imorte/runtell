@@ -9,6 +9,7 @@
 
 #include "library.h"
 #include "queue.h"
+#include "sockets.h"
 #include "tasks.h"
 
 #include <stdatomic.h>
@@ -32,6 +33,7 @@ typedef struct rt_tracer {
     rt_shared *shared;
     rt_queue queue;
     rt_tasks tasks;
+    rt_sockets sockets;
     rt_library library;
     pid_t command;
 } rt_tracer;
@@ -46,11 +48,14 @@ noreturn void rt_tracer_run(rt_shared *shared, int events, int command, const ch
 /* ---- What the observed programs do, in follow.c ---- */
 
 /*
- * A thread is about to make a call. Its arguments are already in `task`. False if the result
- * does not matter.
+ * A thread is about to make a call. Its arguments and its stack are already in `task`. False
+ * if the result does not matter.
  */
 bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call);
 void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t result);
+
+/* The thread is about to end, but still has everything. */
+void rt_follow_ending(rt_tracer *t, rt_task *task);
 
 /* The thread has ended. If it was inside a call, only the disk can tell what became of it. */
 void rt_follow_lost(rt_tracer *t, rt_task *task);

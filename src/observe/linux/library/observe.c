@@ -1,16 +1,20 @@
 /*
- * Loaded into observed programs, for what no system call shows: which environment variables
- * they look up. The tracer adds it to a program at its start, see
+ * Loaded into observed programs, for what no system call shows: which host names and which
+ * environment variables they look up. The tracer adds it to a program at its start, see
  * ../stack.c.
  *
  * It must fit every program, whatever its C library, and it must not be noticed. So it needs
  * no other library, takes no lock, uses no memory but its own and does not touch errno.
  */
 #include "report.h"
+#include "symbols.h"
 
 #include "runtell/event.h"
 
 #include <elf.h>
+#include <errno.h>
+#include <netdb.h>
+#include <netinet/in.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/syscall.h>
@@ -22,6 +26,7 @@
  * variable of its own with that name.
  */
 extern char **__environ __attribute__((weak));
+extern int *__h_errno_location(void) __attribute__((weak));
 
 /* ---- Talking to the tracer ---- */
 
@@ -175,4 +180,150 @@ EXPORT char *getenv(const char *name) {
 /* The library is never loaded into programs where this would be different. */
 EXPORT char *secure_getenv(const char *name) {
     return getenv(name);
+}
+
+/* ---- Host names ---- */
+
+#define BATCH 16
+
+typedef struct lookup {
+    rt_lookup_mark mark;
+    bool watched;
+    unsigned count;
+    unsigned char addresses[BATCH][16];
+} lookup;
+
+/* Inlined, so that the tracer sees the stack of the function that also calls the original. */
+__attribute__((always_inline)) static inline void begin(lookup *l, const char *name) {
+    l->count = 0;
+    l->watched = talks();
+    if (!l->watched) return;
+    __atomic_store_n(&l->mark.check, ~address(&l->mark), __ATOMIC_RELAXED);
+    report(RT_REPORT_LOOKUP, address(&l->mark), address(name), 0);
+}
+
+static void flush(lookup *l) {
+    if (l->count) report(RT_REPORT_FOUND, address(&l->mark), address(l->addresses), l->count);
+    l->count = 0;
+}
+
+static void add(lookup *l, int family, const void *from) {
+    const unsigned char *bytes = from;
+    if (!l->watched || !from || (family != AF_INET && family != AF_INET6)) return;
+    unsigned char *to = l->addresses[l->count];
+    unsigned start = family == AF_INET ? 12 : 0;
+    for (unsigned i = 0; i < start; i++) to[i] = i < 10 ? 0 : 0xff;
+    for (unsigned i = start; i < 16; i++) to[i] = bytes[i - start];
+    if (++l->count == BATCH) flush(l);
+}
+
+static void end(lookup *l, unsigned result) {
+    if (!l->watched) return;
+    flush(l);
+    report(RT_REPORT_LOOKUP_END, address(&l->mark), result, 0);
+    __atomic_store_n(&l->mark.check, 0, __ATOMIC_RELAXED);
+}
+
+static rt_result to_result(int code) {
+    switch (code) {
+    case 0:
+        return RT_RESULT_OK;
+    case EAI_NONAME:
+    case EAI_NODATA:
+    case EAI_ADDRFAMILY:
+        return RT_RESULT_MISSING;
+    case EAI_AGAIN:
+        return RT_RESULT_UNREACHABLE;
+    default:
+        return RT_RESULT_ERROR;
+    }
+}
+
+EXPORT int getaddrinfo(const char *restrict node, const char *restrict service,
+                       const struct addrinfo *restrict hints,
+                       struct addrinfo **restrict result) {
+    static void *known;
+    int (*original)(const char *, const char *, const struct addrinfo *, struct addrinfo **) =
+        rt_next_symbol(&known, "getaddrinfo");
+    lookup l;
+    if (!original) return EAI_FAIL;
+    begin(&l, hints && hints->ai_flags & AI_NUMERICHOST ? NULL : node);
+    int code = original(node, service, hints, result);
+    for (const struct addrinfo *a = code ? NULL : *result; a; a = a->ai_next) {
+        if (a->ai_family == AF_INET) {
+            add(&l, AF_INET, &((const struct sockaddr_in *)(const void *)a->ai_addr)->sin_addr);
+        } else if (a->ai_family == AF_INET6) {
+            add(&l, AF_INET6, &((const struct sockaddr_in6 *)(const void *)a->ai_addr)->sin6_addr);
+        }
+    }
+    end(&l, to_result(code));
+    return code;
+}
+
+/* What the older functions have in common. `error` counts only without a host. */
+static void end_with_host(lookup *l, const struct hostent *host, int error) {
+    if (host) {
+        for (char **a = host->h_addr_list; a && *a; a++) add(l, host->h_addrtype, *a);
+        end(l, RT_RESULT_OK);
+    } else if (error == HOST_NOT_FOUND || error == NO_DATA) {
+        end(l, RT_RESULT_MISSING);
+    } else {
+        end(l, error == TRY_AGAIN ? RT_RESULT_UNREACHABLE : RT_RESULT_ERROR);
+    }
+}
+
+static int last_error(void) {
+    return __h_errno_location ? *__h_errno_location() : NO_RECOVERY;
+}
+
+EXPORT struct hostent *gethostbyname(const char *name) {
+    static void *known;
+    struct hostent *(*original)(const char *) = rt_next_symbol(&known, "gethostbyname");
+    lookup l;
+    if (!original) return NULL;
+    begin(&l, name);
+    struct hostent *host = original(name);
+    end_with_host(&l, host, host ? 0 : last_error());
+    return host;
+}
+
+EXPORT struct hostent *gethostbyname2(const char *name, int family) {
+    static void *known;
+    struct hostent *(*original)(const char *, int) = rt_next_symbol(&known, "gethostbyname2");
+    lookup l;
+    if (!original) return NULL;
+    begin(&l, name);
+    struct hostent *host = original(name, family);
+    end_with_host(&l, host, host ? 0 : last_error());
+    return host;
+}
+
+EXPORT int gethostbyname_r(const char *restrict name, struct hostent *restrict host,
+                           char *restrict buffer, size_t size, struct hostent **restrict result,
+                           int *restrict error) {
+    static void *known;
+    int (*original)(const char *, struct hostent *, char *, size_t, struct hostent **, int *) =
+        rt_next_symbol(&known, "gethostbyname_r");
+    lookup l;
+    if (!original) return ENOSYS;
+    begin(&l, name);
+    int code = original(name, host, buffer, size, result, error);
+    if (code == ERANGE) end(&l, RT_NO_RESULT);
+    else end_with_host(&l, code ? NULL : *result, *error);
+    return code;
+}
+
+EXPORT int gethostbyname2_r(const char *restrict name, int family, struct hostent *restrict host,
+                            char *restrict buffer, size_t size, struct hostent **restrict result,
+                            int *restrict error) {
+    static void *known;
+    int (*original)(const char *, int, struct hostent *, char *, size_t, struct hostent **,
+                    int *) = rt_next_symbol(&known, "gethostbyname2_r");
+    lookup l;
+    if (!original) return ENOSYS;
+    begin(&l, name);
+    int code = original(name, family, host, buffer, size, result, error);
+    if (code == ERANGE) end(&l, RT_NO_RESULT);
+    else end_with_host(&l, code ? NULL : *result, *error);
+    return code;
 }

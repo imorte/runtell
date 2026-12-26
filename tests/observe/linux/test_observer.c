@@ -198,12 +198,14 @@ static void test_every_call(void) {
 
 static void test_no_files(void) {
     play("no-files", "1 start actor by 0: actor no-files @\n"
+                     "1 listen ok unix @runtell-test-\n"
                      "1 probe ok @\n"
                      "1 write ok @/gone new\n"
                      "1 read ok @/gone\n"
                      "1 delete ok @/gone\n"
                      "1 write ok @/ssssss new\n"
                      "1 write error @/ssssss\n"
+                     "1 listen in-use unix @/ssssss\n"
                      "1 write ok @/first new\n"
                      "1 read ok @/first\n"
                      "1 write ok @/second new\n"

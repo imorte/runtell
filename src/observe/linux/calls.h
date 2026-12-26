@@ -39,7 +39,13 @@ typedef enum rt_call_kind {
     RT_CALL_PRCTL,   /* the same, or our library has something to tell */
     RT_CALL_RESTRICT, /* Landlock: from now on only some files */
     RT_CALL_CLONE,   /* asks not to be traced, or for mounts of its own */
-    RT_CALL_FOREIGN /* a call by the rules of another architecture */
+    RT_CALL_CONNECT,
+    RT_CALL_LISTEN,
+    RT_CALL_SEND,         /* sendto, if it has an address */
+    RT_CALL_SEND_MESSAGE, /* sendmsg: the address is in a struct */
+    RT_CALL_SEND_MANY,    /* sendmmsg */
+    RT_CALL_ASK_ERROR,    /* getsockopt for SO_ERROR: did connect work? */
+    RT_CALL_FOREIGN       /* a call by the rules of another architecture */
 } rt_call_kind;
 
 /* Numbers of the arguments. -1: there is none. */

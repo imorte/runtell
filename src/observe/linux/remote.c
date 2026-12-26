@@ -11,6 +11,7 @@
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #ifndef SYS_openat2
@@ -176,6 +177,19 @@ bool rt_remote_stat(pid_t tid, const char *name, struct stat *st) {
         act_as_myself();
     }
     return ok;
+}
+
+bool rt_remote_attribute(pid_t tid, const char *name, const char *attribute, char *to,
+                         size_t size) {
+    char link[64];
+    snprintf(link, sizeof link, "/proc/%d/%s", (int)tid, name);
+    ssize_t n = getxattr(link, attribute, to, size - 1);
+    if (n < 0 && act_as_owner(tid)) {
+        n = getxattr(link, attribute, to, size - 1);
+        act_as_myself();
+    }
+    to[n > 0 ? n : 0] = '\0';
+    return n > 0;
 }
 
 #define NO_LINKS 0x04 /* RESOLVE_NO_SYMLINKS */
