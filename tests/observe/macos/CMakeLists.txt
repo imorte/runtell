@@ -44,7 +44,7 @@ target_link_libraries(test_macos_observe PRIVATE runtell_core)
 foreach(name
     open probe list change copy existed every-call newer-calls syscall deep load
     load-missing descriptors bind spawn spawn-open exec fork shell-functions failures
-    sh no-copies sh-same bash-same zsh-same dash-same ksh-same scripts-same startup-files
+    sh no-copies file-tools file-tools-same sh-same bash-same zsh-same dash-same ksh-same scripts-same startup-files
     shell-options signal-to-shell env
     signed architectures never-ran
     sandbox close-all threads end-busy kill-unnoticed no-descriptors file-limit small-stack outlive background background-shell

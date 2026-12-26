@@ -19,6 +19,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* The successor of posix_spawn_file_actions_addchdir_np is too new. */
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
 #define SIGNATURE_MAGIC 0xfade0cc0u
 #define DIRECTORY_MAGIC 0xfade0c02u
 #define ENTITLEMENTS_MAGIC 0xfade7171u
@@ -202,17 +205,22 @@ static bool has_segment(const char *directory) {
     return found;
 }
 
+/* `suffix` follows the name of the copy. */
+static void copy_path(char out[RT_PATH_SIZE], const char *session_dir, size_t tool,
+                      const char *suffix) {
+    rt_path_join(out, session_dir, "/" RT_COPY_DIRECTORY "/", rt_copy_name(rt_copy_sources[tool]));
+    strlcat(out, suffix, RT_PATH_SIZE);
+}
+
 /*
- * Starts the copy with our library and looks whether the library reports. No tool in the
- * list does more for --version than to print something, not even read start-up files.
+ * Starts the copy with our library, to look later whether the library reports. For
+ * --version no tool in the list does more than to print something, not even read start-up
+ * files. If one took it for a file, it would find it in the directory of the trial.
  */
-static bool try_out(const char *copy, const char *session_dir, const char *library,
-                    const char *name) {
-    char trial[RT_PATH_SIZE], insert[RT_PATH_SIZE + 32], session[RT_PATH_SIZE + 32];
+static bool start_trial(const char *copy, const char *trial, const char *library,
+                        const char *name, pid_t *pid) {
+    char insert[RT_PATH_SIZE + 32], session[RT_PATH_SIZE + 32];
     posix_spawn_file_actions_t actions;
-    pid_t pid;
-    snprintf(trial, sizeof trial, "%s/" RT_COPY_DIRECTORY "/%s.trial", session_dir, name);
-    if (mkdir(trial, 0700) != 0) return false;
     snprintf(insert, sizeof insert, RT_ENV_INSERT "=%s", library);
     snprintf(session, sizeof session, RT_ENV_SESSION "=0:0:%s", trial);
     char *argv[] = {(char *)(uintptr_t)name, (char *)(uintptr_t) "--version", NULL};
@@ -221,26 +229,80 @@ static bool try_out(const char *copy, const char *session_dir, const char *libra
     bool ok = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDWR, 0) == 0 &&
               posix_spawn_file_actions_adddup2(&actions, 0, 1) == 0 &&
               posix_spawn_file_actions_adddup2(&actions, 0, 2) == 0 &&
-              posix_spawn(&pid, copy, &actions, NULL, argv, env) == 0;
+              posix_spawn_file_actions_addchdir_np(&actions, trial) == 0 &&
+              posix_spawn(pid, copy, &actions, NULL, argv, env) == 0;
     posix_spawn_file_actions_destroy(&actions);
-    return ok && wait_for_trial(pid) && has_segment(trial);
+    return ok;
+}
+
+/* ---- From the original to a copy that works ---- */
+
+/* The processes that try a copy, by tool. There is one Runtell and it watches one command. */
+static pid_t trials[RT_COPY_SOURCES];
+
+/* Whether we know if the copy works. */
+static bool is_settled(const char *session_dir, size_t tool, bool *works) {
+    char path[RT_PATH_SIZE];
+    copy_path(path, session_dir, tool, "");
+    *works = access(path, X_OK) == 0;
+    strlcat(path, RT_COPY_FAILED, RT_PATH_SIZE);
+    return *works || access(path, F_OK) == 0;
+}
+
+static void begin(const char *session_dir, const char *library, size_t tool) {
+    char new[RT_PATH_SIZE], trial[RT_PATH_SIZE];
+    const char *source = rt_copy_sources[tool];
+    bool works;
+    if (trials[tool] || is_settled(session_dir, tool, &works)) return;
+    copy_path(new, session_dir, tool, ".new");
+    copy_path(trial, session_dir, tool, ".trial");
+    if (mkdir(trial, 0700) != 0 || !copy_tool(source, new) ||
+        !start_trial(new, trial, library, rt_copy_name(source), &trials[tool])) {
+        trials[tool] = 0;
+    }
+}
+
+static bool finish(const char *session_dir, size_t tool) {
+    char path[RT_PATH_SIZE], new[RT_PATH_SIZE];
+    bool works;
+    if (is_settled(session_dir, tool, &works)) return works;
+    copy_path(path, session_dir, tool, ".trial");
+    works = trials[tool] && wait_for_trial(trials[tool]) && has_segment(path);
+    trials[tool] = 0;
+    copy_path(new, session_dir, tool, ".new");
+    copy_path(path, session_dir, tool, "");
+    /* The system examines a new program when it is first started, not when it is renamed. */
+    if (works && rename(new, path) == 0) return true;
+    strlcat(path, RT_COPY_FAILED, RT_PATH_SIZE);
+    mkdir(path, 0700);
+    return false;
+}
+
+static size_t find_tool(const char *source) {
+    size_t tool = 0;
+    while (strcmp(rt_copy_sources[tool], source) != 0) tool++;
+    return tool;
 }
 
 bool rt_copy_make(const char *session_dir, const char *library, const char *source) {
-    char directory[RT_PATH_SIZE], new[RT_PATH_SIZE], done[RT_PATH_SIZE], failed[RT_PATH_SIZE];
-    const char *name = rt_copy_name(source);
-    rt_path_join(directory, session_dir, "/" RT_COPY_DIRECTORY, "");
-    rt_path_join(done, directory, "/", name);
-    rt_path_join(new, done, ".new", "");
-    rt_path_join(failed, done, RT_COPY_FAILED, "");
-    if (access(done, X_OK) == 0) return true;
-    if (access(failed, F_OK) == 0) return false;
-    if (mkdir(directory, 0700) != 0 && errno != EEXIST) return false;
-    /* The system examines a new program when it is first started, not when it is renamed. */
-    if (copy_tool(source, new) && try_out(new, session_dir, library, name) &&
-        rename(new, done) == 0) {
-        return true;
+    size_t tool = find_tool(source);
+    begin(session_dir, library, tool);
+    return finish(session_dir, tool);
+}
+
+void rt_copy_begin(const char *session_dir, const char *library, const char *source) {
+    size_t tool = find_tool(source);
+    if (tool < RT_COPY_FILE_TOOLS) return;
+    begin(session_dir, library, tool); /* the first to be examined */
+    for (size_t i = RT_COPY_FILE_TOOLS; i < RT_COPY_SOURCES; i++) begin(session_dir, library, i);
+}
+
+void rt_copy_stop(void) {
+    for (size_t i = 0; i < RT_COPY_SOURCES; i++) {
+        if (trials[i]) kill(trials[i], SIGKILL);
     }
-    mkdir(failed, 0700);
-    return false;
+    for (size_t i = 0; i < RT_COPY_SOURCES; i++) {
+        if (trials[i]) waitpid(trials[i], NULL, 0);
+        trials[i] = 0;
+    }
 }

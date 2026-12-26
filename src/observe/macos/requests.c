@@ -52,6 +52,7 @@ static void refuse(rt_requests *r) {
 
 void rt_requests_close(rt_requests *r) {
     if (r->queue < 0) return;
+    rt_copy_stop();
     refuse(r);
     if (r->directory >= 0) close(r->directory);
     rt_signals_close(r->signals);
@@ -73,9 +74,14 @@ static void answer(rt_requests *r) {
         char *end, path[RT_PATH_SIZE];
         long pid = strtol(entry->d_name, &end, 10);
         const char *source = rt_copy_source_named(entry->d_name);
-        if (source) rt_copy_make(r->session_dir, r->library, source);
-        else if (pid > 0 && !*end) rt_requests_watch(r, (pid_t)pid);
-        else continue;
+        if (source) {
+            rt_copy_begin(r->session_dir, r->library, source);
+            rt_copy_make(r->session_dir, r->library, source);
+        } else if (pid > 0 && !*end) {
+            rt_requests_watch(r, (pid_t)pid);
+        } else {
+            continue;
+        }
         rt_path_join(path, r->path, "/", entry->d_name);
         rmdir(path);
     }

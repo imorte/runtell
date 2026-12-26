@@ -11,25 +11,27 @@
 #define STOPPED_TIMEOUT_US 100000
 #define REQUEST_STEP_US 200
 
-/* Shells, because they start programs, and env, because so many scripts begin with it. */
-static const char *const sources[] = {"/bin/bash", "/bin/zsh",  "/bin/dash",   "/bin/ksh",
-                                      "/bin/csh",  "/bin/tcsh", "/usr/bin/env"};
-#define SOURCES (sizeof sources / sizeof *sources)
+const char *const rt_copy_sources[RT_COPY_SOURCES] = {
+    /* The first three are the ones that /bin/sh accepts. */
+    "/bin/bash", "/bin/zsh", "/bin/dash", "/bin/ksh", "/bin/csh", "/bin/tcsh", "/usr/bin/env",
+    /* From RT_COPY_FILE_TOOLS on. */
+    "/bin/cat", "/bin/chmod", "/bin/cp", "/usr/bin/install", "/bin/ln", "/bin/ls", "/bin/mkdir",
+    "/usr/bin/mktemp", "/bin/mv", "/bin/rm", "/bin/rmdir", "/usr/bin/tee", "/usr/bin/touch"};
 
 static const char *known(const char *path, size_t count) {
     for (size_t i = 0; i < count; i++) {
-        if (strcmp(path, sources[i]) == 0) return sources[i];
+        if (strcmp(path, rt_copy_sources[i]) == 0) return rt_copy_sources[i];
     }
     return NULL;
 }
 
 const char *rt_copy_source(const char *path) {
     char target[64]; /* longer ones are none of ours */
-    if (strcmp(path, "/bin/sh") != 0) return known(path, SOURCES);
+    if (strcmp(path, "/bin/sh") != 0) return known(path, RT_COPY_SOURCES);
     ssize_t n = readlink("/private/var/select/sh", target, sizeof target - 1);
     if (n < 0) return NULL;
     target[n] = '\0';
-    return known(target, 3); /* /bin/sh accepts no others */
+    return known(target, 3);
 }
 
 const char *rt_copy_name(const char *source) {
@@ -37,8 +39,8 @@ const char *rt_copy_name(const char *source) {
 }
 
 const char *rt_copy_source_named(const char *name) {
-    for (size_t i = 0; i < SOURCES; i++) {
-        if (strcmp(name, rt_copy_name(sources[i])) == 0) return sources[i];
+    for (size_t i = 0; i < RT_COPY_SOURCES; i++) {
+        if (strcmp(name, rt_copy_name(rt_copy_sources[i])) == 0) return rt_copy_sources[i];
     }
     return NULL;
 }

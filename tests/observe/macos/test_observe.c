@@ -731,15 +731,15 @@ static void script(const char *name, const char *text) {
 }
 
 static void test_sh(void) {
-    RUN("/bin/sh", "-c", "$0 touch a && cat input.txt > found; exit 5", actor);
+    RUN("/bin/sh", "-c", "$0 touch a && /bin/echo x > found; exit 5", actor);
     expect_count(1, "1 start 0 /bin/sh | "
-                    "/bin/sh -c $0 touch a && cat input.txt > found; exit 5 BIN/actor");
+                    "/bin/sh -c $0 touch a && /bin/echo x > found; exit 5 BIN/actor");
     expect_count(1, "2 start 1 BIN/actor | BIN/actor touch a");
     expect_count(1, "2 write ok a");
-    /* System programs are reported too, although they cannot be observed. */
-    expect_count(1, "3 start 1 /bin/cat | cat input.txt");
+    /* System programs are reported too, although most of them cannot be observed. */
+    expect_count(1, "3 start 1 /bin/echo | /bin/echo x");
     expect_count(1, "3 write ok found");
-    expect(GAPS, "3 gap protected files,net,env,children /bin/cat\n");
+    expect(GAPS, "3 gap protected files,net,env,children /bin/echo\n");
     expect_count(1, "3 exit 0");
     expect_count(1, "1 exit 5");
 
@@ -776,7 +776,97 @@ static void test_no_copies(void) {
                           "/bin/sh -c $0 touch a; echo $SHLVL; exit 5 BIN/actor\n"
                           "1 gap protected files,net,env,children /bin/sh\n"
                           "1 exit 5\n");
+    RUN("/bin/cat", "input.txt");
+    expect(FILES | GAPS, "1 gap protected files,net,env,children /bin/cat\n");
     no_copies = false;
+}
+
+/* What scripts do most of the time. One line for each file tool that there is a copy of. */
+static void test_file_tools(void) {
+    show_existed = true;
+    RUN("/bin/sh", "-c",
+        "cat input.txt > made && cp made copied && mv copied moved && ln moved hard && "
+        "ln -s moved soft && touch touched && chmod 600 touched && mkdir new && rmdir new && "
+        "install -m 644 made installed && echo x | tee teed && ls dir && rm moved hard && "
+        "t=$(mktemp ./tXXXXXX) && rm $t");
+    expect(GAPS, "");
+    expect_count(1, "2 read ok input.txt");
+    expect_count(1, "3 read ok made");
+    expect_count(1, "3 write ok copied (new)");
+    expect_count(1, "4 rename ok copied -> moved (new)");
+    expect_count(1, "5 write ok hard (new)");
+    expect_count(1, "6 write ok soft (new)");
+    expect_count(1, "7 write ok touched (new)");
+    expect_count(1, "8 write ok touched (old)");
+    expect_count(1, "9 mkdir ok new");
+    expect_count(1, "10 delete ok new");
+    if (!count_events("11 write ok installed (new)") && !count_events("11 write ok installed")) {
+        /* Some versions make another file first and rename that. */
+        char *files = all_events(FILES);
+        if (!strstr(files, "-> installed")) fail("install is missing:\n%s", files);
+        free(files);
+    }
+    expect_count(1, "14 list ok dir");
+    expect_count(1, "15 delete ok moved");
+    expect_count(1, "15 delete ok hard");
+    char *files = all_events(FILES);
+    if (!strstr(files, " write ok teed (new)")) fail("tee is missing:\n%s", files);
+    if (!strstr(files, " write ok ./t") && !strstr(files, " write ok t")) {
+        fail("mktemp is missing:\n%s", files);
+    }
+    free(files);
+    show_existed = false;
+
+    RUN("/bin/rm", "input.txt");
+    expect_count(1, "1 start 0 /bin/rm | /bin/rm input.txt");
+    expect_count(1, "1 delete ok input.txt");
+    RUN("/bin/rm", "missing", "dir");
+    if (record.code == 0) fail("rm should have failed");
+}
+
+/*
+ * The copies must do the same as the originals, down to what is known about the files. The
+ * program that looks at the result at the end is not one of them.
+ */
+static void test_file_tools_same(void) {
+#define LOOK                                                                       \
+    "; echo \"code $?\"; for f in $(/usr/bin/find . | /usr/bin/sort); do "          \
+    "/usr/bin/stat -f '%N %Sp %Sf %z %b %l %SY' $f; /usr/bin/xattr $f 2>&1; done; " \
+    "/usr/bin/chflags -R nouchg .; "                                               \
+    "/usr/bin/find . -mindepth 1 ! -path './dir*' ! -name noshebang -delete; "     \
+    "/usr/bin/printf 'some text\\n' > input.txt"
+#define PREPARE                                                                    \
+    "/usr/bin/xattr -w color red input.txt; /usr/bin/chflags hidden input.txt; "   \
+    "/usr/bin/printf x > fixed; /usr/bin/chflags uchg fixed; "                     \
+    "/usr/bin/truncate -s 1M sparse; umask 022; "
+    RUN(actor, "each-text", "/bin/sh",
+        PREPARE "cp input.txt new" LOOK,
+        PREPARE "cp -p input.txt fixed new" LOOK,
+        PREPARE "cp -p fixed new" LOOK,
+        PREPARE "cp -X input.txt new" LOOK,
+        PREPARE "cp -c input.txt new" LOOK,
+        PREPARE "cp sparse new" LOOK,
+        PREPARE "cp input.txt fixed" LOOK,
+        PREPARE "cp missing new" LOOK,
+        PREPARE "cp -a dir input.txt no; mkdir copy; cp -a dir input.txt copy" LOOK,
+        PREPARE "mv input.txt new; mv fixed new2" LOOK,
+        PREPARE "ln input.txt new; ln input.txt new; ln -sfv input.txt new" LOOK,
+        PREPARE "rm -v sparse input.txt; rm fixed; rm missing; rm -rf fixed" LOOK,
+        PREPARE "mkdir -m 700 a; mkdir a; mkdir -pv b/c; rmdir a b; rmdir -p b/c" LOOK,
+        PREPARE "touch -t 202001020304 new; touch -r new input.txt; touch no/file" LOOK,
+        PREPARE "chmod 600 input.txt; chmod 600 fixed; chmod nobody input.txt" LOOK,
+        PREPARE "chmod +a 'everyone deny delete' sparse; ls -le sparse | cut -c1-11; "
+                "rm sparse; chmod -N sparse" LOOK,
+        PREPARE "install -m 600 input.txt new; install -d a/b; install -pS sparse new2" LOOK,
+        PREPARE "echo x | tee new new2; echo y | tee -a new; echo z | tee fixed" LOOK,
+        PREPARE "f=$(mktemp ./tXXX); test -f $f; echo $?; rm $f; mktemp no/fXXX 2>&1 | wc -l" LOOK,
+        "cat input.txt - missing < dir/inner.sh; echo $?; cat -n input.txt; cat dir",
+        "ls -A; ls missing; ls -d dir; echo $?; ls -1 | cat",
+        "cat < input.txt >&-; echo $?",
+        "cp; mv; ln; rm; mkdir; rmdir; touch; chmod; install; tee -x; mktemp -x; ls -%",
+        "yes | rm -i input.txt; ls");
+#undef LOOK
+#undef PREPARE
 }
 
 /*
@@ -925,10 +1015,10 @@ static void test_env(void) {
     expect_count(1, "1 start 0 BIN/actor | BIN/actor names");
     RUN("/usr/bin/env", "-u", "HOME", "A=1", actor, "names");
     expect_count(1, "1 start 0 BIN/actor | BIN/actor names");
-    RUN("/usr/bin/env", "/bin/cat", "input.txt");
-    expect(STARTS | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env /bin/cat input.txt\n"
-                          "1 start 0 /bin/cat | /bin/cat input.txt\n"
-                          "1 gap protected files,net,env,children /bin/cat\n"
+    RUN("/usr/bin/env", "/bin/echo", "x");
+    expect(STARTS | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env /bin/echo x\n"
+                          "1 start 0 /bin/echo | /bin/echo x\n"
+                          "1 gap protected files,net,env,children /bin/echo\n"
                           "1 exit 0\n");
     RUN("/usr/bin/env", "sh", "-c", "exit 3");
     expect_count(1, "1 start 0 /bin/sh | sh -c exit 3");
@@ -1453,6 +1543,8 @@ static const struct {
     {"failures", test_failures},
     {"sh", test_sh},
     {"no-copies", test_no_copies},
+    {"file-tools", test_file_tools},
+    {"file-tools-same", test_file_tools_same},
     {"sh-same", test_sh_same},
     {"bash-same", test_bash_same},
     {"zsh-same", test_zsh_same},
