@@ -48,5 +48,15 @@
 {"type":"file","proc":1,"t":47000,"op":"read","result":"ok","path":"$PROJECT/packages/p7/package.json"}
 {"type":"file","proc":1,"t":48000,"op":"read","result":"ok","path":"$PROJECT/packages/p8/package.json"}
 {"type":"file","proc":1,"t":49000,"op":"probe","result":"denied","path":"/opt/app/key"}
-{"type":"exit","proc":1,"t":50000,"code":1}
-{"type":"end","events":50,"code":1}
+{"type":"file","proc":1,"t":50000,"op":"delete","result":"ok","path":"$PROJECT/old0"}
+{"type":"file","proc":1,"t":51000,"op":"delete","result":"ok","path":"$PROJECT/old1"}
+{"type":"file","proc":1,"t":52000,"op":"delete","result":"ok","path":"$PROJECT/old2"}
+{"type":"file","proc":1,"t":53000,"op":"delete","result":"ok","path":"$PROJECT/old3"}
+{"type":"file","proc":1,"t":54000,"op":"delete","result":"ok","path":"$PROJECT/old4"}
+{"type":"file","proc":1,"t":55000,"op":"delete","result":"ok","path":"$PROJECT/old5"}
+{"type":"file","proc":1,"t":56000,"op":"delete","result":"ok","path":"$PROJECT/.env.backup"}
+{"type":"file","proc":1,"t":57000,"op":"delete","result":"ok","path":"$PROJECT/dist/.env"}
+{"type":"file","proc":1,"t":58000,"op":"delete","result":"ok","path":"$PROJECT/dist/x"}
+{"type":"file","proc":1,"t":59000,"op":"delete","result":"ok","path":"$PROJECT/dist"}
+{"type":"exit","proc":1,"t":60000,"code":1}
+{"type":"end","events":60,"code":1}

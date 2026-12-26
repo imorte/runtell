@@ -1,7 +1,9 @@
 runtell: app
-exit code 1 after 50 ms, 1 process
+exit code 1 after 60 ms, 1 process
 Changed
-  nothing
+  deleted  ./.env.backup
+  deleted  ./ (6 other files directly in it)
+  deleted  ./dist/ (2 files)
 Configuration read
   ./Dockerfile
   ./conf/ (9 files)

@@ -1,8 +1,17 @@
 runtell: app
 recorded 2026-12-25T09:00:00Z on linux arm64 with Runtell 0.1.1
-exit code 1 after 50 ms, 1 process
+exit code 1 after 60 ms, 1 process
 Changed
-  nothing
+  deleted  ./old0
+  deleted  ./old1
+  deleted  ./old2
+  deleted  ./old3
+  deleted  ./old4
+  deleted  ./old5
+  deleted  ./.env.backup
+  deleted  ./dist/
+  deleted  ./dist/.env
+  deleted  ./dist/x
 Configuration read
   ./conf/0.yaml
   ./conf/1.yaml

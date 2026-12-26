@@ -77,12 +77,16 @@ typedef struct summary {
 
 /* ---- Sorting files into lists ---- */
 
+/* What people look for first has lines of its own. */
+static unsigned importance(const char *path) {
+    return rt_is_env_file(path) ? RT_SHOW_ALONE : rt_is_known_config(path) ? RT_SHOW_KNOWN : 0;
+}
+
 static void add_to(summary *s, list_id id, const char *path, bool whole) {
     rt_node *node = rt_tree_add(&s->lists[id], path);
     if (!node) return;
     node->flags |= whole ? RT_SHOW_WHOLE | RT_SHOW_FILE : RT_SHOW_FILE;
-    if (rt_is_env_file(path)) node->flags |= RT_SHOW_ALONE;
-    else if (rt_is_known_config(path)) node->flags |= RT_SHOW_KNOWN;
+    node->flags |= importance(path);
 }
 
 static uint64_t hash_name(const char *path) {
@@ -139,6 +143,7 @@ static void sort_change(void *context, rt_node *node, const char *path) {
         /* A directory stands for its files, but is not one of them. */
         if (shown) shown->flags |= node->first_child ? RT_SHOW_WHOLE : RT_SHOW_FILE;
         if (shown && all) shown->flags |= RT_SHOW_FILE;
+        if (shown && node->parent->state != RT_CHANGE_DELETED) shown->flags |= importance(path);
         break;
     }
     case RT_CHANGE_RENAMED:
