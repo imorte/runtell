@@ -1076,6 +1076,22 @@ static void test_traces(void) {
            "1 exit 1\n");
 }
 
+static void test_listener(void) {
+    run(NULL, COMMAND(actor, "listener", scene));
+    show();
+    if (record.code == 77) skip("a program cannot let another one decide");
+    expect("1 start actor by 0: actor listener @\n"
+           "1 write ok @/before new\n"
+           "1 gap trace files actor\n"
+           "2 start actor by 1: actor listener @\n"
+           "2 gap trace files actor\n"
+           "2 write ok @/child new\n"
+           "2 start actor by 1: later exit .\n"
+           "2 gap trace files actor\n"
+           "2 exit 3\n"
+           "1 exit 0\n");
+}
+
 static void test_ring(void) {
     run(NULL, COMMAND(actor, "ring", scene));
     show();
@@ -1290,6 +1306,7 @@ static const struct {
     {"low-memory", test_low_memory},
     {"terminal", test_terminal},
     {"traces", test_traces},
+    {"listener", test_listener},
     {"ring", test_ring},
     {"forbidden", test_forbidden},
     {"nested", test_nested},

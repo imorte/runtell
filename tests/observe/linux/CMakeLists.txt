@@ -54,7 +54,7 @@ target_link_libraries(test_observer PRIVATE runtell_core)
 foreach(name files static descriptors existed no-files addresses deep own-root denied library interrupted no-descriptors raw raw-32 forks ignores-children
         executes signaled ends-busy threads many untraced leaves-behind killed-observer starting
         signals blocked-signal group-signals alarm stopping low-memory terminal
-        traces ring forbidden nested other-user unreadable privileges)
+        traces listener ring forbidden nested other-user unreadable privileges)
   add_test(NAME linux-${name} COMMAND test_observer $<TARGET_FILE:observe> ${actors} ${name})
   set_tests_properties(linux-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()

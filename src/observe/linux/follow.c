@@ -8,6 +8,7 @@
 #include <linux/io_uring.h>
 #include <linux/ptrace.h>
 #include <linux/sched.h>
+#include <linux/seccomp.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,10 @@
 #include <sys/un.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+
+#ifndef SECCOMP_FILTER_FLAG_NEW_LISTENER
+#define SECCOMP_FILTER_FLAG_NEW_LISTENER (1ul << 3)
+#endif
 
 /* Longer argument lists are cut. */
 #define ARGV_LIMIT (1u << 20)
@@ -60,6 +65,7 @@ static void announce(rt_tracer *t, rt_process *process) {
     if (process->program && process->program->foreign) {
         send_gap(t, process, RT_GAP_ARCH, RT_LOST_FILES);
     }
+    if (process->supervised) send_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES);
 }
 
 /* The same is reported only once for each program. */
@@ -311,7 +317,7 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
         task->flags = args[1];
         break;
     case RT_CALL_SUBMIT:
-        if (process->gaps[RT_GAP_TRACE] & RT_LOST_FILES) return false;
+        if (process->gaps[RT_GAP_TRACE] & RT_LOST_NET) return false;
         if (args[3] & IORING_ENTER_REGISTERED_RING ||
             !rt_remote_ring_is_harmless(task->tid, (int)args[0])) {
             gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
@@ -322,6 +328,12 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
         break;
     case RT_CALL_PTRACE:
         if (args[0] != PTRACE_TRACEME && args[0] != PTRACE_ATTACH && args[0] != PTRACE_SEIZE) {
+            return false;
+        }
+        break;
+    case RT_CALL_LISTENER:
+        if ((unsigned)args[0] != SECCOMP_SET_MODE_FILTER ||
+            !(args[1] & SECCOMP_FILTER_FLAG_NEW_LISTENER)) {
             return false;
         }
         break;
@@ -502,6 +514,11 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
     }
     case RT_CALL_PTRACE: /* a process can have only one tracer, and that is us */
         if (value == -EPERM) gap(t, process, RT_GAP_TRACE, RT_LOST_CHILDREN);
+        break;
+    case RT_CALL_LISTENER: /* stays with everything that it starts */
+        if (value < 0) break;
+        process->supervised = true;
+        gap(t, process, RT_GAP_TRACE, RT_LOST_FILES);
         break;
     case RT_CALL_FOREIGN:
         gap(t, process, RT_GAP_ARCH, RT_LOST_FILES);

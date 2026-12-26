@@ -93,6 +93,7 @@ static const rt_call calls[] = {
     OTHER(io_uring_setup, RING),
     OTHER(io_uring_enter, SUBMIT),
     OTHER(ptrace, PTRACE),
+    OTHER(seccomp, LISTENER),
     OTHER(clone, CLONE),
 #ifdef __x86_64__
     {SYS_open, RT_CALL_OPEN, -1, 0, 1, -1, -1},

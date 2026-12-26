@@ -63,11 +63,14 @@ and returns. They keep running, with the tracer in the background.
 
 | Reason | When |
 | --- | --- |
-| `trace` | `ptrace` or seccomp is not available; io_uring is used to open files; the program wanted to trace another one |
+| `trace` | `ptrace` or seccomp is not available; io_uring is used to open files; the program wanted to trace another one; it lets another program decide about its calls (seccomp user notification) |
 | `arch` | A 32-bit program. Its files are not seen, the programs it starts are |
 | `protected` | A program with special rights, see below, or one whose memory may not be read |
 | `running` | The process outlived the command |
 | `dropped` | Memory ran out; a path is longer than the system can tell (4096 bytes); a program with its own root or mounts used a file that is not the same one for us; a thread was killed and we cannot know what became of its last call; or a file was changed whose name is no longer known |
+
+If Runtell itself was started under seccomp user notification, as some containers are, the
+calls that are decided there are missing without a gap.
 
 ## What is different for the command
 

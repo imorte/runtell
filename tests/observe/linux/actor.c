@@ -7,10 +7,12 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/filter.h>
 #include <linux/fs.h>
 #include <linux/io_uring.h>
 #include <linux/ptrace.h>
 #include <linux/sched.h>
+#include <linux/seccomp.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -19,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
@@ -568,6 +571,43 @@ static int traces(void) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
+/*
+ * Lets somebody else decide about its calls. They are made without a tracer hearing of
+ * it. This goes on in every program that it starts.
+ */
+static int listener(void) {
+    struct sock_filter code[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_mkdirat, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, 0x7fc00000 /* SECCOMP_RET_USER_NOTIF */),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog program = {sizeof code / sizeof *code, code};
+    struct seccomp_notif call;
+    char *argv[] = {"later", "exit", ".", NULL};
+    prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+    /* Without a listener nothing is hidden. */
+    code[1].k = ~0u;
+    check(syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &program) == 0, "seccomp");
+    check(touch("before"), "touch");
+    code[1].k = SYS_mkdirat;
+    int fd = (int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER,
+                          8 /* SECCOMP_FILTER_FLAG_NEW_LISTENER */, &program);
+    if (fd < 0) return 77;
+    pid_t child = fork();
+    if (child == 0) {
+        check(syscall(SYS_mkdirat, AT_FDCWD, "hidden", 0755) == 0 && touch("child"), "mkdirat");
+        execv(self, argv);
+        _exit(1);
+    }
+    memset(&call, 0, sizeof call);
+    check(ioctl(fd, SECCOMP_IOCTL_NOTIF_RECV, &call) == 0, "receive");
+    struct seccomp_notif_resp answer = {.id = call.id, .flags = 1 /* CONTINUE */};
+    if (ioctl(fd, SECCOMP_IOCTL_NOTIF_SEND, &answer) != 0) return 77; /* before Linux 5.5 */
+    ended(child);
+    return 0;
+}
+
 /* Opens a file without a system call for it. The first request only does nothing. */
 static int ring(void) {
     struct io_uring_params p;
@@ -730,6 +770,7 @@ static const struct {
     {"effective-user", effective_user},
     {"runs", runs},
     {"traces", traces},
+    {"listener", listener},
     {"ring", ring},
     {"signals", signals},
     {"waits", waits},

@@ -55,6 +55,7 @@ void rt_process_copy(rt_process *process, const rt_process *parent) {
     process->program = parent->program;
     process->parent = parent->pid;
     process->own_view |= parent->own_view;
+    process->supervised |= parent->supervised;
 }
 
 rt_process *rt_tasks_add_process(rt_tasks *t, pid_t pid, const rt_process *parent) {

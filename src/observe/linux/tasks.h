@@ -36,6 +36,7 @@ typedef struct rt_process {
     bool starting;  /* the command, before it becomes the program we were asked to run */
     bool stopped;   /* by a signal such as SIGSTOP */
     bool own_view;  /* the same path may lead it to another file than us */
+    bool supervised; /* another program may answer its calls, and we do not see those */
     unsigned char gaps[RT_GAP_RUNNING + 1]; /* what was already reported as lost, by reason */
     rt_opened opened[RT_OPENED];
     unsigned next_opened;
