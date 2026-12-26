@@ -8,12 +8,13 @@
  *
  *   1 start 0 BIN/actor | actor touch one
  *   1 write ok one
- *   1 gap protected files,net,env /bin/sh
+ *   1 gap protected files,net /bin/sh
  *   1 exit 0
  *
  * Processes are numbered in order of appearance. Files outside of the directory and
- * of the programs are left out. One test also looks whether a file was there before,
- * which adds " (new)" or " (old)".
+ * of the programs are left out. After a script's interpreter and arguments comes the path of
+ * the script in brackets. Some tests also look whether a file was there before, which adds
+ * " (new)" or " (old)". Ports that the system has chosen are PORT.
  */
 #include "runtell/record.h"
 
@@ -272,6 +273,10 @@ static bool describe(const rt_event *e, unsigned what, char *out, size_t size) {
             shorten(*a, path);
             n += (size_t)snprintf(out + n, size - n, " %s", path);
         }
+        if (e->u.process.script && n < size) {
+            shorten(e->u.process.script, path);
+            snprintf(out + n, size - n, " [%s]", path);
+        }
         return what & STARTS;
     case RT_EVENT_EXIT:
         if (e->u.exit.signal) snprintf(out, size, "%d killed %s", proc, e->u.exit.signal);
@@ -508,7 +513,9 @@ static void test_newer_calls(void) {
     RUN(actor, "newer-calls");
     char *called = read_file(work, "plain.out");
     if (!*called) skip("this system has none of them");
-    if (strstr(called, "addchdir")) expect_count(1, "2 start 1 dir/inner.sh | ./inner.sh arg");
+    if (strstr(called, "addchdir")) {
+        expect_count(1, "2 start 1 /bin/sh | /bin/sh ./inner.sh arg [dir/inner.sh]");
+    }
     if (strstr(called, "fchflagsat")) expect_count(1, "1 write ok input.txt");
     free(called);
 }
@@ -593,7 +600,7 @@ static void test_spawn_open(void) {
     RUN(actor, "spawn-open");
     expect(STARTS | FILES | GAPS,
            "1 start 0 BIN/actor | BIN/actor spawn-open\n"
-           "2 start 1 dir/inner.sh | ./inner.sh x\n"
+           "2 start 1 /bin/sh | /bin/sh ./inner.sh x [dir/inner.sh]\n"
            "2 read ok input.txt\n"
            "2 write ok out (new)\n"
            "2 write ok dir/both (new)\n"
@@ -601,7 +608,7 @@ static void test_spawn_open(void) {
            "2 read ok dir/inner.sh\n"
            "2 exit 8\n"
            "1 delete ok dir/both\n"
-           "3 start 1 dir/inner.sh | ./inner.sh x\n"
+           "3 start 1 /bin/sh | /bin/sh ./inner.sh x [dir/inner.sh]\n"
            "3 read ok input.txt\n"
            "3 write ok out (old)\n"
            "3 write ok dir/both (new)\n"
@@ -641,7 +648,7 @@ static void test_spawn(void) {
            "5 exit 0\n"
            "1 probe missing nosuch\n"
            "1 probe denied input.txt\n"
-           "6 start 1 dir/inner.sh | ./inner.sh arg\n"
+           "6 start 1 /bin/sh | /bin/sh ./inner.sh arg [dir/inner.sh]\n"
            "6 read ok dir/inner.sh\n"
            "6 exit 8\n"
            "7 start 1 BIN/actor | actor touch one\n"
@@ -728,7 +735,7 @@ static void test_failures(void) {
 
     extra_name[0] = '\0';
     RUN("./noshebang");
-    expect(STARTS | GAPS, "1 start 0 noshebang | ./noshebang\n"
+    expect(STARTS | GAPS, "1 start 0 /bin/sh | sh ./noshebang [noshebang]\n"
                           "1 exit 3\n");
 }
 
@@ -748,7 +755,7 @@ static void test_sh(void) {
     /* System programs are reported too, although most of them cannot be observed. */
     expect_count(1, "3 start 1 /bin/echo | /bin/echo x");
     expect_count(1, "3 write ok found");
-    expect(GAPS, "3 gap protected files,net,env,children /bin/echo\n");
+    expect(GAPS, "3 gap protected files,net,children /bin/echo\n");
     expect_count(1, "3 exit 0");
     expect_count(1, "1 exit 5");
 
@@ -758,7 +765,7 @@ static void test_sh(void) {
     snprintf(text, sizeof text, "#!/bin/sh\n'%s' touch made\nexit 5\n", actor);
     script("tool", text);
     RUN("./tool", "a b", "c");
-    expect(STARTS | GAPS, "1 start 0 tool | ./tool a b c\n"
+    expect(STARTS | GAPS, "1 start 0 /bin/sh | /bin/sh ./tool a b c [tool]\n"
                           "2 start 1 BIN/actor | BIN/actor touch made\n"
                           "2 exit 0\n"
                           "1 exit 5\n");
@@ -783,10 +790,10 @@ static void test_no_copies(void) {
     RUN("/bin/sh", "-c", "$0 touch a; echo $SHLVL; exit 5", actor);
     expect(STARTS | GAPS, "1 start 0 /bin/sh | "
                           "/bin/sh -c $0 touch a; echo $SHLVL; exit 5 BIN/actor\n"
-                          "1 gap protected files,net,env,children /bin/sh\n"
+                          "1 gap protected files,net,children /bin/sh\n"
                           "1 exit 5\n");
     RUN("/bin/cat", "input.txt");
-    expect(FILES | GAPS, "1 gap protected files,net,env,children /bin/cat\n");
+    expect(FILES | GAPS, "1 gap protected files,net,children /bin/cat\n");
     no_copies = false;
 }
 
@@ -1016,7 +1023,7 @@ static void test_env(void) {
     char text[PATH_MAX + 200];
     RUN("/usr/bin/env", "A=1", actor, "touch", "x");
     expect(STARTS | FILES | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env A=1 BIN/actor touch x\n"
-                                  "1 gap protected files,net,env /usr/bin/env\n"
+                                  "1 gap protected files,net /usr/bin/env\n"
                                   "1 start 0 BIN/actor | BIN/actor touch x\n"
                                   "1 write ok x\n"
                                   "1 exit 0\n");
@@ -1027,7 +1034,7 @@ static void test_env(void) {
     RUN("/usr/bin/env", "/bin/echo", "x");
     expect(STARTS | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env /bin/echo x\n"
                           "1 start 0 /bin/echo | /bin/echo x\n"
-                          "1 gap protected files,net,env,children /bin/echo\n"
+                          "1 gap protected files,net,children /bin/echo\n"
                           "1 exit 0\n");
     RUN("/usr/bin/env", "sh", "-c", "exit 3");
     expect_count(1, "1 start 0 /bin/sh | sh -c exit 3");
@@ -1037,18 +1044,38 @@ static void test_env(void) {
     RUN("/usr/bin/env", "-S", "A=1 /bin/echo x", "y");
     RUN("/usr/bin/env", "--bad-option");
 
-    snprintf(text, sizeof text, "#!/usr/bin/env -S A=1 %s touch\n", actor);
+    RUN("/usr/bin/env", "dir/inner.sh", "x");
+    expect(STARTS | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env dir/inner.sh x\n"
+                          "1 start 0 /bin/sh | /bin/sh dir/inner.sh x [dir/inner.sh]\n"
+                          "1 exit 8\n");
     if (strpbrk(actor, " \t\"'\\$#")) return; /* cannot be written in a script */
+    snprintf(text, sizeof text, "#!/usr/bin/env -S A=1 %s touch\n", actor);
     script("tool", text);
     RUN("./tool");
-    expect(STARTS | FILES | GAPS, "1 start 0 tool | ./tool\n"
-                                  "1 start 0 BIN/actor | BIN/actor touch ./tool\n"
-                                  "1 write ok tool\n"
-                                  "1 exit 0\n");
+    expect(STARTS | FILES | GAPS,
+           "1 start 0 /usr/bin/env | /usr/bin/env -S A=1 BIN/actor touch ./tool [tool]\n"
+           "1 start 0 BIN/actor | BIN/actor touch ./tool\n"
+           "1 write ok tool\n"
+           "1 exit 0\n");
     /* A script like tsc, started by a shell: the most common case with npm. */
     RUN("/bin/sh", "-c", "./tool && echo done");
-    expect_count(1, "2 start 1 tool | ./tool");
+    expect_count(1, "2 start 1 /usr/bin/env | /usr/bin/env -S A=1 BIN/actor touch ./tool [tool]");
     expect_count(1, "2 start 1 BIN/actor | BIN/actor touch ./tool");
+    /* The most common script of all, and one that is started by an env we cannot look into. */
+    snprintf(text, sizeof text, "#!/usr/bin/env %s\n", actor);
+    script("exit", text);
+    RUN("./exit");
+    expect(STARTS | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env BIN/actor ./exit [exit]\n"
+                          "1 gap protected files,net /usr/bin/env\n"
+                          "1 start 0 BIN/actor | BIN/actor ./exit\n"
+                          "1 exit 99\n");
+    snprintf(text, sizeof text, "#!%s touch\n", actor);
+    script("tool", text);
+    RUN("/usr/bin/env", "./tool");
+    expect(STARTS | GAPS, "1 start 0 /usr/bin/env | /usr/bin/env ./tool\n"
+                          "1 gap protected files,net /usr/bin/env\n"
+                          "1 start 0 BIN/actor | BIN/actor touch ./tool [tool]\n"
+                          "1 exit 0\n");
     extra_name[0] = '\0';
 }
 
@@ -1080,7 +1107,7 @@ static void check_signed(const char *name, const char *gap) {
 }
 
 static void test_signed(void) {
-    const char *all = "protected files,net,env,children";
+    const char *all = "protected files,net,children";
     check_signed("actor", NULL);
     check_signed("actor-runtime", all);
     check_signed("actor-library-validation", all);
@@ -1120,7 +1147,7 @@ static void test_never_ran(void) {
     RUN(actor, "never-ran");
     expect(STARTS | FILES | GAPS, "1 start 0 BIN/actor | BIN/actor never-ran\n"
                                   "2 start 1 BIN/actor | actor touch one\n"
-                                  "2 gap inject files,net,env,children BIN/actor\n"
+                                  "2 gap inject files,net,children BIN/actor\n"
                                   "2 killed SIGKILL\n"
                                   "1 exit 0\n");
 }
@@ -1131,7 +1158,7 @@ static void test_sandbox(void) {
     RUN(actor, "sandbox");
     expect(STARTS | GAPS, "1 start 0 BIN/actor | BIN/actor sandbox\n"
                           "2 start 1 BIN/actor | actor exit 5\n"
-                          "2 gap inject files,net,env,children BIN/actor\n"
+                          "2 gap inject files,net,children BIN/actor\n"
                           "2 exit 5\n"
                           "1 exit 0\n");
 }
@@ -1193,14 +1220,14 @@ static void test_kill_unnoticed(void) {
     expect(STARTS | GAPS, "1 start 0 BIN/actor | BIN/actor kill-unnoticed both\n"
                           "2 start 1 BIN/actor | actor start-and-stay\n"
                           "3 start 2 BIN/actor | actor wait-for-signal\n"
-                          "3 gap dropped files,net,env,children BIN/actor\n"
+                          "3 gap dropped files,net,children BIN/actor\n"
                           "2 killed SIGKILL\n"
                           "1 exit 0\n");
 }
 
 static void test_no_descriptors(void) {
     RUN(actor, "no-descriptors");
-    expect(GAPS, "1 gap dropped files,net,env,children BIN/actor\n");
+    expect(GAPS, "1 gap dropped files,net,children BIN/actor\n");
 }
 
 /* The system ends a program that makes a file bigger than its limit. */
@@ -1209,10 +1236,10 @@ static void test_file_limit(void) {
     RUN(actor, "exit", "4");
     expect(STARTS | GAPS, "1 start 0 BIN/actor | BIN/actor exit 4\n"
                           "1 exit 4\n"
-                          "1 gap dropped files,net,env,children BIN/actor\n");
+                          "1 gap dropped files,net,children BIN/actor\n");
     RUN("/bin/sh", "-c", "exit 4");
     expect(STARTS | GAPS, "1 start 0 /bin/sh | /bin/sh -c exit 4\n"
-                          "1 gap protected files,net,env,children /bin/sh\n"
+                          "1 gap protected files,net,children /bin/sh\n"
                           "1 exit 4\n");
     file_limit = 0;
 
@@ -1220,8 +1247,8 @@ static void test_file_limit(void) {
     RUN("/bin/sh", "-c",
         "ulimit -f 1; \"$ACTOR\" touch x; /bin/bash -c 'echo $?; exit 3'; echo $?");
     expect_count(1, "2 start 1 BIN/actor | BIN/actor touch x");
-    expect_count(1, "2 gap dropped files,net,env,children BIN/actor");
-    expect_count(1, "3 gap dropped files,net,env,children /bin/bash");
+    expect_count(1, "2 gap dropped files,net,children BIN/actor");
+    expect_count(1, "3 gap dropped files,net,children /bin/bash");
     expect_count(1, "3 exit 3");
 }
 
@@ -1238,7 +1265,7 @@ static void test_small_stack(void) {
         RUN(path, "small-stack");
         expect_count(1, "1 rename ok a/b -> a/c");
         expect_count(1, "2 start 1 /bin/sh | sh -c exit 3");
-        expect_count(1, "3 start 1 dir/inner.sh | ./inner.sh x");
+        expect_count(1, "3 start 1 /bin/sh | /bin/sh ./inner.sh x [dir/inner.sh]");
     }
 }
 
@@ -1275,7 +1302,7 @@ static void test_background(void) {
     const char *command[] = {actor, "background", NULL};
     if (finish(start_observed(command)) != 0) fail("observe failed");
     read_record();
-    expect(GAPS, "2 gap running files,net,env,children BIN/actor\n");
+    expect(GAPS, "2 gap running files,net,children BIN/actor\n");
 
     /* Also if it could not be observed in the first place. */
     prepare_directory();
@@ -1283,7 +1310,7 @@ static void test_background(void) {
     if (finish(start_observed(text)) != 0) fail("observe failed");
     read_record();
     expect_count(1, "2 start 1 /bin/sleep | sleep 1");
-    expect_count(1, "2 gap running files,net,env,children /bin/sleep");
+    expect_count(1, "2 gap running files,net,children /bin/sleep");
 }
 
 /* A shell in the background goes on when its file and the session are gone. */
@@ -1375,8 +1402,8 @@ static void test_stopped(void) {
         free(text);
     }
     read_record();
-    expect(GAPS, "2 gap protected files,net,env,children /bin/sh\n"
-                 "3 gap protected files,net,env,children /bin/sh\n");
+    expect(GAPS, "2 gap protected files,net,children /bin/sh\n"
+                 "3 gap protected files,net,children /bin/sh\n");
 }
 
 /* Once the command has started, nothing may keep Runtell from telling how it ended. */

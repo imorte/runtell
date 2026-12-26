@@ -17,7 +17,7 @@ typedef struct step {
     size_t order;
     bool dropped;
     char *text; /* owns the strings of the event */
-    const char **argv;
+    const char **lists; /* and this its lists of strings */
 } step;
 
 /* One life of a process id: the system uses them again. */
@@ -72,7 +72,7 @@ rt_timeline *rt_timeline_new(void) {
 void rt_timeline_clear(rt_timeline *t, uint64_t root) {
     for (size_t i = 0; i < t->step_count; i++) {
         free(t->steps[i].text);
-        free((void *)t->steps[i].argv);
+        free((void *)t->steps[i].lists);
     }
     t->root = root;
     t->step_count = t->process_count = 0;
@@ -109,18 +109,47 @@ static const char *keep(char **to, const char *s) {
     return copy;
 }
 
+/* Adds to both numbers what a list takes. */
+static void measure(const char *const *list, size_t *size, size_t *count) {
+    if (!list) return;
+    for (; *list; list++) {
+        *size += strlen(*list) + 1;
+        ++*count;
+    }
+    ++*count;
+}
+
+static const char *const *keep_list(char **to, const char ***list_to, const char *const *list) {
+    const char **copy = *list_to;
+    if (!list) return NULL;
+    while (*list) *(*list_to)++ = keep(to, *list++);
+    *(*list_to)++ = NULL;
+    return copy;
+}
+
+/* What the step had before stays until its strings have been copied: they can be the same. */
 static bool copy_start(step *s, const rt_event *event) {
-    const char *const *argv = event->u.process.argv;
-    size_t size = strlen(event->u.process.path) + 1, count = 0;
-    for (; argv && argv[count]; count++) size += strlen(argv[count]) + 1;
-    s->text = malloc(size);
-    s->argv = argv ? malloc((count + 1) * sizeof *s->argv) : NULL;
-    if (!s->text || (argv && !s->argv)) return false;
-    char *to = s->text;
-    s->event.u.process.path = keep(&to, event->u.process.path);
-    for (size_t i = 0; i < count; i++) s->argv[i] = keep(&to, argv[i]);
-    if (argv) s->argv[count] = NULL;
-    s->event.u.process.argv = s->argv;
+    size_t size = strlen(event->u.process.path) + 1, count = 1; /* never nothing */
+    if (event->u.process.script) size += strlen(event->u.process.script) + 1;
+    measure(event->u.process.argv, &size, &count);
+    measure(event->u.process.env, &size, &count);
+    char *text = malloc(size), *to = text;
+    const char **lists = malloc(count * sizeof *lists), **list_to = lists;
+    if (!text || !lists) {
+        free(text);
+        free((void *)lists);
+        return false;
+    }
+    rt_event copy = *event;
+    copy.u.process.path = keep(&to, event->u.process.path);
+    copy.u.process.script = keep(&to, event->u.process.script);
+    copy.u.process.argv = keep_list(&to, &list_to, event->u.process.argv);
+    copy.u.process.env = keep_list(&to, &list_to, event->u.process.env);
+    free(s->text);
+    free((void *)s->lists);
+    s->event = copy;
+    s->text = text;
+    s->lists = lists;
     return true;
 }
 
@@ -185,7 +214,11 @@ static void add_gap(rt_timeline *t, process *p, rt_gap_reason reason, uint64_t t
     gap.time_us = time_us;
     gap.u.gap.reason = reason;
     gap.u.gap.lost = LOST_ALL;
-    gap.u.gap.what = p->start == NONE ? NULL : t->steps[p->start].event.u.process.path;
+    if (p->start != NONE) {
+        const rt_event *start = &t->steps[p->start].event;
+        gap.u.gap.what = start->u.process.path;
+        if (start->u.process.env || start->u.process.same_env) gap.u.gap.lost &= ~RT_LOST_ENV;
+    }
     p->gap = add_step(t, &gap);
 }
 
@@ -202,6 +235,18 @@ static uint64_t known_parent(const rt_timeline *t, uint64_t pid, const rt_start 
     if (start->parent != pid && find(t, start->parent)) return start->parent;
     if (start->nearest != pid && find(t, start->nearest)) return start->nearest;
     return t->root;
+}
+
+/*
+ * The parent has reported the start, and now the program itself does. The parent knows what
+ * it asked for, but only the program what it really got. The two only differ if we have not
+ * foreseen something that the system does.
+ */
+static void complete_start(rt_timeline *t, size_t at, const rt_event *event) {
+    rt_event both = t->steps[at].event;
+    if (event->u.process.argv) both.u.process.argv = event->u.process.argv;
+    if (event->u.process.env) both.u.process.env = event->u.process.env;
+    if (!copy_start(&t->steps[at], &both)) t->lost = true;
 }
 
 static void undo_exec(rt_timeline *t, process *p) {
@@ -230,7 +275,14 @@ static void add_start(rt_timeline *t, const rt_event *event) {
     if (start.kind == RT_START_FORK && p && !p->ended && p->forked) return; /* both sides */
     if (same_life && start.kind == RT_START_LOADED && p->expected) {
         p->expected = false;
+        if (p->start != NONE) complete_start(t, p->start, event);
         return;
+    }
+    if (start.kind == RT_START_FORK) {
+        const process *parent = find(t, start.parent);
+        if (parent && parent->start != NONE) {
+            clean.u.process.script = t->steps[parent->start].event.u.process.script;
+        }
     }
     if (same_life && p->start != NONE) {
         settle_expected(t, p);

@@ -33,10 +33,13 @@ typedef struct rt_plan {
     char *const *envp;
     bool changed; /* different from what the caller asked for */
 
-    /* What to report. */
+    /* What to report. For a script this is about the interpreter. */
     bool starts;         /* false if starting it will fail */
     bool loads;          /* our library should load into it right away */
-    const char *program; /* absolute path of what the caller asked for */
+    const char *program; /* absolute path of what will run */
+    char *const *args;   /* what it gets */
+    const char *script;  /* absolute path of the script the caller asked for, or NULL */
+    const char *const *names; /* of its variables, see rt_env_names */
     const char *blind;   /* program that cannot be observed, or NULL */
     rt_gap_reason reason;
     unsigned lost;

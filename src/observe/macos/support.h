@@ -68,6 +68,13 @@ bool rt_absolute(const char *directory, const char *path, char out[RT_PATH_SIZE]
 const char *rt_env_get(char *const *env, const char *name);
 
 /*
+ * What may be said about an environment, for `env` of a PROCESS event: names, and values
+ * only of those that are harmless. Leaves out what starts with `without`, unless that is
+ * NULL. NULL if there is no memory.
+ */
+const char *const *rt_env_names(rt_scratch *memory, char *const *env, const char *without);
+
+/*
  * Finds a program the way execvp does. `path` is the value of PATH, NULL for the
  * system's default. The result is what execvp would run, possibly relative.
  */

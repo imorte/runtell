@@ -165,9 +165,9 @@ static int start_with_shell(run *r, char *const *argv) {
     list[0] = (char *)(uintptr_t) "sh";
     list[1] = r->program;
     for (size_t i = 1; i <= count; i++) list[i + 1] = argv[i];
-    const char *program = r->plan.program;
+    const char *script = r->plan.program;
     int error = start_program(r, _PATH_BSHELL, list);
-    r->plan.program = program;
+    r->plan.script = script;
     return error;
 }
 
@@ -202,7 +202,7 @@ static void wait_for_command(run *r, rt_run_result *result) {
 
 /* ---- Reporting ---- */
 
-static void add_command_start(const run *r, const rt_run_options *options, rt_timeline *t) {
+static void add_command_start(const run *r, rt_timeline *t) {
     rt_start start = {RT_START_SPAWN, r->plan.loads, 0, 0};
     rt_event e;
     memset(&e, 0, sizeof e);
@@ -210,7 +210,9 @@ static void add_command_start(const run *r, const rt_run_options *options, rt_ti
     e.proc = (uint64_t)r->child;
     e.u.process.parent = rt_start_encode(start);
     e.u.process.path = r->plan.program;
-    e.u.process.argv = options->argv;
+    e.u.process.argv = (const char *const *)r->plan.args;
+    e.u.process.script = r->plan.script;
+    e.u.process.env = r->plan.names;
     rt_timeline_add(t, &e);
     if (r->plan.blind) {
         memset(&e, 0, sizeof e);
@@ -272,12 +274,12 @@ static void add_lost(const run *r, rt_timeline *t, uint64_t now_us) {
 }
 
 /* Reads everything written so far. */
-static void read_timeline(const run *r, const rt_run_options *options, const rt_run_result *result,
-                          uint64_t end_us, rt_timeline *t) {
+static void read_timeline(const run *r, const rt_run_result *result, uint64_t end_us,
+                          rt_timeline *t) {
     merge m = {r, t, 0};
     rt_sink into = {add_merged, &m};
     rt_timeline_clear(t, (uint64_t)r->child);
-    add_command_start(r, options, t);
+    add_command_start(r, t);
     /* If it fails it has passed on a gap. */
     rt_segments_replay(r->directory, r->start_us, (uint64_t)r->child, into, NULL);
     add_exits_until(&m, UINT64_MAX);
@@ -285,17 +287,16 @@ static void read_timeline(const run *r, const rt_run_options *options, const rt_
 }
 
 /* The command has run: from here on every problem is a gap, not an error. */
-static void report(run *r, const rt_run_options *options, const rt_run_result *result,
-                   rt_timeline *t, rt_sink sink) {
+static void report(run *r, const rt_run_result *result, rt_timeline *t, rt_sink sink) {
     uint64_t end_us = rt_clock_us() - r->start_us;
     rt_requests_step(&r->requests, 0, 0, NULL);
-    read_timeline(r, options, result, end_us, t);
+    read_timeline(r, result, end_us, t);
     if (rt_timeline_running(t)) {
         for (int waited = 0; waited < GRACE_US && rt_timeline_running(t);
              waited += GRACE_STEP_US) {
             rt_requests_step(&r->requests, 0, GRACE_STEP_US, NULL);
         }
-        read_timeline(r, options, result, end_us, t);
+        read_timeline(r, result, end_us, t);
     }
     uint64_t now_us = rt_clock_us() - r->start_us;
     add_lost(r, t, now_us);
@@ -323,7 +324,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
         if (status == RT_OK) status = start_command(r, options, err);
         if (status == RT_OK) {
             wait_for_command(r, result);
-            report(r, options, result, t, sink);
+            report(r, result, t, sink);
         }
         rt_requests_close(&r->requests);
         sigaction(SIGCHLD, &child_action, NULL);

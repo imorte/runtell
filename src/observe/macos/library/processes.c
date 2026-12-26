@@ -25,7 +25,7 @@ int waitid_nocancel(idtype_t type, id_t id, siginfo_t *info, int options)
 /* ---- Reporting ---- */
 
 static void report_plan(const rt_plan *plan, rt_start_kind kind, uint64_t proc, uint64_t parent,
-                        uint64_t time_us, const char *const *argv) {
+                        uint64_t time_us) {
     rt_start start = {kind, plan->loads, parent, 0};
     rt_event e;
     memset(&e, 0, sizeof e);
@@ -34,7 +34,9 @@ static void report_plan(const rt_plan *plan, rt_start_kind kind, uint64_t proc, 
     e.time_us = time_us;
     e.u.process.parent = rt_start_encode(start);
     e.u.process.path = plan->program;
-    e.u.process.argv = argv;
+    e.u.process.argv = (const char *const *)plan->args;
+    e.u.process.script = plan->script;
+    e.u.process.env = plan->names;
     rt_emit(&e);
     if (plan->blind) {
         memset(&e, 0, sizeof e);
@@ -241,9 +243,8 @@ static bool make_plan(rt_scratch *memory, const char *directory, const char *pat
 }
 
 /* A process that replaces its program reports before, because there is no after. */
-static void report_exec(const rt_plan *plan, char *const *argv) {
-    report_plan(plan, RT_START_EXEC, (uint64_t)getpid(), (uint64_t)getppid(), rt_clock_us(),
-                (const char *const *)argv);
+static void report_exec(const rt_plan *plan) {
+    report_plan(plan, RT_START_EXEC, (uint64_t)getpid(), (uint64_t)getppid(), rt_clock_us());
 }
 
 /* Takes back the last report_exec, with its gap. */
@@ -251,7 +252,9 @@ static void report_failed_exec(const rt_plan *plan) {
     rt_plan failed = *plan;
     failed.loads = false;
     failed.blind = NULL;
-    report_plan(&failed, RT_START_FAILED, (uint64_t)getpid(), 0, rt_clock_us(), NULL);
+    failed.args = NULL;
+    failed.names = NULL;
+    report_plan(&failed, RT_START_FAILED, (uint64_t)getpid(), 0, rt_clock_us());
 }
 
 /* A program that could not be started. Searching PATH leaves many of these. */
@@ -274,12 +277,12 @@ int rt_hook_execve(const char *path, char *const *argv, char *const *envp) {
         report_not_started(NULL, path, errno);
         return -1;
     }
-    report_exec(&plan, argv);
+    report_exec(&plan);
     execve(plan.path, plan.argv, plan.envp);
     if (plan.changed) {
         report_failed_exec(&plan);
         rt_plan_fall_back(&plan, path, argv, envp);
-        report_exec(&plan, argv);
+        report_exec(&plan);
         execve(path, argv, envp);
     }
     int error = errno;
@@ -331,19 +334,18 @@ static int hook_posix_spawn(pid_t *pid, const char *path,
     uint64_t before = rt_clock_us(); /* the child may report before we get to it */
     pid_t child = 0;
     if (exec) report_opens(known, 0, 0, 0);
-    if (exec) report_exec(&plan, argv);
+    if (exec) report_exec(&plan);
     int rc = posix_spawn(&child, plan.path, actions, attributes, plan.argv, plan.envp);
     if (rc != 0 && plan.changed) {
         if (exec) report_failed_exec(&plan);
         rt_plan_fall_back(&plan, path, argv, envp);
-        if (exec) report_exec(&plan, argv);
+        if (exec) report_exec(&plan);
         rc = posix_spawn(&child, path, actions, attributes, argv, envp);
     }
     if (exec) {
         report_failed_exec(&plan); /* or we would not be here */
     } else if (rc == 0) {
-        report_plan(&plan, RT_START_SPAWN, (uint64_t)child, (uint64_t)getpid(), before,
-                    (const char *const *)argv);
+        report_plan(&plan, RT_START_SPAWN, (uint64_t)child, (uint64_t)getpid(), before);
         report_opens(known, (uint64_t)child, before, 0);
         if (pid) *pid = child;
     }

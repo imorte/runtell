@@ -22,6 +22,11 @@
 #define RT_ENV_SESSION "DYLD_RUNTELL"
 /* For a copy, see copy.h: the path of the original. */
 #define RT_ENV_PROGRAM "DYLD_RUNTELL_PROGRAM"
+/*
+ * For what env starts, if that is a script: its path. env itself cannot be observed, and an
+ * interpreter does not know whether the system was asked to run a script.
+ */
+#define RT_ENV_SCRIPT "DYLD_RUNTELL_SCRIPT"
 
 /* <session directory>/<process id>.lost, a directory: making one needs no descriptor. */
 #define RT_LOST_SUFFIX ".lost"

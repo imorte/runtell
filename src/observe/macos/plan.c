@@ -5,7 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define LOST_HERE ((unsigned)(RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV))
+#define LOST_HERE ((unsigned)(RT_LOST_FILES | RT_LOST_NET))
 #define LOST_ALL (LOST_HERE | RT_LOST_CHILDREN)
 
 typedef struct planner {
@@ -120,22 +120,30 @@ static void inspect(planner *p, const char *path, rt_program *out) {
 }
 
 /* Whether our library loads as soon as this program, or its interpreter, starts. */
-static bool will_load(planner *p, const char *path) {
+static bool will_load(planner *p, const char *path, bool *script) {
     rt_program program;
     inspect(p, path, &program);
-    if (program.kind == RT_PROGRAM_SCRIPT) inspect(p, program.interpreter[0], &program);
+    *script = program.kind == RT_PROGRAM_SCRIPT;
+    if (*script) inspect(p, program.interpreter[0], &program);
     return program.kind == RT_PROGRAM_LOADS;
+}
+
+/* The path itself if there is no memory. */
+static const char *absolute(planner *p, const char *path) {
+    char *full = path[0] == '/' ? NULL : path_room(p);
+    return full && rt_absolute(p->directory, path, full) ? full : path;
 }
 
 /*
  * Returns new arguments for env, or NULL if this is not one of the simple cases. env
- * itself does nothing but set variables and replace itself with the program, so two more
+ * itself does nothing but set variables and replace itself with the program, so some more
  * of them, which the program will not see, change nothing.
  */
 static char *const *rewrite_env(planner *p, char *const *argv) {
     const char *path = rt_env_get(p->envp, "PATH");
     char *found = path_room(p);
     size_t i = 1;
+    bool script;
     list out;
     if (!argv[0] || !found) return NULL;
     for (; argv[i] && argv[i][0] == '-'; i++) {
@@ -147,13 +155,15 @@ static char *const *rewrite_env(planner *p, char *const *argv) {
         if (is_variable(argv[i], "PATH")) path = argv[i] + 5;
     }
     if (!argv[i] || !rt_find_program(p->directory, path, argv[i], found)) return NULL;
-    if (!will_load(p, found)) return NULL;
+    if (!will_load(p, found, &script)) return NULL;
     char *insert = join(p, RT_ENV_INSERT "=", p->session->library, "", "");
     char *session = session_variable(p);
-    if (!insert || !session || !list_open(p, &out, length_of(argv) + 2)) return NULL;
+    char *about = script ? join(p, RT_ENV_SCRIPT "=", absolute(p, found), "", "") : NULL;
+    if (!insert || !session || !list_open(p, &out, length_of(argv) + 3)) return NULL;
     for (size_t k = 0; k < i; k++) add(&out, argv[k]);
     add(&out, insert);
     add(&out, session);
+    if (about) add(&out, about);
     add_all(&out, argv + i);
     return out.items;
 }
@@ -178,6 +188,8 @@ static void plan_blind(planner *p, const char *path, char *const *argv, const rt
     char *const *changed = NULL;
     p->out->starts = true;
     if (program->reason == RT_GAP_PROTECTED) {
+        /* dyld takes these away from protected programs, before they can see them. */
+        if (!program->keeps_env) p->out->names = rt_env_names(p->memory, p->envp, "DYLD_");
         if (strcmp(path, "/usr/bin/env") == 0) changed = rewrite_env(p, argv);
         if (!changed && plan_copy(p, path, argv)) return;
     }
@@ -197,27 +209,35 @@ static void plan_blind(planner *p, const char *path, char *const *argv, const rt
     }
 }
 
-static void plan_program(planner *p, const char *path, char *const *argv) {
-    rt_program program;
-    inspect(p, path, &program);
-    if (program.kind == RT_PROGRAM_SCRIPT) {
-        /* What the kernel does: the words after #!, the script, its arguments. */
-        list l;
-        if (!list_open(p, &l, program.interpreter_words + length_of(argv) + 1)) return;
-        add_all(&l, program.interpreter);
-        add(&l, path);
-        if (argv && argv[0]) add_all(&l, argv + 1);
-        path = program.interpreter[0];
-        argv = l.items;
-        inspect(p, path, &program);
-        /* The kernel does not accept a script as the interpreter of another one. */
-        if (program.kind == RT_PROGRAM_SCRIPT) return;
-    }
-    if (program.kind == RT_PROGRAM_BLIND) {
-        char *full = path_room(p);
-        if (full && rt_absolute(p->directory, path, full)) path = full;
-        plan_blind(p, path, argv, &program);
-    } else if (program.kind == RT_PROGRAM_LOADS) {
+/*
+ * Finds out what will run and what to report about it. For a script the kernel starts the
+ * interpreter with the words after #!, the script and its arguments.
+ */
+static void describe(planner *p, const char *path, char *const *argv, rt_program *program) {
+    rt_plan *out = p->out;
+    out->program = absolute(p, path);
+    out->args = argv;
+    out->names = rt_env_names(p->memory, p->envp, NULL);
+    inspect(p, path, program);
+    if (program->kind != RT_PROGRAM_SCRIPT) return;
+    list l;
+    if (!list_open(p, &l, program->interpreter_words + length_of(argv) + 1)) return;
+    add_all(&l, program->interpreter);
+    add(&l, path);
+    if (argv && argv[0]) add_all(&l, argv + 1);
+    const char *interpreter = program->interpreter[0];
+    inspect(p, interpreter, program);
+    /* The kernel does not accept a script as the interpreter of another one. */
+    if (program->kind == RT_PROGRAM_SCRIPT || program->kind == RT_PROGRAM_NONE) return;
+    out->script = out->program;
+    out->program = absolute(p, interpreter);
+    out->args = l.items;
+}
+
+static void plan_program(planner *p, const rt_program *program) {
+    if (program->kind == RT_PROGRAM_BLIND) {
+        plan_blind(p, p->out->program, p->out->args, program);
+    } else if (program->kind == RT_PROGRAM_LOADS) {
         char *const *env = with_variables(p);
         p->out->starts = true;
         if (env) {
@@ -232,25 +252,24 @@ void rt_plan_start(const rt_session *session, rt_scratch *memory, const char *di
                    const char *path, char *const *argv, char *const *envp, rt_plan *out) {
     static char *const nothing[] = {NULL};
     planner p = {session, memory, directory, envp, out};
-    char *full = path_room(&p);
+    rt_program program;
     memset(out, 0, sizeof *out);
     out->path = path;
     out->argv = argv;
     out->envp = envp;
-    out->program = full && rt_absolute(directory, path, full) ? full : path;
+    describe(&p, path, argv ? argv : nothing, &program);
 
     /* Set if the caller is another Runtell: programs can only answer to one of them. */
     bool nested = rt_env_get(envp, RT_ENV_SESSION) != NULL;
-    if (nested || !session->reachable) {
-        out->starts = true;
-    } else {
-        plan_program(&p, path, argv ? argv : nothing);
-    }
+    if (nested) out->names = rt_env_names(memory, envp, "DYLD_"); /* they are not the user's */
+    if (nested || !session->reachable) out->starts = true;
+    else plan_program(&p, &program);
     if (out->starts && !out->loads && !out->blind) {
         out->blind = out->program;
         out->reason = RT_GAP_INJECT;
         out->lost = LOST_ALL;
     }
+    if (!out->names) out->lost |= RT_LOST_ENV;
 }
 
 void rt_plan_fall_back(rt_plan *plan, const char *path, char *const *argv, char *const *envp) {
@@ -259,6 +278,6 @@ void rt_plan_fall_back(rt_plan *plan, const char *path, char *const *argv, char 
     plan->envp = envp;
     plan->loads = plan->changed = false;
     plan->reason = RT_GAP_INJECT;
-    plan->lost = LOST_ALL;
+    plan->lost = LOST_ALL | (plan->names ? 0 : RT_LOST_ENV);
     if (!plan->blind) plan->blind = plan->program;
 }

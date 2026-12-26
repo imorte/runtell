@@ -1,4 +1,5 @@
 #include "support.h"
+#include "runtell/event.h"
 
 #include <errno.h>
 #include <libproc.h>
@@ -167,6 +168,29 @@ const char *rt_env_get(char *const *env, const char *name) {
         if (strncmp(*env, name, n) == 0 && (*env)[n] == '=') return *env + n + 1;
     }
     return NULL;
+}
+
+const char *const *rt_env_names(rt_scratch *memory, char *const *env, const char *without) {
+    size_t count = 0, kept = 0, skip = without ? strlen(without) : 0;
+    while (env && env[count]) count++;
+    const char **names = rt_scratch_alloc(memory, (count + 1) * sizeof *names);
+    if (!names) return NULL;
+    for (size_t i = 0; i < count; i++) {
+        const char *entry = env[i];
+        size_t n = strcspn(entry, "=");
+        /* What has no name is not a variable, and may be a part of a value. */
+        if (n == 0 || !entry[n] || (skip && strncmp(entry, without, skip) == 0)) continue;
+        if (!rt_env_value_is_harmless(entry, n)) {
+            char *name = rt_scratch_alloc(memory, n + 1);
+            if (!name) return NULL;
+            memcpy(name, entry, n);
+            name[n] = '\0';
+            entry = name;
+        }
+        names[kept++] = entry;
+    }
+    names[kept] = NULL;
+    return names;
 }
 
 static bool is_program(const char *directory, const char *path) {

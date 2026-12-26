@@ -130,7 +130,8 @@ void rt_quiet_end(void) {
     if (depth) pthread_setspecific(state.quiet, (void *)(depth - 1));
 }
 
-static void report_start(rt_start_kind kind, uint64_t pid, uint64_t parent, uint64_t time_us) {
+static void report_start(rt_start_kind kind, uint64_t pid, uint64_t parent, uint64_t time_us,
+                         const char *script, const char *const *names) {
     rt_start start = {kind, false, parent, state.nearest};
     rt_event e;
     memset(&e, 0, sizeof e);
@@ -140,11 +141,14 @@ static void report_start(rt_start_kind kind, uint64_t pid, uint64_t parent, uint
     e.u.process.parent = rt_start_encode(start);
     e.u.process.path = state.program;
     e.u.process.argv = (const char *const *)state.argv;
+    e.u.process.script = script;
+    e.u.process.env = names;
+    e.u.process.same_env = kind == RT_START_FORK;
     append(&e);
 }
 
 void rt_report_fork(uint64_t child, uint64_t parent, uint64_t time_us) {
-    report_start(RT_START_FORK, child, parent, time_us);
+    report_start(RT_START_FORK, child, parent, time_us, NULL, NULL);
 }
 
 /* vfork does not run the handlers of pthread_atfork, so rt_emit checks as well. */
@@ -281,6 +285,7 @@ static void image_added(const struct mach_header *header, intptr_t slide) {
 static bool is_ours(char *entry) {
     if (strncmp(entry, RT_ENV_SESSION "=", sizeof RT_ENV_SESSION) == 0) return true;
     if (strncmp(entry, RT_ENV_PROGRAM "=", sizeof RT_ENV_PROGRAM) == 0) return true;
+    if (strncmp(entry, RT_ENV_SCRIPT "=", sizeof RT_ENV_SCRIPT) == 0) return true;
     if (strncmp(entry, RT_ENV_INSERT "=", sizeof RT_ENV_INSERT) != 0) return false;
     char *value = entry + sizeof RT_ENV_INSERT;
     size_t n = strlen(state.library);
@@ -305,6 +310,15 @@ static void hide_variables(char **env, char **behind) {
     *to = NULL;
     if (behind != from + 1) return;
     while (to < from) *++to = behind[0];
+}
+
+/* The environment is the program's own again, and nobody has changed it yet. */
+static bool report_loaded(uint64_t self, uint64_t parent, const char *script, char *const *env) {
+    rt_scratch memory;
+    const char *const *names = rt_scratch_open(&memory) ? rt_env_names(&memory, env, NULL) : NULL;
+    report_start(RT_START_LOADED, self, parent, rt_clock_us(), script, names);
+    rt_scratch_close(&memory);
+    return names != NULL;
 }
 
 /* Takes the session out of our variable, see channel.h, and finds our own file. */
@@ -358,6 +372,7 @@ __attribute__((constructor)) static void set_up(int argc, char **argv, char **en
     (void)argc;
     if (!read_session(env)) return;
     read_program(argv, env);
+    const char *script = rt_env_get(env, RT_ENV_SCRIPT);
     hide_variables(env, behind);
     atomic_store(&state.pid, getpid());
     if (pthread_key_create(&state.quiet, NULL) != 0) return;
@@ -366,8 +381,9 @@ __attribute__((constructor)) static void set_up(int argc, char **argv, char **en
         uint64_t self = (uint64_t)getpid(), parent = (uint64_t)getppid();
         /* If our parent cannot be observed, it will not report how we end. */
         if (state.nearest != self && state.nearest != parent) rt_ask_for_watch(self);
-        report_start(RT_START_LOADED, self, parent, rt_clock_us());
+        bool complete = report_loaded(self, parent, script, env);
         atomic_store(&state.ready, true);
+        if (!complete) rt_report_lost(RT_LOST_ENV);
         pthread_atfork(NULL, NULL, after_fork);
         _dyld_register_func_for_add_image(image_added);
     }
