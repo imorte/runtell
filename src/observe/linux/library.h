@@ -10,6 +10,7 @@
 
 typedef struct rt_library {
     char path[PATH_MAX]; /* empty if there is none */
+    char *unusable;      /* its path if no program can load it, until that is reported */
     bool for_everyone;   /* every user can read it */
     char *rights;        /* what we ourselves may do, see library.c */
     char *label;

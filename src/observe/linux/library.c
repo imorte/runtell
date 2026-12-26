@@ -76,8 +76,10 @@ void rt_library_find(rt_library *l, const char *directory) {
     char name[PATH_MAX];
     struct statvfs fs;
     int n = snprintf(name, sizeof name, "%s" NAME, directory);
-    if (n < 0 || (size_t)n >= sizeof name || !realpath(name, l->path) || !is_plain(l->path) ||
-        access(l->path, R_OK) != 0 || statvfs(l->path, &fs) != 0 || fs.f_flag & ST_NOEXEC) {
+    bool found = n > 0 && (size_t)n < sizeof name && realpath(name, l->path);
+    if (!found || !is_plain(l->path) || access(l->path, R_OK) != 0 ||
+        statvfs(l->path, &fs) != 0 || fs.f_flag & ST_NOEXEC) {
+        l->unusable = strdup(found ? l->path : name);
         l->path[0] = '\0';
         return;
     }

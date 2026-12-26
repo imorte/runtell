@@ -437,6 +437,39 @@ static void test_private(void) {
     if (count_lines("env TEST_SET") != 1) fail("got:\n%s", out);
 }
 
+/* No program can load the library, and that is said once. */
+static void expect_unusable(preparation prepare) {
+    char path[512];
+    size_t gaps = 0;
+    variables = usual;
+    int code = run(prepare, COMMAND("/bin/sh", "-c", "env >/dev/null; exec env >/dev/null"));
+    if (code != 0) fail("observe returned %d", code);
+    show();
+    expect_code(0, 0);
+    snprintf(path, sizeof path, "%s/runtell-observe.so", private_libraries);
+    for (size_t i = 0; i < record.count; i++) {
+        const rt_event *e = &record.events[i];
+        if (e->type != RT_EVENT_GAP) continue;
+        gaps++;
+        if (e->u.gap.reason != RT_GAP_INJECT || e->u.gap.lost != RT_LOST_NET ||
+            strcmp(e->u.gap.what, path) != 0 || e->proc != record.events[0].proc) {
+            fail("another gap:\n%s", out);
+        }
+    }
+    if (gaps != 1) fail("%zu gaps:\n%s", gaps, out);
+}
+
+/* The file is there, but may not be used by any program. */
+static void mount_without_right(void) {
+    const char *where = private_libraries;
+    if (unshare(CLONE_NEWNS) != 0 || mount("none", "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0 ||
+        mount(where, where, NULL, MS_BIND, NULL) != 0 ||
+        mount("none", where, NULL, MS_REMOUNT | MS_BIND | MS_NOEXEC, NULL) != 0) {
+        _exit(124);
+    }
+    use_variables();
+}
+
 /* In a root directory of its own there may be no such file, or no right to run it. */
 static void test_mounts(void) {
     char command[5000];
@@ -459,18 +492,23 @@ static void test_mounts(void) {
     compare(command);
     show();
     if (count_lines("env TEST_SET") != 0) fail("got:\n%s", out);
+    expect_unusable(mount_without_right);
 }
 
 /* The path means something else to the loader. */
 static void test_odd_directory(void) {
+    static const char *const names[] = {"two words", "tab\t", "a:b", "$a", NULL};
     char command[1024];
-    in_scene(private_libraries, sizeof private_libraries, "two words");
-    snprintf(command, sizeof command, "mkdir '%s' && cp %s/runtell-observe.so '%s'",
-             private_libraries, RUNTELL_LIBRARIES, private_libraries);
-    check(system(command) == 0, command);
-    libraries = private_libraries;
-    variables = usual;
-    compare("env");
+    for (size_t i = 0; names[i]; i++) {
+        in_scene(private_libraries, sizeof private_libraries, names[i]);
+        snprintf(command, sizeof command, "mkdir '%s' && cp %s/runtell-observe.so '%s'",
+                 private_libraries, RUNTELL_LIBRARIES, private_libraries);
+        check(system(command) == 0, command);
+        libraries = private_libraries;
+        variables = usual;
+        compare("env");
+        expect_unusable(use_variables);
+    }
 }
 
 static const test tests[] = {

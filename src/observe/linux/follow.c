@@ -771,6 +771,18 @@ static void look_at_start(rt_tracer *t, rt_task *task) {
     rt_stack_free(&stack);
 }
 
+/* If no program at all can load our library, that is said once, for the command. */
+static void report_library(rt_tracer *t, const rt_process *process) {
+    rt_event e = {.type = RT_EVENT_GAP};
+    if (!t->library.unusable) return;
+    e.u.gap.reason = RT_GAP_INJECT;
+    e.u.gap.lost = RT_LOST_NET;
+    e.u.gap.what = t->library.unusable;
+    send_event(t, process, &e);
+    free(t->library.unusable);
+    t->library.unusable = NULL;
+}
+
 void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
     rt_process *process = task->process;
     rt_task_set_ending(task, false); /* it has taken the place of the first thread */
@@ -787,6 +799,7 @@ void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
     process->announced = false;
     look_at_start(t, task);
     announce(t, process);
+    if (process->pid == t->command) report_library(t, process);
     report_hidden(t, process, hidden);
     if (atomic_load(&t->shared->unfiltered)) {
         rt_follow_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);

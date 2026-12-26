@@ -98,7 +98,9 @@ It must fit every program and not be noticed.
   whose loader prints what it does, because `LD_DEBUG` or the like is set; and all that could
   fail to load it and then complain: another user who cannot read the file, a root directory
   without it, a file system without the right to run programs, a profile of AppArmor or SELinux,
-  Landlock. The same goes for a directory with a space, a colon or a dollar sign in its path.
+  Landlock.
+- **If no program can get it,** because there is white space, a colon or a dollar sign in its
+  path, or because its file system has no right to run programs, one gap says so, for the command.
 - **If the file is missing,** Runtell is not installed completely. It says so and does not run the
   command.
 - **What it needs.** No C library and no memory but its own. The same file works with glibc and
@@ -125,6 +127,7 @@ and returns. They keep running, with the tracer in the background.
 | `trace` | `ptrace` or seccomp is not available; io_uring is used to open files; the program wanted to trace another one; it lets another program decide about its calls (seccomp user notification) |
 | `arch` | A 32-bit program. Its files and its network are not seen, the programs it starts are |
 | `protected` | A program with special rights, see below, or one whose memory may not be read |
+| `inject` | No program can load our library, see above |
 | `running` | The process outlived the command |
 | `dropped` | Memory ran out; a path is longer than the system can tell (4096 bytes); a program with its own root or mounts used a file that is not the same one for us; a thread was killed and we cannot know what became of its last call; or a file was changed whose name is no longer known |
 
