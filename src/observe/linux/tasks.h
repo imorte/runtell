@@ -73,7 +73,8 @@ typedef struct rt_process {
 
 /* A thread that looks up a host with the help of our library. */
 typedef struct rt_lookup {
-    uint64_t mark;  /* the rt_lookup_mark in its stack */
+    uint64_t state;  /* where the thread has its rt_lookup_state */
+    uint64_t number;
     uint64_t stack; /* everything below is part of the lookup */
     char *host;
     char **addrs;

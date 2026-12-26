@@ -2,6 +2,7 @@
  * Uses the network of this computer in ways that the observer must see. usage: net_actor
  * <scene> <empty directory> [more]. The expected events are in test_net.c.
  */
+#include <alloca.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -18,8 +19,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -35,6 +38,18 @@ struct vsock_address {
     unsigned port, computer;
     unsigned char rest[4];
 };
+struct filter_step {
+    unsigned short code;
+    unsigned char yes, no;
+    unsigned value;
+};
+struct filter {
+    unsigned short length;
+    struct filter_step *steps;
+};
+enum { LOAD = 0x20, IF_EQUAL = 0x15, RETURN = 0x06, FOR_ALL_THREADS = 1 };
+#define KILL_PROCESS 0x80000000u
+#define ALLOW 0x7fff0000u
 
 static char **args;
 
@@ -554,41 +569,92 @@ static int names(void) {
 }
 
 static sigjmp_buf back;
+static volatile int way, step;
+
+#ifdef __GLIBC__
+/* What longjmp is in programs that are built with checks. */
+extern void __longjmp_chk(struct __jmp_buf_tag *to, int value) __attribute__((noreturn));
+#else
+#define __longjmp_chk siglongjmp
+#endif
 
 static void leave(int signal) {
     (void)signal;
-    siglongjmp(back, 1);
+    if (way == 0) siglongjmp(back, 1);
+    if (way == 1) longjmp(back, 1);
+    if (way == 2) _longjmp(back, 1);
+    __longjmp_chk(back, 1);
 }
 
-/* Its frame covers what a lookup that was left has had on the stack. */
-__attribute__((noinline)) static void connect_deep_down(address a) {
-    volatile char space[16384];
-    for (size_t i = 0; i < sizeof space; i++) space[i] = 0;
+/* Most of what a lookup that was left has had on the stack is still there. */
+__attribute__((noinline)) static void connect_below(size_t size, address a) {
+    volatile char *space = alloca(size + 1);
+    space[0] = 0;
     check(try_connect(new_socket(AF_INET, SOCK_STREAM), a) == 0, "connect");
 }
 
 /* Programs that lose patience, and what they do then is not a part of the lookup. */
 static int impatient(void) {
-    address a = own_address(server("127.0.0.1", 5));
+    static const size_t sizes[] = {0, 400, 1000, 5000};
+    address a = own_address(server("127.0.0.1", 50));
     signal(SIGALRM, leave);
-    if (sigsetjmp(back, 1) == 0) {
-        ualarm(100000, 0);
-        look_up("slow.test", 0);
+    for (way = 0; way < 4; way++) {
+        for (step = 0; step < 4; step++) {
+            if (sigsetjmp(back, 1) == 0) {
+                ualarm(20000, 0);
+                look_up("slow.test", 0);
+            }
+            connect_below(sizes[step], a);
+        }
     }
-    check(try_connect(new_socket(AF_INET, SOCK_STREAM), a) == 0, "connect");
-    if (sigsetjmp(back, 1) == 0) {
-        ualarm(100000, 0);
-        look_up("slow.test", 0);
-    }
-    connect_deep_down(a);
     look_up("one.test", 0);
-    alarm(0);
     if (fork() == 0) {
         signal(SIGALRM, SIG_DFL);
         ualarm(100000, 0);
         look_up("slow.test", 0);
     }
     wait(NULL);
+    return 0;
+}
+
+/* In resolver.c. One program is without it. */
+extern volatile int first_waits __attribute__((weak));
+extern volatile int second_waits __attribute__((weak));
+extern volatile int lookups_may_end __attribute__((weak));
+
+static void *look_up_and_connect(void *context) {
+    look_up("waits.test", 0);
+    connect_below(1000, *(address *)context);
+    return NULL;
+}
+
+static void *leave_and_connect(void *context) {
+    if (sigsetjmp(back, 1) == 0) look_up("waits-too.test", 0);
+    connect_below(1000, *(address *)context);
+    return NULL;
+}
+
+/* All threads get a filter while they look up something, and must not call prctl any more. */
+static int filtered(void) {
+    struct filter_step steps[] = {
+        {LOAD, 0, 0, 0 /* the number of the call */},
+        {IF_EQUAL, 0, 1, SYS_prctl},
+        {RETURN, 0, 0, KILL_PROCESS},
+        {RETURN, 0, 0, ALLOW},
+    };
+    struct filter filter = {4, steps};
+    address a = own_address(server("127.0.0.1", 5));
+    pthread_t waits, leaves;
+    signal(SIGALRM, leave);
+    pthread_create(&leaves, NULL, leave_and_connect, &a);
+    pthread_create(&waits, NULL, look_up_and_connect, &a);
+    while (!first_waits || !second_waits) pause_ms(1);
+    check(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0, "prctl");
+    check(syscall(SYS_seccomp, 1, FOR_ALL_THREADS, &filter) == 0, "seccomp");
+    pthread_kill(leaves, SIGALRM);
+    pthread_join(leaves, NULL);
+    lookups_may_end = 1;
+    pthread_join(waits, NULL);
     return 0;
 }
 
@@ -672,6 +738,7 @@ static const struct {
     {"other", other},
     {"names", names},
     {"impatient", impatient},
+    {"filtered", filtered},
     {"forks", forks},
     {"real-names", real_names},
 };

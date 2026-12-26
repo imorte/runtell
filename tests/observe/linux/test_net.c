@@ -302,16 +302,25 @@ static void test_names(void) {
 }
 
 static void test_impatient(void) {
-    expect_scene(NULL, "impatient", NULL,
+    char expected[4096] = "1 listen ok tcp 127.0.0.1:a\n";
+    for (int i = 0; i < 16; i++) {
+        strcat(expected, "1 resolve error slow.test\n1 connect ok tcp 127.0.0.1:a\n");
+    }
+    strcat(expected, "1 resolve ok one.test\n"
+                     "2 start net_actor by 1: net_actor impatient @\n"
+                     "2 resolve error slow.test\n"
+                     "2 exit 0 SIGALRM\n");
+    expect_scene(NULL, "impatient", NULL, expected);
+}
+
+/* The library must be quiet, and still it is known how the lookups have ended. */
+static void test_net_filtered(void) {
+    expect_scene(NULL, "filtered", NULL,
                  "1 listen ok tcp 127.0.0.1:a\n"
-                 "1 resolve error slow.test\n"
+                 "1 resolve error waits-too.test\n"
                  "1 connect ok tcp 127.0.0.1:a\n"
-                 "1 resolve error slow.test\n"
-                 "1 connect ok tcp 127.0.0.1:a\n"
-                 "1 resolve ok one.test\n"
-                 "2 start net_actor by 1: net_actor impatient @\n"
-                 "2 resolve error slow.test\n"
-                 "2 exit 0 SIGALRM\n");
+                 "1 resolve ok waits.test\n"
+                 "1 connect ok tcp 127.0.0.1:a\n");
 }
 
 static void test_net_forks(void) {
@@ -348,6 +357,7 @@ static void test_musl(void) {
     program = "musl/net_actor";
     test_names();
     test_impatient();
+    test_net_filtered();
     test_net_forks();
 }
 
@@ -374,6 +384,7 @@ static const test tests[] = {
     {"other", test_other},
     {"names", test_names},
     {"impatient", test_impatient},
+    {"filtered", test_net_filtered},
     {"forks", test_net_forks},
     {"real-names", test_real_names},
     {"musl", test_musl},

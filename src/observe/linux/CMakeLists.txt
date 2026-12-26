@@ -24,7 +24,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
   target_include_directories(runtell_library PRIVATE ${PROJECT_SOURCE_DIR}/include)
   target_compile_definitions(runtell_library PRIVATE _GNU_SOURCE)
   target_compile_options(runtell_library PRIVATE -Wall -Wextra -Wshadow -Wstrict-prototypes
-    -O2 -ffreestanding -fvisibility=hidden -fno-stack-protector -fasynchronous-unwind-tables)
+    -O2 -ffreestanding -fvisibility=hidden -fno-stack-protector -fasynchronous-unwind-tables
+    -ftls-model=initial-exec)
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     set(flags -fcf-protection=full)
   else()

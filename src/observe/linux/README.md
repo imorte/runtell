@@ -13,7 +13,8 @@ an event. Static programs and direct system calls are seen like all others.
 Two things are no system calls: looking up the name of a host and looking up a variable. For
 them there is a small library, `runtell-observe.so`, which is loaded into dynamic programs.
 It stands in front of `getenv`, `getaddrinfo` and a few others, and reports to the tracer
-with a `prctl` that means nothing to the system.
+with a `prctl` that means nothing to the system. It also stands in front of `longjmp`: some
+programs leave a lookup from a signal handler when it takes too long.
 
 There are four processes:
 
@@ -74,7 +75,8 @@ The network:
 - The name of a socket without a file is `@name`. NULs at its end are left out, others are shown
   as `@`.
 - Netlink, and other sockets that only talk to the system, are not reported.
-- Sockets that `getaddrinfo` and the like use inside are part of the lookup.
+- Sockets that `getaddrinfo` and the like use inside are part of the lookup. A lookup that the
+  program leaves with `longjmp` is an `error`, and what comes after it is reported again.
 
 Variables:
 
@@ -104,7 +106,8 @@ It must fit every program and not be noticed.
   libraries that the loader keeps for debuggers. Asking the loader could wait for ever in a child
   after `fork`, and sanitizers are in front of it.
 - **Programs that restrict themselves** with seccomp could be ended for a call that they do not
-  expect. The tracer sees the filter coming and tells the library to be quiet.
+  expect. The tracer sees the filter coming and tells the library to be quiet, and the library
+  asks right before every report.
 
 ## Processes that outlive the command
 
@@ -131,6 +134,7 @@ These are missing without a gap:
 - Lookups of variables in the same programs, in those with a `getenv` of their own, such as
   bash, and in those that go through all variables.
 - The outcome of a connection if the program closes it without having asked.
+- The addresses of a host if a filter was installed while the program was looking it up.
 - An address that is given to io_uring together with data.
 - If Runtell itself was started under seccomp user notification, as some containers are, the
   calls that are decided there.
@@ -148,6 +152,9 @@ These are missing without a gap:
 - **Datagrams.** Every `sendmsg`, and every `sendto` with an address, stops the program for a few
   microseconds. A program that sends a lot gets slower.
 - **The library** is in `/proc/<pid>/maps`.
+- **Filters for all threads.** If a thread installs a seccomp filter for all of them that ends the
+  program for a `prctl`, and another one is within the few instructions between the question of
+  our library and its report, the program ends.
 - **Signals.** The same ones arrive. But one that the program ignores can interrupt a
   waiting `epoll_wait` or `poll` with `EINTR`, as under `strace`.
 - If the tracer itself is killed, file access in the observed programs fails with

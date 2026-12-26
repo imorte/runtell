@@ -140,7 +140,7 @@ endforeach()
 
 foreach(name tcp ipv6 pending unasked thread-asks thread-leaves other-network own-descriptors
         gives-up interrupted hangs fails threads fast-open datagrams unix not-borrowed
-        not-borrowed-more silent other names impatient forks real-names musl)
+        not-borrowed-more silent other names impatient filtered forks real-names musl)
   add_test(NAME linux-net-${name} COMMAND test_net $<TARGET_FILE:observe> ${actors} ${name})
   set_tests_properties(linux-net-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()

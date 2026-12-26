@@ -80,30 +80,47 @@ static void finish(rt_tracer *t, rt_task *task, rt_result result) {
     rt_task_forget_lookup(task);
 }
 
+/* The library could not say how it ended, but may have written it down. */
+static void finish_silent(rt_tracer *t, rt_task *task, const rt_lookup_state *state) {
+    bool ended = state && state->ended == task->lookup->number;
+    if (ended && state->result == RT_NO_RESULT) rt_task_forget_lookup(task);
+    else finish(t, task, ended && state->result <= RT_RESULT_PENDING ? (rt_result)state->result
+                                                                    : RT_RESULT_ERROR);
+}
+
+static bool read_state(const rt_task *task, rt_lookup_state *state) {
+    return rt_remote_read(task->tid, task->lookup->state, state, sizeof *state);
+}
+
 bool rt_report_is_lookup(rt_tracer *t, rt_task *task) {
     const rt_lookup *l = task->lookup;
-    uint64_t check;
+    rt_lookup_state state;
     if (!l) return false;
-    bool below = task->stack < l->stack;
+    bool below = task->stack < l->stack, known = read_state(task, &state);
     uint64_t distance = below ? l->stack - task->stack : task->stack - l->stack;
-    if (distance > DEEP) return false; /* a signal handler with a stack of its own */
-    if (below && rt_remote_read(task->tid, l->mark, &check, sizeof check) && check == ~l->mark) {
-        return true;
-    }
-    finish(t, task, RT_RESULT_ERROR); /* it was left with longjmp */
+    bool running = known && state.running == l->number;
+    if (running && distance > DEEP) return false; /* a signal handler with a stack of its own */
+    if (running && below) return true;
+    finish_silent(t, task, known ? &state : NULL);
     return false;
+}
+
+void rt_report_end(rt_tracer *t, rt_task *task) {
+    rt_lookup_state state;
+    if (task->lookup) finish_silent(t, task, read_state(task, &state) ? &state : NULL);
 }
 
 static void begin(rt_tracer *t, rt_task *task) {
     char host[PATH_MAX] = "";
-    if (rt_report_is_lookup(t, task)) return; /* one inside the other */
+    rt_report_end(t, task); /* the last one, if nobody has told us */
     if (task->args[3] && !rt_remote_path(task->tid, task->args[3], host)) return;
     rt_lookup *l = calloc(1, sizeof *l);
     if (!l) {
         t->queue.dropped = true;
         return;
     }
-    l->mark = task->args[2];
+    l->state = task->args[2];
+    l->number = task->args[4];
     l->stack = task->stack;
     if (host[0] && !is_address(host)) l->host = strdup(host);
     task->lookup = l;
@@ -135,13 +152,9 @@ static void found(rt_task *task) {
     for (size_t i = 0; i < count; i++) add_address(task->lookup, addresses[i]);
 }
 
-void rt_report_end(rt_tracer *t, rt_task *task) {
-    finish(t, task, RT_RESULT_ERROR);
-}
-
 void rt_report_read(rt_tracer *t, rt_task *task) {
     const uint64_t *args = task->args;
-    bool ours = task->lookup && task->lookup->mark == args[2];
+    bool ours = task->lookup && task->lookup->number == args[2];
     switch (args[1]) {
     case RT_REPORT_ENV:
         read_variable(t, task);
@@ -153,8 +166,7 @@ void rt_report_read(rt_tracer *t, rt_task *task) {
         if (ours) found(task);
         break;
     case RT_REPORT_LOOKUP_END:
-        if (ours && args[3] <= RT_RESULT_PENDING) finish(t, task, (rt_result)args[3]);
-        else if (ours) rt_task_forget_lookup(task);
+        if (ours) finish_silent(t, task, &(rt_lookup_state){.ended = args[2], .result = args[3]});
         break;
     default:
         break;

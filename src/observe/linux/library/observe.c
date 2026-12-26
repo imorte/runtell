@@ -39,6 +39,10 @@ typedef enum hook {
     GETHOSTBYNAME2,
     GETHOSTBYNAME_R,
     GETHOSTBYNAME2_R,
+    LONGJMP,
+    BSD_LONGJMP,
+    SIGLONGJMP,
+    LONGJMP_CHK,
     HOOKS
 } hook;
 
@@ -50,6 +54,10 @@ static rt_symbol originals[HOOKS] = {
     [GETHOSTBYNAME2] = {"gethostbyname2", NULL},
     [GETHOSTBYNAME_R] = {"gethostbyname_r", NULL},
     [GETHOSTBYNAME2_R] = {"gethostbyname2_r", NULL},
+    [LONGJMP] = {"longjmp", NULL},
+    [BSD_LONGJMP] = {"_longjmp", NULL},
+    [SIGLONGJMP] = {"siglongjmp", NULL},
+    [LONGJMP_CHK] = {"__longjmp_chk", NULL},
 };
 static bool originals_known;
 
@@ -70,7 +78,7 @@ static void *find_original(hook which) {
 
 /* ---- Talking to the tracer ---- */
 
-static void report(rt_report what, uint64_t a, uint64_t b, uint64_t c) {
+static void call(rt_report what, uint64_t a, uint64_t b, uint64_t c) {
 #if defined(__x86_64__)
     long result;
     register uint64_t r10 __asm__("r10") = b;
@@ -164,7 +172,15 @@ static bool talks(void) {
         find_note(__environ);
         n = note;
     }
-    return n && !__atomic_load_n(&n->quiet, __ATOMIC_RELAXED);
+    return n && !__atomic_load_n(&n->quiet, __ATOMIC_ACQUIRE);
+}
+
+/*
+ * Asks every time, right before the call: since the last one another thread can have installed
+ * a filter that ends the program for it.
+ */
+static void report(rt_report what, uint64_t a, uint64_t b, uint64_t c) {
+    if (talks()) call(what, a, b, c);
 }
 
 /* ---- Environment variables ---- */
@@ -231,29 +247,35 @@ EXPORT char *secure_getenv(const char *name) {
 #define BATCH 16
 
 typedef struct lookup {
-    rt_lookup_mark mark;
-    bool watched;
+    uint64_t number; /* 0: nobody wants to hear of it */
     unsigned count;
     unsigned char addresses[BATCH][16];
 } lookup;
 
+/* A signal handler can come at any time, and never return. So the order matters. */
+static __thread volatile rt_lookup_state state;
+static __thread uint64_t lookups;
+
 /* Inlined, so that the tracer sees the stack of the function that also calls the original. */
 __attribute__((always_inline)) static inline void begin(lookup *l, const char *name) {
     l->count = 0;
-    l->watched = talks();
-    if (!l->watched) return;
-    __atomic_store_n(&l->mark.check, ~address(&l->mark), __ATOMIC_RELAXED);
-    report(RT_REPORT_LOOKUP, address(&l->mark), address(name), 0);
+    l->number = 0;
+    /* One inside the other. If the last one is not above us on the stack, it was left. */
+    if (state.running && address(l) < state.frame) return;
+    l->number = ++lookups;
+    state.frame = address(l);
+    state.running = l->number;
+    report(RT_REPORT_LOOKUP, address((const void *)&state), address(name), l->number);
 }
 
 static void flush(lookup *l) {
-    if (l->count) report(RT_REPORT_FOUND, address(&l->mark), address(l->addresses), l->count);
+    if (l->count) report(RT_REPORT_FOUND, l->number, address(l->addresses), l->count);
     l->count = 0;
 }
 
 static void add(lookup *l, int family, const void *from) {
     const unsigned char *bytes = from;
-    if (!l->watched || !from || (family != AF_INET && family != AF_INET6)) return;
+    if (!l->number || !from || (family != AF_INET && family != AF_INET6)) return;
     unsigned char *to = l->addresses[l->count];
     unsigned start = family == AF_INET ? 12 : 0;
     for (unsigned i = 0; i < start; i++) to[i] = i < 10 ? 0 : 0xff;
@@ -261,12 +283,40 @@ static void add(lookup *l, int family, const void *from) {
     if (++l->count == BATCH) flush(l);
 }
 
-static void end(lookup *l, unsigned result) {
-    if (!l->watched) return;
-    flush(l);
-    report(RT_REPORT_LOOKUP_END, address(&l->mark), result, 0);
-    __atomic_store_n(&l->mark.check, 0, __ATOMIC_RELAXED);
+static void end_number(uint64_t number, unsigned result) {
+    state.result = result;
+    state.ended = number;
+    state.running = 0;
+    report(RT_REPORT_LOOKUP_END, number, result, 0);
 }
+
+static void end(lookup *l, unsigned result) {
+    if (!l->number || state.running != l->number) return;
+    flush(l);
+    end_number(l->number, result);
+}
+
+/*
+ * Programs that lose patience leave a lookup from a signal handler, and what they do then is
+ * not a part of it. The C library itself does not jump in there, so any jump leaves it.
+ * The original is called last and not from here, as if we had not been there.
+ */
+static void leave_lookup(void) {
+    if (state.running) end_number(state.running, RT_RESULT_ERROR);
+}
+
+#define JUMP(name, which)                                     \
+    EXPORT void name(void *to, int value) {                   \
+        void (*jump)(void *, int) = find_original(which);     \
+        leave_lookup();                                       \
+        if (!jump) __builtin_trap(); /* there is no return */ \
+        jump(to, value);                                      \
+    }
+
+JUMP(longjmp, LONGJMP)
+JUMP(_longjmp, BSD_LONGJMP)
+JUMP(siglongjmp, SIGLONGJMP)
+JUMP(__longjmp_chk, LONGJMP_CHK)
 
 static rt_result to_result(int code) {
     switch (code) {

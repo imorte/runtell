@@ -17,15 +17,15 @@ typedef enum rt_report {
     RT_REPORT_ENV,
 
     /*
-     * rt_lookup_mark, name of the host or 0 if it is none. Until the end all sockets are part of
-     * the lookup.
+     * rt_lookup_state, name of the host or 0 if it is none, number of the lookup. Until the end
+     * all sockets are part of the lookup.
      */
     RT_REPORT_LOOKUP,
 
-    /* rt_lookup_mark, addresses of 16 bytes, how many. IPv4 is written as ::ffff:1.2.3.4. */
+    /* Number, addresses of 16 bytes, how many. IPv4 is written as ::ffff:1.2.3.4. */
     RT_REPORT_FOUND,
 
-    /* rt_lookup_mark, rt_result or RT_NO_RESULT. */
+    /* Number, rt_result or RT_NO_RESULT. */
     RT_REPORT_LOOKUP_END
 } rt_report;
 
@@ -46,11 +46,14 @@ typedef struct rt_library_note {
 #define RT_PAGE 4096 /* the smallest there is */
 
 /*
- * In the frame of a function that looks up a host. It holds its own address, inverted, so that
- * the tracer notices if the function was left with longjmp.
+ * What a thread is looking up. The library has one for each thread, and the tracer reads it: a
+ * lookup can end without a report if the program has forbidden itself such calls by then.
  */
-typedef struct rt_lookup_mark {
-    uint64_t check;
-} rt_lookup_mark;
+typedef struct rt_lookup_state {
+    uint64_t running; /* number of the lookup, counted from 1; 0: none */
+    uint64_t frame;   /* where it is on the stack */
+    uint64_t ended;   /* number of the last one that has ended */
+    uint64_t result;  /* and how: rt_result or RT_NO_RESULT */
+} rt_lookup_state;
 
 #endif

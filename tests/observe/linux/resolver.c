@@ -9,6 +9,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+/* For tests that do something in the middle of a lookup. */
+volatile int first_waits, second_waits, lookups_may_end;
+
 /* As the C library does to sort addresses, and to talk to the name server. */
 static void use_sockets(void) {
     struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(53)};
@@ -56,6 +59,10 @@ int getaddrinfo(const char *node, const char *service, const struct addrinfo *hi
     if (node && strcmp(node, "again.test") == 0) return EAI_AGAIN;
     if (node && strcmp(node, "broken.test") == 0) return EAI_FAIL;
     if (node && strcmp(node, "slow.test") == 0) sleep(10);
+    if (node && strncmp(node, "waits", 5) == 0) {
+        *(strcmp(node, "waits.test") == 0 ? &first_waits : &second_waits) = 1;
+        while (!lookups_may_end) usleep(1000);
+    }
     if (node && strcmp(node, "nested.test") == 0) gethostbyname("localhost");
     *result = new_list(node && strcmp(node, "many.test") == 0 ? 40 : 1);
     return 0;
