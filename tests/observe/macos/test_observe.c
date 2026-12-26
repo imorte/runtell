@@ -496,6 +496,16 @@ static void test_every_call(void) {
     expect_count(1, "1 probe missing all/missing");
 }
 
+/* What the actor could call depends on the system, and on the one it was built for. */
+static void test_newer_calls(void) {
+    RUN(actor, "newer-calls");
+    char *called = read_file(work, "plain.out");
+    if (!*called) skip("this system has none of them");
+    if (strstr(called, "addchdir")) expect_count(1, "2 start 1 dir/inner.sh | ./inner.sh arg");
+    if (strstr(called, "fchflagsat")) expect_count(1, "1 write ok input.txt");
+    free(called);
+}
+
 /* Around our functions, but not around libc. */
 static void test_syscall(void) {
     RUN(actor, "syscall");
@@ -1315,6 +1325,7 @@ static const struct {
     {"copy", test_copy},
     {"existed", test_existed},
     {"every-call", test_every_call},
+    {"newer-calls", test_newer_calls},
     {"syscall", test_syscall},
     {"deep", test_deep},
     {"load", test_load},

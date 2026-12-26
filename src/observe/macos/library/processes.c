@@ -2,7 +2,7 @@
 #include "channel.h"
 #include "library.h"
 
-#include <AvailabilityMacros.h>
+#include <Availability.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <spawn.h>
@@ -134,7 +134,7 @@ static int hook_addfchdir_np(posix_spawn_file_actions_t *actions, int fd) {
 }
 RT_INTERPOSE(hook_addfchdir_np, posix_spawn_file_actions_addfchdir_np);
 
-#if MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
 static int hook_addchdir(posix_spawn_file_actions_t *actions, const char *path) {
     return changes_directory(actions, path, posix_spawn_file_actions_addchdir(actions, path));
 }

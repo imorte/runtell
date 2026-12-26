@@ -1,7 +1,7 @@
 /* Hooks for everything that takes a path. */
 #include "library.h"
 
-#include <AvailabilityMacros.h>
+#include <Availability.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -457,6 +457,10 @@ AT_HOOK(RT_FILE_WRITE, fchownat, (int dir, const char *path, uid_t uid, gid_t gi
         (dir, path, uid, gid, flag));
 PATH_HOOK(RT_FILE_WRITE, chflags, (const char *path, __uint32_t flags), (path, flags));
 QUIET_HOOK(RT_FILE_WRITE, lchflags, (const char *path, __uint32_t flags), (path, flags));
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+AT_HOOK(RT_FILE_WRITE, fchflagsat, (int dir, const char *path, __uint32_t flags, int flag),
+        (dir, path, flags, flag));
+#endif
 PATH_HOOK(RT_FILE_WRITE, utimes, (const char *path, const struct timeval *times), (path, times));
 QUIET_HOOK(RT_FILE_WRITE, lutimes, (const char *path, const struct timeval *times),
            (path, times));
@@ -494,7 +498,7 @@ NEW_HOOK(linkat, dir, (int from_dir, const char *from, int dir, const char *path
 NEW_HOOK(mkfifo, AT_FDCWD, (const char *path, mode_t mode), (path, mode));
 NEW_HOOK(mkfifox_np, AT_FDCWD, (const char *path, filesec_t security), (path, security));
 NEW_HOOK(mknod, AT_FDCWD, (const char *path, mode_t mode, dev_t device), (path, mode, device));
-#if MAC_OS_X_VERSION_MAX_ALLOWED >= 130000
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 130000
 NEW_HOOK(mkfifoat, dir, (int dir, const char *path, mode_t mode), (dir, path, mode));
 NEW_HOOK(mknodat, dir, (int dir, const char *path, mode_t mode, dev_t device),
          (dir, path, mode, device));

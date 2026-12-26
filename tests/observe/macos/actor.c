@@ -2,6 +2,7 @@
  * Does known things in the current directory. Prints what every call returned, so
  * that a run under Runtell can be compared with one without.
  */
+#include <Availability.h>
 #include <copyfile.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -377,6 +378,29 @@ static int do_spawn(void) {
     return 0;
 }
 
+/* Functions that older systems do not have. Says which ones it has called. */
+static int do_newer_calls(void) {
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+    if (__builtin_available(macOS 26.0, *)) {
+        char *script[] = {"./inner.sh", "arg", NULL};
+        posix_spawn_file_actions_t actions;
+        printf("addchdir\n");
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_addchdir(&actions, "dir");
+        fflush(stdout);
+        spawn("./inner.sh", script, environ, &actions);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+#endif
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+    if (__builtin_available(macOS 27.0, *)) {
+        printf("fchflagsat\n");
+        TRY(fchflagsat(AT_FDCWD, "input.txt", 0, 0));
+    }
+#endif
+    return 0;
+}
+
 /* A program that ends before anything in it has run, our library included. */
 static int do_never_ran(void) {
     char *plain[] = {"actor", "touch", "one", NULL};
@@ -735,6 +759,7 @@ int main(int argc, char **argv) {
     if (strcmp(what, "every-call") == 0) return do_every_call();
     if (strcmp(what, "load") == 0) return do_load(argv[2]);
     if (strcmp(what, "spawn") == 0) return do_spawn();
+    if (strcmp(what, "newer-calls") == 0) return do_newer_calls();
     if (strcmp(what, "never-ran") == 0) return do_never_ran();
     if (strcmp(what, "exec") == 0) return do_exec();
     if (strcmp(what, "fork") == 0) return do_fork();
