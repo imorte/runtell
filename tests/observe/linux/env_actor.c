@@ -16,6 +16,9 @@
 #include <unistd.h>
 
 #include <elf.h>
+#ifdef __GLIBC__
+#include <gnu/libc-version.h>
+#endif
 
 /* musl comes without the headers of the system. */
 struct filter_step {
@@ -84,6 +87,52 @@ static int threads(void) {
     pthread_t thread[8];
     for (int i = 0; i < 8; i++) pthread_create(&thread[i], NULL, asks_often, NULL);
     for (int i = 0; i < 8; i++) pthread_join(thread[i], NULL);
+    return 0;
+}
+
+/* For own_getenv.c. */
+static int own(void) {
+    check(is("TEST_OWN", "own") && is("TEST_SET", "hidden value"), "getenv");
+    const char *found = secure_getenv("TEST_OWN");
+    check(found && strcmp(found, "secure") == 0, "secure_getenv");
+    return 0;
+}
+
+#define CHANGING 200
+static char changing[CHANGING][16];
+static volatile long now;
+static volatile int enough;
+
+static void *change(void *context) {
+    while (!enough) {
+        long next = now + 1;
+        now = next;
+        unsetenv(changing[next % CHANGING]);
+        setenv(changing[next % CHANGING], "x", 1);
+    }
+    return context;
+}
+
+/* A variable that nobody touches is always there, even while others come and go. */
+static int races(void) {
+    pthread_t thread;
+#ifdef __GLIBC__
+    if (strverscmp(gnu_get_libc_version(), "2.41") < 0) return 77;
+#else
+    return 77;
+#endif
+    for (int i = 0; i < CHANGING; i++) {
+        snprintf(changing[i], sizeof changing[i], "TEST_%d", i);
+        setenv(changing[i], "x", 1);
+    }
+    pthread_create(&thread, NULL, change, NULL);
+    for (int i = 0; i < 1000000; i++) {
+        long before = now;
+        const char *found = getenv(changing[(before + CHANGING / 2) % CHANGING]);
+        check(found || now - before > CHANGING / 4, "a variable is missing");
+    }
+    enough = 1;
+    pthread_join(thread, NULL);
     return 0;
 }
 
@@ -271,6 +320,8 @@ static const struct {
     {"asks", asks},
     {"threads", threads},
     {"many", many},
+    {"own", own},
+    {"races", races},
     {"forks", forks},
     {"nothing", nothing},
     {"levels", levels},

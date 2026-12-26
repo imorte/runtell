@@ -88,6 +88,10 @@ static void test_env_threads(void) {
         count_lines("\n") != 4) {
         fail("got:\n%s", out);
     }
+    run(use_variables, COMMAND(actor, "races", scene));
+    show();
+    if (record.code == 77) printf("cannot be tested here: getenv while variables change\n");
+    else expect_code(0, 0);
 }
 
 static void test_many_names(void) {
@@ -99,6 +103,14 @@ static void test_many_names(void) {
         char line[64];
         snprintf(line, sizeof line, "1 env TEST_%d unset\n", i);
         if (count_lines(line) > 1) fail("%s is there twice", line);
+    }
+}
+
+static void test_own_getenv(void) {
+    use_actor("own_actor");
+    run_scene(usual, "own", NULL);
+    if (count_lines("1 env TEST_OWN=\n") != 1 || count_lines("1 env TEST_SET=\n") != 1) {
+        fail("got:\n%s", out);
     }
 }
 
@@ -450,6 +462,7 @@ static const test tests[] = {
     {"asks", test_asks},
     {"threads", test_env_threads},
     {"many-names", test_many_names},
+    {"own-getenv", test_own_getenv},
     {"forks", test_asking_forks},
     {"levels", test_levels},
     {"levels-static", test_static_levels},

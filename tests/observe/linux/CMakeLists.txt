@@ -64,25 +64,39 @@ endforeach()
 
 find_program(RUNTELL_MUSL_GCC musl-gcc)
 mark_as_advanced(RUNTELL_MUSL_GCC)
-function(add_musl_actor name source)
+function(add_musl_actor file source)
   if(NOT RUNTELL_MUSL_GCC)
     return()
   endif()
-  add_custom_command(OUTPUT ${actors}/${name}
-    COMMAND ${RUNTELL_MUSL_GCC} -D_GNU_SOURCE -o ${actors}/${name}
-            ${CMAKE_CURRENT_SOURCE_DIR}/${source}
-    DEPENDS ${source} VERBATIM)
-  add_custom_target(${name} ALL DEPENDS ${actors}/${name})
+  string(MAKE_C_IDENTIFIER ${file} name)
+  get_filename_component(directory ${actors}/${file} DIRECTORY)
+  set(files ${ARGN})
+  list(FILTER files EXCLUDE REGEX "^-")
+  add_custom_command(OUTPUT ${actors}/${file}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${directory}
+    COMMAND ${RUNTELL_MUSL_GCC} -D_GNU_SOURCE -o ${actors}/${file}
+            ${CMAKE_CURRENT_SOURCE_DIR}/${source} ${ARGN}
+    DEPENDS ${source} ${files} VERBATIM)
+  add_custom_target(${name} ALL DEPENDS ${actors}/${file})
 endfunction()
 add_musl_actor(net_actor_musl net_actor.c)
+add_musl_actor(musl/resolver.so resolver.c -shared -fPIC)
+add_musl_actor(musl/net_actor net_actor.c ${actors}/musl/resolver.so)
 
 add_executable(env_actor env_actor.c)
-add_library(early SHARED early.c)
-target_compile_definitions(early PRIVATE _GNU_SOURCE)
-set_target_properties(early PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${actors})
-add_executable(early_actor env_actor.c)
-target_link_libraries(early_actor PRIVATE -Wl,--no-as-needed early)
-set(environment_actors env_actor early_actor)
+set(environment_actors env_actor)
+foreach(library early own_getenv)
+  add_library(${library} SHARED ${library}.c)
+  target_compile_definitions(${library} PRIVATE _GNU_SOURCE)
+  set_target_properties(${library} PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${actors})
+endforeach()
+function(add_env_actor name)
+  add_executable(${name} env_actor.c)
+  target_link_libraries(${name} PRIVATE -Wl,--no-as-needed ${ARGN})
+  set(environment_actors ${environment_actors} ${name} PARENT_SCOPE)
+endfunction()
+add_env_actor(early_actor early)
+add_env_actor(own_actor own_getenv)
 if(RUNTELL_CAN_LINK_STATIC)
   add_executable(env_actor_static env_actor.c)
   target_link_options(env_actor_static PRIVATE -static)
@@ -126,13 +140,13 @@ endforeach()
 
 foreach(name tcp ipv6 pending unasked thread-asks thread-leaves other-network own-descriptors
         gives-up interrupted hangs fails threads fast-open datagrams unix not-borrowed
-        not-borrowed-more silent other names impatient real-names musl)
+        not-borrowed-more silent other names impatient forks real-names musl)
   add_test(NAME linux-net-${name} COMMAND test_net $<TARGET_FILE:observe> ${actors} ${name})
   set_tests_properties(linux-net-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()
 
-foreach(name asks threads many-names forks levels levels-static scripts secret clean same early
-        filters restricted sanitizer musl private mounts odd-directory)
+foreach(name asks threads many-names own-getenv forks levels levels-static scripts secret
+        clean same early filters restricted sanitizer musl private mounts odd-directory)
   add_test(NAME linux-env-${name} COMMAND test_env $<TARGET_FILE:observe> ${actors} ${name})
   set_tests_properties(linux-env-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()

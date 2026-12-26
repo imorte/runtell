@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <link.h>
 #include <netdb.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -591,6 +592,38 @@ static int impatient(void) {
     return 0;
 }
 
+static volatile int loader_busy, loader_may_go_on;
+
+static int keep_loader_busy(struct dl_phdr_info *info, size_t size, void *context) {
+    (void)info, (void)size, (void)context;
+    loader_busy = 1;
+    while (!loader_may_go_on) pause_ms(1);
+    return 1;
+}
+
+static void *use_loader(void *context) {
+    dl_iterate_phdr(keep_loader_busy, NULL);
+    return context;
+}
+
+/* Another thread has the lock of the loader, and in the child nobody will give it back. */
+static int forks(void) {
+    pthread_t thread;
+    int status;
+    pthread_create(&thread, NULL, use_loader, NULL);
+    while (!loader_busy) pause_ms(1);
+    pid_t child = fork();
+    if (child == 0) {
+        alarm(5);
+        look_up("one.test", 0);
+        _exit(0);
+    }
+    check(waitpid(child, &status, 0) == child && status == 0, "a lookup in the child");
+    loader_may_go_on = 1;
+    pthread_join(thread, NULL);
+    return 0;
+}
+
 /* The real functions of the C library. */
 static int real_names(void) {
     struct hostent host, *found;
@@ -605,6 +638,11 @@ static int real_names(void) {
           "gethostbyname_r");
     check(gethostbyname2_r("localhost", AF_INET, &host, large, sizeof large, &found, &error) == 0 &&
               found, "gethostbyname2_r");
+    /* Works without a place for the error, with glibc only for an address. */
+    check(gethostbyname_r("127.0.0.1", &host, large, sizeof large, &found, NULL) == 0 && found,
+          "gethostbyname_r without an error");
+    check(gethostbyname2_r("127.0.0.1", AF_INET, &host, large, sizeof large, &found, NULL) == 0 &&
+              found, "gethostbyname2_r without an error");
     struct addrinfo numeric = {.ai_flags = AI_NUMERICHOST}, *list;
     check(getaddrinfo("localhost", NULL, &numeric, &list) == EAI_NONAME, "numeric");
     return 0;
@@ -634,6 +672,7 @@ static const struct {
     {"other", other},
     {"names", names},
     {"impatient", impatient},
+    {"forks", forks},
     {"real-names", real_names},
 };
 

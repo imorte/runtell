@@ -17,11 +17,14 @@
 #define SYS_pidfd_getfd 438
 #endif
 
+/* Some tests are made with two C libraries. */
+static const char *program = "net_actor";
+
 /* Runs a scene and expects these events between start and end. */
 static void expect_scene(preparation prepare, const char *name, const char *more,
                          const char *expected) {
     static char all[1 << 16];
-    use_actor("net_actor");
+    use_actor(program);
     int code = run(prepare, COMMAND(actor, name, scene, more));
     if (code != 0) fail("observe returned %d", code);
     show();
@@ -311,9 +314,16 @@ static void test_impatient(void) {
                  "2 exit 0 SIGALRM\n");
 }
 
+static void test_net_forks(void) {
+    expect_scene(NULL, "forks", NULL,
+                 "2 start net_actor by 1: net_actor forks @\n"
+                 "2 resolve ok one.test\n"
+                 "2 exit 0\n");
+}
+
 /* The functions of the C library itself, in a program without another resolver. */
-static void expect_real_names(const char *program) {
-    use_actor(program);
+static void expect_real_names(const char *name) {
+    use_actor(name);
     if (access(actor, X_OK) != 0) skip("no musl-gcc");
     run(NULL, COMMAND(actor, "real-names", scene));
     show();
@@ -335,6 +345,10 @@ static void test_real_names(void) {
 
 static void test_musl(void) {
     expect_real_names("net_actor_musl");
+    program = "musl/net_actor";
+    test_names();
+    test_impatient();
+    test_net_forks();
 }
 
 static const test tests[] = {
@@ -360,6 +374,7 @@ static const test tests[] = {
     {"other", test_other},
     {"names", test_names},
     {"impatient", test_impatient},
+    {"forks", test_net_forks},
     {"real-names", test_real_names},
     {"musl", test_musl},
     {NULL, NULL},

@@ -99,8 +99,10 @@ It must fit every program and not be noticed.
   Landlock. The same goes for a directory with a space, a colon or a dollar sign in its path.
 - **If the file is missing,** Runtell is not installed completely. It says so and does not run the
   command.
-- **What it needs.** Nothing: no C library, no lock, no memory but its own. The same file works
-  with glibc and musl.
+- **What it needs.** No C library and no memory but its own. The same file works with glibc and
+  musl. It finds the functions that it stands in front of when the program starts, in the list of
+  libraries that the loader keeps for debuggers. Asking the loader could wait for ever in a child
+  after `fork`, and sanitizers are in front of it.
 - **Programs that restrict themselves** with seccomp could be ended for a call that they do not
   expect. The tracer sees the filter coming and tells the library to be quiet.
 

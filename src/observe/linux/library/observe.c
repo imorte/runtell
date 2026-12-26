@@ -4,7 +4,8 @@
  * ../stack.c.
  *
  * It must fit every program, whatever its C library, and it must not be noticed. So it needs
- * no other library, takes no lock, uses no memory but its own and does not touch errno.
+ * no other library, takes no lock once the program runs, uses no memory but its own and does
+ * not touch errno.
  */
 #include "report.h"
 #include "symbols.h"
@@ -28,9 +29,48 @@
 extern char **__environ __attribute__((weak));
 extern int *__h_errno_location(void) __attribute__((weak));
 
+/* ---- What we stand in front of ---- */
+
+typedef enum hook {
+    GETENV,
+    SECURE_GETENV,
+    GETADDRINFO,
+    GETHOSTBYNAME,
+    GETHOSTBYNAME2,
+    GETHOSTBYNAME_R,
+    GETHOSTBYNAME2_R,
+    HOOKS
+} hook;
+
+static rt_symbol originals[HOOKS] = {
+    [GETENV] = {"getenv", NULL},
+    [SECURE_GETENV] = {"secure_getenv", NULL},
+    [GETADDRINFO] = {"getaddrinfo", NULL},
+    [GETHOSTBYNAME] = {"gethostbyname", NULL},
+    [GETHOSTBYNAME2] = {"gethostbyname2", NULL},
+    [GETHOSTBYNAME_R] = {"gethostbyname_r", NULL},
+    [GETHOSTBYNAME2_R] = {"gethostbyname2_r", NULL},
+};
+static bool originals_known;
+
+/*
+ * All of them are found at once, before the program has threads. Later another one could be
+ * loading a library, and a lock against that would never be given back after fork.
+ */
+static void find_originals(void) {
+    if (__atomic_load_n(&originals_known, __ATOMIC_ACQUIRE)) return;
+    if (!rt_find_symbols(originals, HOOKS)) return;
+    __atomic_store_n(&originals_known, true, __ATOMIC_RELEASE);
+}
+
+static void *find_original(hook which) {
+    find_originals(); /* libraries that start before us can already call us */
+    return __atomic_load_n(&originals[which].function, __ATOMIC_RELAXED);
+}
+
 /* ---- Talking to the tracer ---- */
 
-static long report(rt_report what, uint64_t a, uint64_t b, uint64_t c) {
+static void report(rt_report what, uint64_t a, uint64_t b, uint64_t c) {
 #if defined(__x86_64__)
     long result;
     register uint64_t r10 __asm__("r10") = b;
@@ -40,7 +80,7 @@ static long report(rt_report what, uint64_t a, uint64_t b, uint64_t c) {
                      : "a"((long)SYS_prctl), "D"((uint64_t)RT_REPORT), "S"((uint64_t)what),
                        "d"(a), "r"(r10), "r"(r8)
                      : "rcx", "r11", "memory");
-    return result;
+    (void)result;
 #else
     register uint64_t x8 __asm__("x8") = SYS_prctl;
     register uint64_t x0 __asm__("x0") = RT_REPORT;
@@ -52,7 +92,6 @@ static long report(rt_report what, uint64_t a, uint64_t b, uint64_t c) {
                      : "+r"(x0)
                      : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4)
                      : "memory", "cc");
-    return (long)x0;
 #endif
 }
 
@@ -115,6 +154,7 @@ static void find_note(char **variables) {
 __attribute__((constructor)) static void start(int argc, char **argv, char **variables) {
     (void)argc;
     (void)argv;
+    find_originals();
     if (!note) find_note(&__environ && __environ ? __environ : variables);
 }
 
@@ -151,35 +191,39 @@ static bool is_news(uint64_t key) {
     return false;
 }
 
-static char *find_variable(const char *name, size_t length) {
+/* Only for a C library without the function. */
+static char *find_variable(const char *name) {
     char **entry = &__environ ? __atomic_load_n(&__environ, __ATOMIC_ACQUIRE) : NULL;
     for (char *e; entry && (e = __atomic_load_n(entry, __ATOMIC_ACQUIRE)); entry++) {
         size_t i = 0;
-        while (i < length && e[i] == name[i]) i++;
-        if (i == length && e[i] == '=') return e + length + 1;
+        while (name[i] && e[i] == name[i]) i++;
+        if (i && !name[i] && e[i] == '=') return e + i + 1;
     }
     return NULL;
 }
 
-EXPORT char *getenv(const char *name) {
+static char *look_up(hook which, const char *name) {
+    char *(*function)(const char *) = find_original(which);
+    char *value = function ? function(name) : find_variable(name);
     uint64_t key = 0xcbf29ce484222325u; /* FNV-1a */
     size_t length = 0;
-    for (; name[length]; length++) key = (key ^ (unsigned char)name[length]) * 0x100000001b3u;
-    if (!length) return NULL;
-    char *value = find_variable(name, length);
     if (!talks()) return value;
+    for (; name[length]; length++) key = (key ^ (unsigned char)name[length]) * 0x100000001b3u;
     key = (key ^ (value ? 1 : 2)) * 0x100000001b3u;
     key ^= key >> 32;
-    if (is_news(key)) {
+    if (length && is_news(key)) {
         bool harmless = rt_env_value_is_harmless(name, length);
         report(RT_REPORT_ENV, address(name), value != NULL, harmless ? address(value) : 0);
     }
     return value;
 }
 
-/* The library is never loaded into programs where this would be different. */
+EXPORT char *getenv(const char *name) {
+    return look_up(GETENV, name);
+}
+
 EXPORT char *secure_getenv(const char *name) {
-    return getenv(name);
+    return look_up(SECURE_GETENV, name);
 }
 
 /* ---- Host names ---- */
@@ -242,9 +286,8 @@ static rt_result to_result(int code) {
 EXPORT int getaddrinfo(const char *restrict node, const char *restrict service,
                        const struct addrinfo *restrict hints,
                        struct addrinfo **restrict result) {
-    static void *known;
     int (*original)(const char *, const char *, const struct addrinfo *, struct addrinfo **) =
-        rt_next_symbol(&known, "getaddrinfo");
+        find_original(GETADDRINFO);
     lookup l;
     if (!original) return EAI_FAIL;
     begin(&l, hints && hints->ai_flags & AI_NUMERICHOST ? NULL : node);
@@ -260,8 +303,9 @@ EXPORT int getaddrinfo(const char *restrict node, const char *restrict service,
     return code;
 }
 
-/* What the older functions have in common. `error` counts only without a host. */
-static void end_with_host(lookup *l, const struct hostent *host, int error) {
+/* What the older functions have in common. `error` is read only without a host, or NULL. */
+static void end_with_host(lookup *l, const struct hostent *host, const int *from) {
+    int error = host || !from ? NO_RECOVERY : *from;
     if (host) {
         for (char **a = host->h_addr_list; a && *a; a++) add(l, host->h_addrtype, *a);
         end(l, RT_RESULT_OK);
@@ -272,58 +316,54 @@ static void end_with_host(lookup *l, const struct hostent *host, int error) {
     }
 }
 
-static int last_error(void) {
-    return __h_errno_location ? *__h_errno_location() : NO_RECOVERY;
+static const int *last_error(void) {
+    return __h_errno_location ? __h_errno_location() : NULL;
 }
 
 EXPORT struct hostent *gethostbyname(const char *name) {
-    static void *known;
-    struct hostent *(*original)(const char *) = rt_next_symbol(&known, "gethostbyname");
+    struct hostent *(*original)(const char *) = find_original(GETHOSTBYNAME);
     lookup l;
     if (!original) return NULL;
     begin(&l, name);
     struct hostent *host = original(name);
-    end_with_host(&l, host, host ? 0 : last_error());
+    end_with_host(&l, host, last_error());
     return host;
 }
 
 EXPORT struct hostent *gethostbyname2(const char *name, int family) {
-    static void *known;
-    struct hostent *(*original)(const char *, int) = rt_next_symbol(&known, "gethostbyname2");
+    struct hostent *(*original)(const char *, int) = find_original(GETHOSTBYNAME2);
     lookup l;
     if (!original) return NULL;
     begin(&l, name);
     struct hostent *host = original(name, family);
-    end_with_host(&l, host, host ? 0 : last_error());
+    end_with_host(&l, host, last_error());
     return host;
 }
 
 EXPORT int gethostbyname_r(const char *restrict name, struct hostent *restrict host,
                            char *restrict buffer, size_t size, struct hostent **restrict result,
                            int *restrict error) {
-    static void *known;
     int (*original)(const char *, struct hostent *, char *, size_t, struct hostent **, int *) =
-        rt_next_symbol(&known, "gethostbyname_r");
+        find_original(GETHOSTBYNAME_R);
     lookup l;
     if (!original) return ENOSYS;
     begin(&l, name);
     int code = original(name, host, buffer, size, result, error);
     if (code == ERANGE) end(&l, RT_NO_RESULT);
-    else end_with_host(&l, code ? NULL : *result, *error);
+    else end_with_host(&l, code ? NULL : *result, error);
     return code;
 }
 
 EXPORT int gethostbyname2_r(const char *restrict name, int family, struct hostent *restrict host,
                             char *restrict buffer, size_t size, struct hostent **restrict result,
                             int *restrict error) {
-    static void *known;
     int (*original)(const char *, int, struct hostent *, char *, size_t, struct hostent **,
-                    int *) = rt_next_symbol(&known, "gethostbyname2_r");
+                    int *) = find_original(GETHOSTBYNAME2_R);
     lookup l;
     if (!original) return ENOSYS;
     begin(&l, name);
     int code = original(name, family, host, buffer, size, result, error);
     if (code == ERANGE) end(&l, RT_NO_RESULT);
-    else end_with_host(&l, code ? NULL : *result, *error);
+    else end_with_host(&l, code ? NULL : *result, error);
     return code;
 }
