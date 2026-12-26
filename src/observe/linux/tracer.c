@@ -28,7 +28,7 @@
 
 #define OPTIONS                                                                                 \
     (PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK | PTRACE_O_TRACECLONE |  \
-     PTRACE_O_TRACEEXEC | PTRACE_O_TRACESECCOMP)
+     PTRACE_O_TRACEEXEC | PTRACE_O_TRACESECCOMP | PTRACE_O_TRACEEXIT)
 
 /* A thread that ended before its parent has told us about it. */
 typedef struct gone {
@@ -64,6 +64,24 @@ static long trace(long request, pid_t tid, unsigned long address, void *data) {
 /* If the thread has been killed in the meantime this fails, and its end is next. */
 static void resume(pid_t tid, long request, int signal) {
     trace(request, tid, 0, (void *)(long)signal);
+}
+
+/*
+ * A stopped thread can still be killed. Then it goes on by itself and stops once more, at
+ * its end. We hear of that separately, so until then it must be left alone: what we would
+ * learn is about the wrong stop, and resuming it would skip the right one.
+ */
+static bool is_still_at(pid_t tid, int status) {
+    siginfo_t info;
+    return trace(PTRACE_GETSIGINFO, tid, 0, &info) == 0 && info.si_code == status >> 8;
+}
+
+/* What the stop is about: a new thread, or a former number. False if it was killed. */
+static bool get_message(pid_t tid, int status, pid_t *message) {
+    unsigned long value;
+    if (trace(PTRACE_GETEVENTMSG, tid, 0, &value) != 0) return false;
+    *message = (pid_t)value;
+    return is_still_at(tid, status); /* asked last, or it could have been killed in between */
 }
 
 /* ---- Timer ---- */
@@ -253,8 +271,9 @@ static void born(session *s, const rt_task *parent, pid_t tid) {
 static void ended(session *s, pid_t tid, int status) {
     rt_tracer *t = &s->t;
     /* If this is all we ever hear of it, its parent may still keep it as a zombie. */
-    const rt_task *task = find_task(s, tid);
+    rt_task *task = find_task(s, tid);
     rt_process *process = rt_tasks_process(&t->tasks, tid);
+    if (task) rt_follow_lost(t, task);
     if (!task || task->early) add_gone(s, tid, status, task != NULL);
     rt_tasks_remove(&t->tasks, tid);
     if (!process) return;
@@ -290,21 +309,52 @@ static bool get_call(pid_t tid, struct ptrace_syscall_info *info) {
     return trace(PTRACE_GET_SYSCALL_INFO, tid, sizeof *info, info) > 0;
 }
 
+/*
+ * A thread that is killed inside a call, or because another one ends the process, does not
+ * stop when the call is done. But it stops at its own end, and what the call returned is
+ * still there. False if we cannot know.
+ */
+static bool get_last_result(pid_t tid, const rt_task *task, int64_t *result) {
+    struct user_regs_struct regs;
+    struct iovec area = {&regs, sizeof regs};
+    if (trace(PTRACE_GETREGSET, tid, NT_PRSTATUS, &area) != 0) return false;
+#if defined(__x86_64__)
+    (void)task;
+    *result = (int64_t)regs.rax; /* -ENOSYS until the call has been made */
+#else
+    /* Until the call has been made this is the first argument. */
+    *result = regs.regs[0] == task->first ? -ENOSYS : (int64_t)regs.regs[0];
+    if (regs.regs[0] == 0 && task->first == 0) return false;
+#endif
+    return true;
+}
+
+static void dying(session *s, pid_t tid) {
+    /* One that was killed right at its start is heard of for the first and last time. */
+    rt_task *task = s->quiet ? NULL : find_task(s, tid);
+    int64_t result;
+    if (task && task->call && get_last_result(tid, task, &result)) {
+        rt_follow_leave(&s->t, task, result);
+    }
+}
+
 /* The program is about to make one of our calls. */
-static void enter(session *s, pid_t tid) {
+static void enter(session *s, pid_t tid, int status) {
     struct ptrace_syscall_info info;
     long how = PTRACE_CONT;
-    if (get_call(tid, &info) && info.op == PTRACE_SYSCALL_INFO_SECCOMP) {
-        const rt_call *call = rt_call_by_id(info.seccomp.ret_data);
-        rt_task *task = s->quiet ? NULL : find_task(s, tid);
-        if (call && call->kind == RT_CALL_CLONE) {
-            if (info.seccomp.args[0] & CLONE_UNTRACED) clear_untraced(tid);
-            if (task && info.seccomp.args[0] & CLONE_NEWNS) task->process->own_view = true;
-        } else if (call && task) {
-            uint64_t args[6];
-            for (size_t i = 0; i < 6; i++) args[i] = info.seccomp.args[i];
-            if (rt_follow_enter(&s->t, task, call, args)) how = PTRACE_SYSCALL;
-        }
+    if (!get_call(tid, &info) || info.op != PTRACE_SYSCALL_INFO_SECCOMP) return; /* killed */
+    const rt_call *call = rt_call_by_id(info.seccomp.ret_data);
+    rt_task *task = s->quiet ? NULL : find_task(s, tid);
+    if (call && call->kind == RT_CALL_CLONE) {
+        if (info.seccomp.args[0] & CLONE_UNTRACED) clear_untraced(tid);
+        if (task && info.seccomp.args[0] & CLONE_NEWNS) task->process->own_view = true;
+    } else if (call && task) {
+        uint64_t args[6];
+        for (size_t i = 0; i < 6; i++) args[i] = info.seccomp.args[i];
+        if (rt_follow_enter(&s->t, task, call, args)) how = PTRACE_SYSCALL;
+        /* If it has been killed by now, the call will not be made. */
+        if (how == PTRACE_CONT || !is_still_at(tid, status)) rt_task_forget_call(task);
+        task->first = args[0];
     }
     resume(tid, how, 0);
 }
@@ -312,27 +362,27 @@ static void enter(session *s, pid_t tid) {
 static void leave(session *s, pid_t tid) {
     struct ptrace_syscall_info info;
     rt_task *task = s->quiet ? NULL : rt_tasks_find(&s->t.tasks, tid);
-    if (task && get_call(tid, &info) && info.op == PTRACE_SYSCALL_INFO_EXIT) {
+    if (task) {
+        if (!get_call(tid, &info) || info.op != PTRACE_SYSCALL_INFO_EXIT) return; /* killed */
         rt_follow_leave(&s->t, task, info.exit.rval);
     }
     resume(tid, PTRACE_CONT, 0);
 }
 
-static void executed(session *s, pid_t tid) {
+static void executed(session *s, pid_t tid, int status) {
     rt_tasks *tasks = &s->t.tasks;
     struct ptrace_syscall_info info;
-    unsigned long former = 0;
+    pid_t former;
     rt_task *task = find_task(s, tid);
     if (!task) return;
     /* Another thread than the first one did it and has taken over its number. */
-    trace(PTRACE_GETEVENTMSG, tid, 0, &former);
-    if (former && (pid_t)former != tid) {
-        rt_task *caller = rt_tasks_find(tasks, (pid_t)former);
+    if (get_message(tid, status, &former) && former != tid) {
+        rt_task *caller = rt_tasks_find(tasks, former);
         if (caller && caller->process == task->process) {
             rt_task_forget_call(task);
             task->path = caller->path;
             caller->path = NULL;
-            rt_tasks_remove(tasks, (pid_t)former);
+            rt_tasks_remove(tasks, former);
         }
     }
     bool foreign = get_call(tid, &info) && info.arch != RT_NATIVE_ARCH;
@@ -369,7 +419,7 @@ static bool is_stop_signal(int signal) {
 
 static void stopped(session *s, pid_t tid, int status) {
     int signal = WSTOPSIG(status);
-    unsigned long message = 0;
+    pid_t child;
     switch (status >> 16) {
     case 0:
         if (signal == (SIGTRAP | 0x80)) {
@@ -379,17 +429,18 @@ static void stopped(session *s, pid_t tid, int status) {
         resume(tid, PTRACE_CONT, signal);
         return;
     case PTRACE_EVENT_SECCOMP:
-        enter(s, tid);
+        enter(s, tid, status);
         return;
     case PTRACE_EVENT_FORK:
     case PTRACE_EVENT_VFORK:
     case PTRACE_EVENT_CLONE:
-        if (!s->quiet && trace(PTRACE_GETEVENTMSG, tid, 0, &message) == 0) {
-            born(s, find_task(s, tid), (pid_t)message);
-        }
+        if (!s->quiet && get_message(tid, status, &child)) born(s, find_task(s, tid), child);
         break;
     case PTRACE_EVENT_EXEC:
-        if (!s->quiet) executed(s, tid);
+        if (!s->quiet) executed(s, tid, status);
+        break;
+    case PTRACE_EVENT_EXIT:
+        dying(s, tid);
         break;
     case PTRACE_EVENT_STOP:
         if (s->link >= 0) { /* the first stop of the command, see attach */

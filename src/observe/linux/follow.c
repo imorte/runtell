@@ -426,6 +426,30 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
     rt_task_forget_call(task);
 }
 
+/* True for calls that can leave something different on the disk. */
+static bool may_write(const rt_call *call, uint64_t flags) {
+    switch (call->kind) {
+    case RT_CALL_OPEN:
+    case RT_CALL_OPENAT2:
+    case RT_CALL_CREAT:
+    case RT_CALL_OPEN_HANDLE:
+        return !(flags & O_PATH) && (flags & (O_ACCMODE | O_CREAT | O_TRUNC)) != O_RDONLY;
+    case RT_CALL_WRITE:
+    case RT_CALL_LINK:
+    case RT_CALL_MKDIR:
+    case RT_CALL_DELETE:
+    case RT_CALL_RENAME:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void rt_follow_lost(rt_tracer *t, rt_task *task) {
+    if (!task->call || !may_write(task->call, task->flags)) return;
+    gap(t, task->process, RT_GAP_DROPPED, RT_LOST_FILES);
+}
+
 /* ---- Processes ---- */
 
 /* The arguments as the program sees them, after #! has been resolved. */

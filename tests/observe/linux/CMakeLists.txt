@@ -51,11 +51,10 @@ set_target_properties(plugin PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${act
 add_executable(test_observer test_observer.c)
 target_link_libraries(test_observer PRIVATE runtell_core)
 
-foreach(name files static descriptors addresses deep own-root denied library interrupted
-        no-descriptors raw raw-32 forks ignores-children executes signaled threads many untraced
-        leaves-behind killed-observer starting signals blocked-signal group-signals alarm
-        stopping low-memory terminal traces ring forbidden nested other-user unreadable
-        privileges)
+foreach(name files static descriptors addresses deep own-root denied library interrupted no-descriptors raw raw-32 forks ignores-children
+        executes signaled ends-busy threads many untraced leaves-behind killed-observer starting
+        signals blocked-signal group-signals alarm stopping low-memory terminal
+        traces ring forbidden nested other-user unreadable privileges)
   add_test(NAME linux-${name} COMMAND test_observer $<TARGET_FILE:observe> ${actors} ${name})
   set_tests_properties(linux-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()
@@ -71,12 +70,13 @@ function(add_order_test order name)
     SKIP_RETURN_CODE 77 TIMEOUT 90 ENVIRONMENT RUNTELL_TEST_ORDER=${order})
 endfunction()
 foreach(order parent-last parent-first random)
-  foreach(name forks ignores-children executes signaled threads untraced interrupted
+  foreach(name forks ignores-children executes signaled ends-busy threads untraced interrupted
           leaves-behind killed-children killed-parents killed-family)
     add_order_test(${order} ${name})
   endforeach()
 endforeach()
 add_order_test(random many)
+add_order_test(random ends-unseen)
 
 foreach(name shell npm git python go busybox strace gdb sudo)
   add_test(NAME linux-command-${name} COMMAND

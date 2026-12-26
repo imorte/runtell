@@ -9,6 +9,7 @@
  *   random        any order
  * RUNTELL_TEST_KILL: `child` kills every new process before it is heard of, `parent` kills
  * every process that has started another one before it can tell, `both` does both.
+ * RUNTELL_TEST_END=unseen: nobody hears that a thread is about to end, only that it has.
  */
 #include <errno.h>
 #include <linux/ptrace.h>
@@ -64,6 +65,10 @@ static bool is_process(pid_t tid) {
 static bool hold(pid_t tid, int status) {
     unsigned event = WIFSTOPPED(status) ? (unsigned)status >> 16 : 0;
     unsigned long child = 0;
+    if (event == PTRACE_EVENT_EXIT && is("RUNTELL_TEST_END", "unseen")) {
+        syscall(SYS_ptrace, PTRACE_CONT, (long)tid, 0L, 0L);
+        return false;
+    }
     bool first = !(known[tid] & HEARD), command = first && count == 0 && !known[0];
     known[0] = 1;
     known[tid] |= HEARD;

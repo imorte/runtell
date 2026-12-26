@@ -45,6 +45,7 @@ program has ended, even if Runtell is killed.
 - `chdir` is reported only if it fails. A failed attempt to start a program is a `probe`.
 - Changes through a descriptor that is already open are not reported again. Mounting is
   not reported.
+- A thread can be killed in the middle of a call. What the call has done is still reported.
 - `argv` is cut after 1 MiB.
 
 ## Processes that outlive the command
@@ -60,7 +61,7 @@ and returns. They keep running, with the tracer in the background.
 | `arch` | A 32-bit program. Its files are not seen, the programs it starts are |
 | `protected` | A program with special rights, see below, or one whose memory may not be read |
 | `running` | The process outlived the command |
-| `dropped` | Memory ran out; a path is longer than the system can tell (4096 bytes); or a program with its own root or mounts used a file that is not the same one for us |
+| `dropped` | Memory ran out; a path is longer than the system can tell (4096 bytes); a program with its own root or mounts used a file that is not the same one for us; or a thread was killed and we cannot know what became of its last call |
 
 ## What is different for the command
 

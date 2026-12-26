@@ -4,6 +4,7 @@
  */
 #include "runtell/record.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/audit.h>
@@ -600,6 +601,107 @@ static void test_signaled(void) {
     expect_code(0, SIGSEGV);
 }
 
+/* ---- Ending in the middle of a call ---- */
+
+#define MAX_NAMES 20000
+
+static int compare_names(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* What there must be in the scene if exactly the reported changes were made. */
+static size_t expected_names(char **names) {
+    size_t count = 0;
+    for (size_t i = 0; i < record.count; i++) {
+        const rt_event *e = &record.events[i];
+        if (e->type != RT_EVENT_FILE || e->u.file.result != RT_RESULT_OK) continue;
+        rt_file_op op = e->u.file.op;
+        if (!in_test(e->u.file.path) || strcmp(e->u.file.path, scene) == 0) continue;
+        const char *path = e->u.file.path + strlen(scene) + 1;
+        if (op == RT_FILE_DELETE || op == RT_FILE_RENAME) {
+            size_t k = 0;
+            while (k < count && strcmp(names[k], path) != 0) k++;
+            if (k == count) fail("%s is gone, but was never there", path);
+            names[k] = names[--count];
+        }
+        if (op == RT_FILE_RENAME) path = e->u.file.to + strlen(scene) + 1;
+        if (op == RT_FILE_WRITE || op == RT_FILE_MKDIR || op == RT_FILE_RENAME) {
+            if (count == MAX_NAMES) fail("too many files");
+            names[count++] = (char *)path;
+        }
+    }
+    qsort(names, count, sizeof *names, compare_names);
+    return count;
+}
+
+/* Returns how many changes are missing from the record, or are in it but did not happen. */
+static size_t compare_with_disk(void) {
+    static char *reported[MAX_NAMES], *found[MAX_NAMES];
+    size_t n = expected_names(reported), count = 0, wrong = 0, a = 0, b = 0;
+    DIR *d = opendir(scene);
+    check(d != NULL, scene);
+    for (struct dirent *entry; (entry = readdir(d));) {
+        if (entry->d_name[0] == '.') continue;
+        if (count == MAX_NAMES) fail("too many files");
+        check((found[count++] = strdup(entry->d_name)) != NULL, "strdup");
+    }
+    closedir(d);
+    qsort(found, count, sizeof *found, compare_names);
+    while (a < n || b < count) {
+        int order = a == n ? 1 : b == count ? -1 : strcmp(reported[a], found[b]);
+        if (order != 0) wrong++;
+        if (order <= 0) a++;
+        if (order >= 0) b++;
+    }
+    for (size_t i = 0; i < count; i++) free(found[i]);
+    return wrong;
+}
+
+static void empty_scene(void) {
+    char command[256];
+    snprintf(command, sizeof command, "rm -rf %s && mkdir %s", scene, scene);
+    check(system(command) == 0, command);
+}
+
+/*
+ * A call may have changed the disk although its thread never came back from it. On a busy
+ * system the tracer can miss, once in hundreds of times, that a thread did not even start
+ * its call. Then it says that it does not know.
+ */
+static void test_ends_busy(void) {
+    static const char *const ways[] = {"killed", "exits", "exec"};
+    int gaps = 0;
+    for (int round = 0; round < 60; round++) {
+        const char *way = ways[round % 3];
+        run(NULL, COMMAND(actor, "ends-busy", scene, way));
+        show();
+        expect_code(round % 3 ? 3 : 0, round % 3 ? 0 : SIGKILL);
+        size_t wrong = compare_with_disk();
+        if (wrong) fail("%s, round %d: %zu changes are wrong", way, round, wrong);
+        int unknown = count_lines("gap dropped files actor\n");
+        if (count_lines("gap") != unknown) fail("%s, round %d: another gap", way, round);
+        gaps += unknown;
+        empty_scene();
+    }
+    if (gaps > 3) fail("%d gaps", gaps);
+    if (gaps) printf("%d gaps\n", gaps);
+}
+
+/* Needs the other `observe`, see order.c. What is not known has to be said. */
+static void test_ends_unseen(void) {
+    int incomplete = 0;
+    setenv("RUNTELL_TEST_END", "unseen", 1);
+    for (int round = 0; round < 20; round++) {
+        run(NULL, COMMAND(actor, "ends-busy", scene, round % 2 ? "killed" : "exits"));
+        show();
+        size_t wrong = compare_with_disk();
+        if (wrong && !count_lines("gap")) fail("round %d: %zu changes are wrong", round, wrong);
+        incomplete += wrong > 0;
+        empty_scene();
+    }
+    if (!incomplete) fail("nothing was ever missing, so this has tested nothing");
+}
+
 static void test_threads(void) {
     run(NULL, COMMAND(actor, "threads", scene));
     show();
@@ -617,7 +719,9 @@ static void test_many(void) {
     run(NULL, COMMAND(actor, "many", scene));
     show();
     expect_code(0, 0);
-    if (count_lines(" start ") != 201 || count_lines(" exit ") != 201 || count_lines("gap")) {
+    int unknown = count_lines("gap dropped files actor\n"); /* see test_ends_busy */
+    if (count_lines(" start ") != 201 || count_lines(" exit ") != 201 || unknown > 3 ||
+        count_lines("gap") != unknown) {
         fail("%d starts, %d exits, %d gaps", count_lines(" start "), count_lines(" exit "),
              count_lines("gap"));
     }
@@ -1105,6 +1209,8 @@ static const struct {
     {"killed-family", test_killed_family},
     {"executes", test_executes},
     {"signaled", test_signaled},
+    {"ends-busy", test_ends_busy},
+    {"ends-unseen", test_ends_unseen},
     {"threads", test_threads},
     {"many", test_many},
     {"untraced", test_untraced},

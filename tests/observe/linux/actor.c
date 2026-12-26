@@ -346,6 +346,38 @@ static int threads(void) {
     return 0;
 }
 
+/* Makes changes until somebody ends it. */
+static void *change_files(void *context) {
+    char name[32], moved[40];
+    for (int i = 0;; i++) {
+        snprintf(name, sizeof name, "%d-%d", (int)(long)context, i);
+        snprintf(moved, sizeof moved, "%s-moved", name);
+        touch(name);
+        if (i % 4 == 1) unlink(name);
+        if (i % 4 == 2) rename(name, moved);
+        if (i % 4 == 3) mkdir(moved, 0755);
+    }
+    return context;
+}
+
+static void *end_now(void *context) {
+    char *argv[] = {"exec", "exit", ".", NULL};
+    pause_ms(4);
+    if (strcmp(args[0], "killed") == 0) kill(getpid(), SIGKILL);
+    if (strcmp(args[0], "exec") == 0) execv(self, argv);
+    _exit(3);
+    return context;
+}
+
+/* Ends while all its threads are in the middle of something, the first one as well. */
+static int ends_busy(void) {
+    pthread_t thread;
+    pthread_create(&thread, NULL, end_now, NULL);
+    for (long i = 1; i < 8; i++) pthread_create(&thread, NULL, change_files, (void *)i);
+    change_files(NULL);
+    return 1;
+}
+
 static void *exec_now(void *context) {
     char *argv[] = {"from thread", "exit", ".", NULL};
     (void)context;
@@ -606,6 +638,7 @@ static const struct {
     {"killed", killed},
     {"crashes", crashes},
     {"threads", threads},
+    {"ends-busy", ends_busy},
     {"exec-thread", exec_thread},
     {"first-thread-ends", first_thread_ends},
     {"many", many},
