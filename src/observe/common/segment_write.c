@@ -106,6 +106,7 @@ static void encode(encoder *e, const rt_event *ev, bool with_argv) {
     case RT_EVENT_FILE:
         put_u32(e, (uint32_t)ev->u.file.op);
         put_u32(e, (uint32_t)ev->u.file.result);
+        put_u32(e, (uint32_t)ev->u.file.existed);
         put_string(e, ev->u.file.path);
         put_string(e, ev->u.file.to);
         break;

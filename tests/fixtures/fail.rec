@@ -12,7 +12,7 @@
 {"type":"file","proc":2,"t":78000,"op":"read","result":"missing","path":"$PROJECT/.env.local"}
 {"type":"file","proc":2,"t":78500,"op":"read","result":"ok","path":"$PROJECT/.env"}
 {"type":"env","proc":2,"t":79000,"name":"DATABASE_URL","set":false}
-{"type":"file","proc":2,"t":80000,"op":"write","result":"ok","path":"$TMP/test-02be77"}
+{"type":"file","proc":2,"t":80000,"op":"write","result":"ok","path":"$TMP/test-02be77","existed":false}
 {"type":"net","proc":2,"t":81000,"op":"connect","proto":"tcp","result":"error","host":"localhost","addr":"127.0.0.1","port":5432}
 {"type":"file","proc":2,"t":82000,"op":"delete","result":"ok","path":"$TMP/test-02be77"}
 {"type":"exit","proc":2,"t":83000,"code":1}

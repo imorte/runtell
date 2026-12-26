@@ -163,6 +163,10 @@ static void test_bad_input(void) {
     expect(HEADER "{\"type\":\"file\",\"proc\":1,\"t\":0,\"op\":\"rename\",\"result\":\"ok\","
                   "\"path\":\"a\"}\n",
            RT_ERR_FORMAT, 2);
+#define WRITE(rest)                                                                                \
+    "{\"type\":\"file\",\"proc\":1,\"t\":0,\"op\":\"write\",\"result\":\"ok\",\"path\":\"a\"" rest "}\n"
+    expect(HEADER WRITE(",\"existed\":true"), RT_OK, 0);
+    expect(HEADER WRITE(",\"existed\":1"), RT_ERR_FORMAT, 2);
 }
 
 /* Both lines are valid JSON; the deep one must be refused, not recursed into. */

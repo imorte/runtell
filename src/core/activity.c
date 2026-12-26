@@ -42,17 +42,21 @@ static bool is_in_new_directory(const rt_node *node) {
     return false;
 }
 
-static void on_create(rt_activity *a, const char *path, rt_change change) {
+static void on_create(rt_activity *a, const char *path, rt_change change, rt_existed existed) {
     rt_node *node = rt_tree_add(&a->changes, path);
     const rt_node *used = rt_tree_find(&a->used, path);
     unsigned before = used ? used->flags : 0; /* what is known from before this event */
     if (!node || node->state == RT_CHANGE_RENAMED) return; /* still the renamed file */
     bool known = node->state != RT_CHANGE_NONE || before & RT_USED_WRITTEN;
-    if (node->state == RT_CHANGE_DELETED || (!known && before & RT_USED_OK)) node->flags |= EXISTED;
+    if (existed == RT_EXISTED_UNKNOWN && before & RT_USED_OK) existed = RT_EXISTED_YES;
+    if (node->state == RT_CHANGE_DELETED || (!known && existed == RT_EXISTED_YES)) {
+        node->flags |= EXISTED;
+    }
     if (change == RT_CHANGE_OPENED) {
         /* If it was not there before, opening has made it. */
-        bool made = node->state == RT_CHANGE_DELETED || before & RT_USED_MISSING ||
-                    is_in_new_directory(node);
+        bool made = node->state == RT_CHANGE_DELETED || existed == RT_EXISTED_NO ||
+                    (existed == RT_EXISTED_UNKNOWN &&
+                     (before & RT_USED_MISSING || is_in_new_directory(node)));
         if (made) change = RT_CHANGE_WRITTEN;
         else if (node->state != RT_CHANGE_NONE) return;
     }
@@ -82,7 +86,9 @@ static void on_delete(rt_activity *a, const char *path) {
         break;
     case RT_CHANGE_NONE:
     case RT_CHANGE_RENAMED:
-        node->state = RT_CHANGE_NONE;
+        /* What was renamed is gone, and so is the file it had replaced. */
+        node->state = state == RT_CHANGE_RENAMED && node->flags & EXISTED ? RT_CHANGE_DELETED
+                                                                         : RT_CHANGE_NONE;
         old_file_is_gone(a, before ? before : path);
         break;
     default:
@@ -90,12 +96,15 @@ static void on_delete(rt_activity *a, const char *path) {
     }
 }
 
-static void on_rename(rt_activity *a, const char *path, const char *to) {
+static void on_rename(rt_activity *a, const char *path, const char *to, rt_existed existed) {
     rt_node *from = rt_tree_add(&a->changes, path);
     rt_node *target = rt_tree_add(&a->changes, to);
     if (!from || !target || from == target) return;
     if (target->state == RT_CHANGE_RENAMED) on_delete(a, to);
     unsigned replaced = target->state == RT_CHANGE_DELETED ? EXISTED : target->flags & EXISTED;
+    const rt_node *used = rt_tree_find(&a->used, to);
+    bool known = target->state != RT_CHANGE_NONE || (used && used->flags & RT_USED_WRITTEN);
+    if (!known && existed == RT_EXISTED_YES) replaced = EXISTED;
     if (from->state == RT_CHANGE_NONE && is_in_new_directory(from)) from->state = RT_CHANGE_WRITTEN;
     /* Usually a new file under a temporary name, as mkstemp makes it. */
     if (from->state == RT_CHANGE_OPENED) {
@@ -182,16 +191,17 @@ static void on_file(rt_activity *a, const rt_record *record, size_t i) {
         }
     }
     if (flags == RT_USED_WRITTEN && op == RT_FILE_WRITE) {
-        on_create(a, path, is_open_for_both(record, i) ? RT_CHANGE_OPENED : RT_CHANGE_WRITTEN);
+        on_create(a, path, is_open_for_both(record, i) ? RT_CHANGE_OPENED : RT_CHANGE_WRITTEN,
+                  e->u.file.existed);
     } else if (flags == RT_USED_WRITTEN && op == RT_FILE_MKDIR) {
-        on_create(a, path, RT_CHANGE_MADE);
+        on_create(a, path, RT_CHANGE_MADE, RT_EXISTED_UNKNOWN);
     }
     mark(a, path, flags);
     if (e->u.file.result != RT_RESULT_OK) return;
     if (op == RT_FILE_DELETE) on_delete(a, path);
     else if (op == RT_FILE_RENAME) {
+        on_rename(a, path, e->u.file.to, e->u.file.existed);
         mark(a, e->u.file.to, RT_USED_WRITTEN);
-        on_rename(a, path, e->u.file.to);
     }
 }
 

@@ -36,6 +36,9 @@ typedef enum rt_file_op {
     RT_FILE_RENAME /* the only operation that uses `to` */
 } rt_file_op;
 
+/* Whether there was a file (or directory) at a path just before an operation. */
+typedef enum rt_existed { RT_EXISTED_UNKNOWN, RT_EXISTED_NO, RT_EXISTED_YES } rt_existed;
+
 typedef enum rt_net_op {
     RT_NET_RESOLVE, /* host name lookup */
     RT_NET_CONNECT, /* a non-blocking connect in progress counts as ok */
@@ -98,6 +101,11 @@ typedef struct rt_event {
             rt_result result;
             const char *path; /* absolute */
             const char *to;   /* new path for RT_FILE_RENAME, else NULL */
+            /*
+             * For RT_FILE_WRITE about `path`, for RT_FILE_RENAME about `to`. Set it when the
+             * result is ok: without it, losing an old file cannot be told from cleaning up.
+             */
+            rt_existed existed;
         } file;
         struct {
             rt_net_op op;

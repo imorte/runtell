@@ -47,6 +47,8 @@ that it exists or what it is), `load` (a shared library), `mkdir`, `delete`,
 `rename`. `path` is the file, `to` the new path for `rename`. Opening a file for
 reading and writing gives two events with the same `t`, `write` before `read`. What is
 written to an open file is not seen, so such a file may or may not have changed.
+`existed` is present for a successful `write` or `rename` if it is known whether there
+was already something at `path`, or at `to` for `rename`.
 
 **`net`**: the network was used.
 `op` is `resolve`, `connect` or `listen`. `proto` is `tcp`, `udp`, `unix` or

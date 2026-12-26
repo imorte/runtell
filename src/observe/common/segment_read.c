@@ -113,13 +113,17 @@ static bool decode(const item *it, rt_event *ev, const char ***argv) {
         ev->u.exit.code = (int64_t)take_u64(&d);
         ev->u.exit.signal = (int)take_u32(&d);
         break;
-    case RT_EVENT_FILE:
+    case RT_EVENT_FILE: {
         ev->u.file.op = (rt_file_op)take_u32(&d);
         ev->u.file.result = (rt_result)take_u32(&d);
+        uint32_t existed = take_u32(&d);
         ev->u.file.path = take_string(&d, true);
         ev->u.file.to = take_string(&d, ev->u.file.op == RT_FILE_RENAME);
-        known = rt_file_op_name(ev->u.file.op) && rt_result_name(ev->u.file.result);
+        known = rt_file_op_name(ev->u.file.op) && rt_result_name(ev->u.file.result) &&
+                existed <= RT_EXISTED_YES;
+        ev->u.file.existed = (rt_existed)existed;
         break;
+    }
     case RT_EVENT_NET:
         ev->u.net.op = (rt_net_op)take_u32(&d);
         ev->u.net.proto = (rt_net_proto)take_u32(&d);

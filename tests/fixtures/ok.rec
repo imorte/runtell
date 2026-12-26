@@ -11,7 +11,7 @@
 {"type":"file","proc":2,"t":61000,"op":"read","result":"ok","path":"$PROJECT/test.js"}
 {"type":"file","proc":2,"t":62000,"op":"read","result":"ok","path":"$PROJECT/.env.local"}
 {"type":"env","proc":2,"t":63000,"name":"DATABASE_URL","set":true}
-{"type":"file","proc":2,"t":64000,"op":"write","result":"ok","path":"$TMP/test-8f3a1c"}
+{"type":"file","proc":2,"t":64000,"op":"write","result":"ok","path":"$TMP/test-8f3a1c","existed":false}
 {"type":"net","proc":2,"t":65000,"op":"resolve","proto":"other","result":"ok","host":"db.internal","addr":"10.0.0.5"}
 {"type":"net","proc":2,"t":66000,"op":"connect","proto":"tcp","result":"ok","host":"db.internal","addr":"10.0.0.5","port":5432}
 {"type":"file","proc":2,"t":90000,"op":"delete","result":"ok","path":"$TMP/test-8f3a1c"}

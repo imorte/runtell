@@ -1,0 +1,12 @@
+runtell: ./clean.sh
+exit code 0 after 20 ms, 1 process
+Changed
+  wrote    ./made.db
+  deleted  ./a.txt
+  deleted  ./b.txt
+  deleted  ./notes.txt
+  deleted  ./old.txt
+  renamed  ./c.txt -> ./d.txt
+  wrote and deleted again: 3 temporary files
+Opened for writing, maybe changed
+  ./kept.db

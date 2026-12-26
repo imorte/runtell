@@ -60,8 +60,9 @@ static void remember(void *context, const rt_event *e) {
         snprintf(line, sizeof line, "%d process %s %s;", (int)e->time_us, e->u.process.path,
                  e->u.process.argv ? e->u.process.argv[1] : "-");
     } else if (e->type == RT_EVENT_FILE) {
-        snprintf(line, sizeof line, "%d %s %s;", (int)e->time_us, rt_file_op_name(e->u.file.op),
-                 e->u.file.path);
+        static const char *const existed[] = {"", " new", " old"};
+        snprintf(line, sizeof line, "%d %s %s%s;", (int)e->time_us, rt_file_op_name(e->u.file.op),
+                 e->u.file.path, existed[e->u.file.existed]);
     } else if (e->type == RT_EVENT_NET) {
         snprintf(line, sizeof line, "%d net %s %d;", (int)e->time_us, e->u.net.host, e->u.net.port);
     } else if (e->type == RT_EVENT_ENV) {
@@ -121,6 +122,17 @@ static void test_all_types(void) {
     CHECK(rt_segment_append(a, &e));
 
     memset(&e.u, 0, sizeof e.u);
+    e.time_us = 1200;
+    e.type = RT_EVENT_FILE;
+    e.u.file.op = RT_FILE_WRITE;
+    e.u.file.path = "/a";
+    e.u.file.existed = RT_EXISTED_YES;
+    CHECK(rt_segment_append(a, &e));
+    e.u.file.path = "/b";
+    e.u.file.existed = RT_EXISTED_NO;
+    CHECK(rt_segment_append(a, &e));
+
+    memset(&e.u, 0, sizeof e.u);
     e.time_us = 1500;
     e.type = RT_EVENT_NET;
     e.u.net.host = "example.org";
@@ -141,8 +153,8 @@ static void test_all_types(void) {
     save("b.ev", b, RT_SEGMENT_SIZE);
     save("other.txt", "x", 1);
     replay();
-    CHECK(strcmp(seen, "0 gap static;0 process /bin/sh -c;500 net example.org 443;"
-                       "500 env HOME -;900 exit -3;") == 0);
+    CHECK(strcmp(seen, "0 gap static;0 process /bin/sh -c;200 write /a old;200 write /b new;"
+                       "500 net example.org 443;500 env HOME -;900 exit -3;") == 0);
     if (failures) fprintf(stderr, "seen: %s\n", seen);
     discard("a.ev");
     discard("b.ev");

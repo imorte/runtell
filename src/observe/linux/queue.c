@@ -17,7 +17,7 @@ typedef struct head {
     uint32_t type;
     uint64_t proc;
     uint64_t time_us;
-    int64_t number; /* parent or exit code */
+    int64_t number; /* parent, exit code or whether the file existed */
     uint32_t a;     /* operation, reason or signal; at the end: whether the tracer stays */
     uint32_t b;     /* result, what is lost, or whether argv is known; at the end: dropped */
 } head;
@@ -90,6 +90,7 @@ uint64_t rt_queue_event(rt_queue *q, const rt_event *e) {
     case RT_EVENT_FILE:
         h.a = (uint32_t)e->u.file.op;
         h.b = (uint32_t)e->u.file.result;
+        h.number = e->u.file.existed;
         put(q, h, e->u.file.path, e->u.file.to, NULL);
         break;
     case RT_EVENT_GAP:
@@ -205,6 +206,7 @@ static bool pass_on(const head *h, const char *text, size_t size, rt_sink sink) 
     case RT_EVENT_FILE:
         e.u.file.op = (rt_file_op)h->a;
         e.u.file.result = (rt_result)h->b;
+        e.u.file.existed = (rt_existed)h->number;
         e.u.file.path = first;
         e.u.file.to = rest < end ? rest : NULL;
         break;

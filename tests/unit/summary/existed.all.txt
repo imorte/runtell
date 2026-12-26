@@ -1,0 +1,20 @@
+runtell: ./clean.sh
+recorded 2026-12-25T09:00:00Z on linux x86_64 with Runtell 0.1.1
+exit code 0 after 20 ms, 1 process
+Changed
+  wrote    ./made.db
+  deleted  ./notes.txt
+  deleted  ./old.txt
+  deleted  ./b.txt
+  deleted  ./a.txt
+  renamed  ./c.txt -> ./d.txt
+  wrote and deleted again  ./scratch.txt
+  wrote and deleted again  ./lock
+  wrote and deleted again  ./twice.txt
+Opened for writing, maybe changed
+  ./kept.db
+Programs started
+  ./clean.sh  [./clean.sh]
+Other files read
+  ./made.db
+  ./kept.db

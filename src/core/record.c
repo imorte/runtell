@@ -69,6 +69,9 @@ rt_status rt_writer_event(rt_writer *w, const rt_event *e, rt_error *err) {
         put_string(out, "result", rt_result_name(e->u.file.result));
         put_string(out, "path", e->u.file.path);
         put_string(out, "to", e->u.file.to);
+        if (e->u.file.existed != RT_EXISTED_UNKNOWN) {
+            fprintf(out, ",\"existed\":%s", e->u.file.existed == RT_EXISTED_YES ? "true" : "false");
+        }
         break;
     case RT_EVENT_NET:
         put_string(out, "op", rt_net_op_name(e->u.net.op));
@@ -217,12 +220,15 @@ static rt_status read_event(reader *r, const char *type_name) {
         e.u.exit.code = int_field(r, "code", true, INT64_MIN, INT64_MAX);
         e.u.exit.signal = (int)int_field(r, "signal", false, 0, INT_MAX);
         break;
-    case RT_EVENT_FILE:
+    case RT_EVENT_FILE: {
+        const rt_json_value *existed = field(r, "existed", RT_JSON_BOOL, false);
         KNOWN(r, "op", rt_file_op_from_name, &e.u.file.op);
         KNOWN(r, "result", rt_result_from_name, &e.u.file.result);
         e.u.file.path = string_field(r, "path", true);
         e.u.file.to = string_field(r, "to", known && e.u.file.op == RT_FILE_RENAME);
+        if (existed) e.u.file.existed = existed->boolean ? RT_EXISTED_YES : RT_EXISTED_NO;
         break;
+    }
     case RT_EVENT_NET:
         KNOWN(r, "op", rt_net_op_from_name, &e.u.net.op);
         KNOWN(r, "proto", rt_net_proto_from_name, &e.u.net.proto);
