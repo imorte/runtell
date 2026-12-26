@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -250,6 +251,31 @@ static void *write_many(void *segment) {
     return NULL;
 }
 
+/* What is not an ordinary file is not opened, and the others are still read. */
+static void test_not_a_file(void) {
+    char path[1024], target[1024];
+    void *s = new_segment();
+    rt_event e = file_event(1001, "/one");
+    CHECK(rt_segment_append(s, &e));
+    save("a.ev", s, RT_SEGMENT_SIZE);
+    save("other", s, RT_SEGMENT_SIZE);
+    path_of(path, sizeof path, "1.ev");
+    CHECK(mkfifo(path, 0600) == 0);
+    alarm(10); /* it would wait for ever */
+    replay();
+    alarm(0);
+    CHECK(strcmp(seen, "1 read /one;1 gap dropped;") == 0);
+    discard("1.ev");
+    path_of(target, sizeof target, "other");
+    CHECK(symlink(target, path) == 0);
+    replay();
+    CHECK(strcmp(seen, "1 read /one;1 gap dropped;") == 0);
+    discard("1.ev");
+    discard("other");
+    discard("a.ev");
+    free(s);
+}
+
 /* Threads of two processes append to one segment; one process is then killed. */
 static void test_shared(void) {
     char path[1024];
@@ -292,6 +318,7 @@ int main(int argc, char **argv) {
     test_damage();
 #ifndef _WIN32
     test_shared();
+    test_not_a_file();
 #endif
     if (failures) fprintf(stderr, "%d checks failed\n", failures);
     return failures ? 1 : 0;

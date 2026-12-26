@@ -12,8 +12,13 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
 #else
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 typedef struct item {
@@ -226,19 +231,46 @@ static bool is_segment(const char *name) {
     return n > s && strcmp(name + n - s, RT_SEGMENT_SUFFIX) == 0;
 }
 
+/*
+ * The command can put anything there: a pipe that nobody writes to would block us for ever,
+ * and a link could lead to another file.
+ */
+#ifdef _WIN32
+static FILE *open_regular(const char *path) {
+    wchar_t wide[MAX_PATH * 4];
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, MAX_PATH * 4)) return NULL;
+    HANDLE h = CreateFileW(wide, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    bool regular = GetFileType(h) == FILE_TYPE_DISK && GetFileInformationByHandle(h, &info) &&
+                   !(info.dwFileAttributes &
+                     (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
+    int fd = regular ? _open_osfhandle((intptr_t)h, _O_RDONLY | _O_BINARY) : -1;
+    FILE *f = fd >= 0 ? _fdopen(fd, "rb") : NULL;
+    if (!f && fd >= 0) _close(fd);
+    else if (!f) CloseHandle(h);
+    return f;
+}
+#else
+static FILE *open_regular(const char *path) {
+    struct stat info;
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    FILE *f = fstat(fd, &info) == 0 && S_ISREG(info.st_mode) ? fdopen(fd, "rb") : NULL;
+    if (!f) close(fd);
+    return f;
+}
+#endif
+
 static bool read_named(replay *r, const char *dir, const char *name) {
     if (!is_segment(name)) return true;
     size_t size = strlen(dir) + strlen(name) + 2;
     char *path = malloc(size);
     if (!path) return false;
     snprintf(path, size, "%s/%s", dir, name);
-#ifdef _WIN32
-    wchar_t wide[MAX_PATH * 4];
-    FILE *f = MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, MAX_PATH * 4) ? _wfopen(wide, L"rb")
-                                                                             : NULL;
-#else
-    FILE *f = fopen(path, "rb");
-#endif
+    FILE *f = open_regular(path);
     bool ok = true;
     if (f) {
         ok = read_segment(r, f);
