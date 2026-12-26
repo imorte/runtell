@@ -88,9 +88,6 @@ rt_status rt_summary_make(rt_summary *s, const rt_record *record,
                           const rt_summary_options *options, rt_error *err);
 void rt_summary_free(rt_summary *s);
 
-/* A warning at the top, without which all lists look complete. Appends nothing if they are. */
-void rt_summary_warning(rt_summary *s);
-
 /* Behind a line in `renamed`. */
 #define RT_REPLACED "  (replaced the old one)"
 

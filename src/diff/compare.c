@@ -295,12 +295,6 @@ void rt_comparison_files(rt_comparison *c, rt_file_section sections[RT_FILE_SECT
     memcpy(sections, all, sizeof all);
 }
 
-void rt_comparison_notes(rt_comparison *c) {
-    show_systems(c);
-    show_gaps(c);
-    show_missing_contents(c);
-}
-
 static void show(rt_comparison *c) {
     rt_section sections[RT_SECTIONS];
     rt_file_section files[RT_FILE_SECTIONS];

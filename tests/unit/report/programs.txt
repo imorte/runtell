@@ -1,7 +1,7 @@
 {"tool":"test","end":15000,"runs":[
 {"name":"a.rec","command":"sh build.sh","os":"linux","arch":"x86_64","started":"2026-12-25T09:00:00Z","result":"exit code 0","bad":false,"took":15000}],"summary":[
 {"section":"Changed","name":"nothing","program":-1,"at":[null]},
-{"section":"Other files read","name":"./a","program":5,"at":[12000]}],"notes":[],"left":"","gaps":[["The network and environment variables: Runtell does not watch this here yet","How 1 process started"]],"programs":[
+{"section":"Other files read","name":"./a","program":5,"at":[12000]}],"left":"","gaps":[["The network and environment variables: Runtell does not watch this here yet","How 1 process started"]],"programs":[
 {"up":-1,"args":"build.sh","name":"sh","runs":[{"start":1000,"end":15000,"result":"exit code 0","bad":false,"command":"sh build.sh","path":"/bin/sh","via":[]}],"files":[],"net":[],"vars":[]},
 {"up":0,"args":"a.js --token ***","name":"node","runs":[{"start":2000,"end":5000,"result":"exit code 0","bad":false,"command":"node a.js --token ***","path":"/usr/bin/node","via":["/usr/bin/env"]}],"files":[],"net":[],"vars":[]},
 {"up":0,"args":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","name":"tool","runs":[{"start":6000,"end":8000,"result":"killed by SIGSEGV","bad":true,"command":"tool xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","path":"/usr/bin/tool","via":[]}],"files":[],"net":[],"vars":[]},

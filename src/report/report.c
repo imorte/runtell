@@ -126,6 +126,7 @@ typedef struct report {
     size_t *names;    /* and the other way round */
     size_t name_count;
     rt_map programs; /* hash of a path as it is shown -> a row where that program ran */
+    bool lacks_contents; /* the records do not tell what files were like */
 } report;
 
 static const rt_trace_place nowhere = {RT_NONE, RT_NONE, {0, 0}, {false, false}};
@@ -227,6 +228,7 @@ static void put_run(report *r, int side, const rt_trace_source *source) {
     put_field_text(out, "started", &started);
     if (record->complete) put_exit(out, record->code, record->signal);
     put_number(out, "took", end_of(record, source->programs));
+    if (record->skipped) put_number(out, "skipped", record->skipped);
     rt_text_putc(out, '}');
 }
 
@@ -887,10 +889,10 @@ static void put_gaps(rt_text *out, const rt_trace_source *source) {
     rt_text_free(&s.out);
 }
 
-/* `notes` are lines, `left` is what was left out. */
+/* `left` is what was left out. */
 static rt_status make_report(report *r, const rt_trace_source *sources, int runs,
-                             const findings *f, const rt_text *notes, const rt_text *left,
-                             rt_text *page, rt_error *err) {
+                             const findings *f, const rt_text *left, rt_text *page,
+                             rt_error *err) {
     rt_trace *t = &r->trace;
     rt_text *data = &r->out;
     bool *wanted = calloc(t->row_count + 1, sizeof *wanted);
@@ -919,18 +921,7 @@ static rt_status make_report(report *r, const rt_trace_source *sources, int runs
     for (int side = 0; side < runs; side++) put_run(r, side, &sources[side]);
     rt_text_putc(data, ']');
     put_findings(r, runs == 2 ? "findings" : "summary", f);
-    put_key(data, "notes");
-    rt_text_putc(data, '[');
-    put_lines(data, notes);
-    for (int side = 0; side < runs; side++) {
-        rt_text skipped = {0};
-        if (!sources[side].record->skipped) continue;
-        rt_show_count(&skipped, sources[side].record->skipped, "event was", "events were");
-        rt_text_put(&skipped, " skipped: made by a newer Runtell, unknown to this one");
-        put_comma(data);
-        put_text(data, &skipped);
-    }
-    rt_text_putc(data, ']');
+    if (r->lacks_contents) put_bool(data, "contents", false);
     put_field(data, "left", rt_text_string(left));
     put_key(data, "gaps");
     rt_text_putc(data, '[');
@@ -938,7 +929,7 @@ static rt_status make_report(report *r, const rt_trace_source *sources, int runs
     rt_text_putc(data, ']');
     put_programs(r);
     rt_text_putc(data, '}');
-    if (notes->failed || left->failed) data->failed = true;
+    if (left->failed) data->failed = true;
     return make_page(r, page, err);
 }
 
@@ -970,13 +961,9 @@ rt_status rt_report_show(const rt_record *record, const rt_report_options *optio
         status = rt_trace_collect(&r.trace, &source, 1, err);
         if (status == RT_OK) {
             find_actions(&f, &r.trace, &s, &v);
-            rt_summary_warning(&s);
-            rt_text notes = s.out;
-            memset(&s.out, 0, sizeof s.out);
             rt_summary_rest(&s);
             if (v.failed) f.failed = true;
-            status = make_report(&r, &source, 1, &f, &notes, &s.out, page, err);
-            rt_text_free(&notes);
+            status = make_report(&r, &source, 1, &f, &s.out, page, err);
         }
     }
     free_findings(&f);
@@ -1009,12 +996,9 @@ rt_status rt_report_diff(const rt_record *a, const rt_record *b, const rt_report
         if (status == RT_OK) {
             find_programs(&r);
             find_differences(&f, &r, &c);
-            rt_comparison_notes(&c);
-            rt_text notes = c.out;
-            memset(&c.out, 0, sizeof c.out);
             rt_comparison_rest(&c);
-            status = make_report(&r, sources, 2, &f, &notes, &c.out, page, err);
-            rt_text_free(&notes);
+            r.lacks_contents = !c.has_contents;
+            status = make_report(&r, sources, 2, &f, &c.out, page, err);
         }
     }
     free_findings(&f);

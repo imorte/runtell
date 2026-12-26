@@ -1,5 +1,5 @@
 {"tool":"test","end":300,"runs":[
 {"name":"a.rec","command":"node app.js","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 0","bad":false,"took":300},
-{"name":"b.rec","command":"node app.js","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","took":200}],"findings":[],"notes":[],"left":"","gaps":[[],[]],"programs":[
+{"name":"b.rec","command":"node app.js","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","took":200}],"findings":[],"left":"","gaps":[[],[]],"programs":[
 {"up":-1,"args":"app.js","name":"node","runs":[{"start":100,"end":300,"result":"exit code 0","bad":false,"command":"node app.js","path":"/usr/bin/node","via":[]},{"start":100,"end":200,"command":"node app.js","path":"/usr/bin/node","via":[]}],"files":[[0,1,1,200,1,200]],"net":[],"vars":[]}]
 ,"names":["./a","read"]}

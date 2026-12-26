@@ -100,10 +100,7 @@ typedef struct rt_file_section {
 #define RT_CHANGED_SECTION 1 /* from here on: what was changed, and the amounts come first */
 void rt_comparison_files(rt_comparison *c, rt_file_section sections[RT_FILE_SECTIONS]);
 
-/* Appends to `out` of the comparison what one must know to judge it, one line each. */
-void rt_comparison_notes(rt_comparison *c);
-
-/* The same for how much was left out: "12 files of tools, 1 variable". */
+/* Appends to `out` of the comparison how much was left out: "12 files of tools, 1 variable". */
 void rt_comparison_rest(rt_comparison *c);
 
 /* Each looks for differences and adds them to the sections. Processes come first. */

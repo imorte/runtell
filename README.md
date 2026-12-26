@@ -19,7 +19,7 @@ runtell diff local.rec ci.rec --html report.html   # the same as a page with a t
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/report-dark.png">
-  <img alt="A page about two runs of npm test. It says that .env was not found in ci, that node test.js failed 63 ms later, and shows both runs on one timeline" src="docs/report-light.png">
+  <img alt="A report about two runs of npm test: node test.js has exit code 1 in ci, .env was not found there 63 ms before, and both runs are on one timeline" src="docs/report-light.png">
 </picture>
 
 The command runs as usual, with its own output and exit code. When it has ended, a
@@ -112,14 +112,13 @@ runtell diff local.rec ci.rec --html report.html
 runtell show local.rec --html report.html
 ```
 
-The answer comes first. If one of the runs failed, it is the first difference in the program that
-failed, and how long after it that happened. This is only the order of things: Runtell does not
-know what caused what. Of a single run the page says what failed or where the time went.
+If one of the runs failed, the page begins with the process that failed and the first difference in
+it, with the time from there to the exit. That is the order of events, not a proven cause. Below is
+a table of all differences or, for a single run, of what it did.
 
-Below that every program is a line on a timeline, under the one that has started it. The line is
-thick while the program was on its own and thin while one that it has started was running. Programs
-that ran many times, such as a compiler, share one row until you click it. Click a program for all
-that it did, step by step, and a number for that difference. Drag along the time to look closer.
+The timeline has a row for each process. A thick bar is the process itself, a thin one means that a
+child process was running. Processes that ran many times, such as a compiler, share a row. Click a
+row for its events in the order of time. Drag along the time to zoom in.
 
 The page is a single file. It needs no network and loads nothing, so you can send it to somebody
 or keep it with a failed build. It says as much about you as the records do, see

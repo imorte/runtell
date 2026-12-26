@@ -459,7 +459,8 @@ static void count_gaps(rt_summary *s) {
     }
 }
 
-void rt_summary_warning(rt_summary *s) {
+/* Without this all lists look complete. */
+static void show_warning(rt_summary *s) {
     gap_list list;
     rt_text masked = {0};
     memset(&list, 0, sizeof list);
@@ -661,7 +662,7 @@ static void sort(rt_summary *s) {
 
 static void show(rt_summary *s) {
     show_title(s);
-    rt_summary_warning(s);
+    show_warning(s);
     show_changes(s);
     show_section(s, "Opened for writing, maybe changed", RT_LIST_OPENED);
     show_text(s, "Network", &s->network_lines);

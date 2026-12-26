@@ -20,7 +20,7 @@
 {"section":"Environment variables","name":"OPT_07","what":"set","program":2,"at":[3500]},
 {"section":"Environment variables","name":"OPT_08","what":"set","program":2,"at":[3600]},
 {"section":"Environment variables","name":"MISSING_ONE","what":"not set","program":0,"at":[300]},
-{"section":"Environment variables","name":"FROM_FILE","what":"not set","program":0,"at":[350]}],"notes":[],"left":"8 variables read all at once, 1 connection of a program to itself","gaps":[[]],"programs":[
+{"section":"Environment variables","name":"FROM_FILE","what":"not set","program":0,"at":[350]}],"left":"8 variables read all at once, 1 connection of a program to itself","gaps":[[]],"programs":[
 {"up":-1,"args":"start.js","name":"node","runs":[{"start":100,"end":3800,"result":"exit code 0","bad":false,"command":"node start.js","path":"/usr/bin/node","via":[]}],"files":[],"net":[[0,1,1,700],[2,1,1,900],[2,1,3,1000],[4,0,1,400],[4,0,3,600],[0,0,3,800]],"vars":[[5,1,6,200],[7,1,8,300],[9,1,6,1100],[10,1,6,1200],[11,1,6,1550],[12,1,6,1800],[13,0,6,1300],[14,0,6,1400],[15,0,6,1500],[16,0,6,1600],[17,0,6,1700],[18,0,6,1900],[19,0,6,2000],[20,0,6,2100]]},
 {"up":0,"args":"work.js","name":"node","runs":[{"start":2200,"end":2600,"result":"exit code 0","bad":false,"command":"node work.js","path":"/usr/bin/node","via":[]}],"files":[],"net":[[0,1,3,2500]],"vars":[[10,1,6,2300],[12,1,6,2400]]},
 {"up":0,"args":"","name":"app","runs":[{"start":2700,"end":3700,"result":"exit code 0","bad":false,"command":"app","path":"/usr/bin/app","via":[]}],"files":[],"net":[],"vars":[[21,1,6,2800],[22,1,6,2900],[23,1,6,3000],[24,1,6,3100],[25,1,6,3200],[26,1,6,3300],[27,1,6,3400],[28,1,6,3500],[29,1,6,3600]]}]

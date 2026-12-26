@@ -3,8 +3,7 @@
  * Draws the report. Everything in `data` comes from records and can be anything, so it only ever
  * becomes text: no innerHTML, no attributes that could run or load something.
  *
- * The page answers first: what was different, or where the time went. Then comes the timeline,
- * and in it, on demand, what each program did.
+ * First the result and the differences, then the timeline, and in it the events of each process.
  */
 (() => {
 const data = JSON.parse(document.getElementById('data').textContent);
@@ -46,11 +45,10 @@ const count = (n, one, many) => number(n) + ' ' + (n === 1 ? one : many || one +
 const cut = (text, most) =>
     text.length > most ? text.slice(0, most - 1).trimEnd() + '\u2026' : text;
 const code = text => el('span', {class: 'code'}, text);
-const key = i => el('span', {class: 'key ' + sides[i]}, letters[i]);
+const key = i => el('b', {class: 'key ' + sides[i]}, letters[i]);
 const strip = path => path.replace(/^\.\/(?=.)/, '');
 const baseOf = path => path.replace(/^.*\/(?=[^/])/, '');
-const listOf = items =>
-    items.map((x, i) => [i === 0 ? '' : i === items.length - 1 ? ' and ' : ', ', x]);
+const listOf = items => items.map((x, i) => [i ? ', ' : '', x]);
 
 /* The end of a path tells more than its beginning. */
 function shortPath(path, most) {
@@ -67,8 +65,7 @@ function shortPath(path, most) {
 const bare = runs.map(r => r.name.replace(/\.rec$/, ''));
 const canSay = bare[0] !== bare[1] && bare.every(n => /^\w[\w .-]{0,19}$/.test(n));
 const called = canSay ? bare : letters;
-const named = text => text.replace(/\bin ([AB])\b/g, (_, l) => 'in ' + called[letters.indexOf(l)])
-                          .replace(' -> ', ', ');
+const named = text => text.replace(/\bin ([AB])\b/g, (_, l) => 'in ' + called[letters.indexOf(l)]);
 
 /* What did not work. The words are those of the program. */
 const BAD = new Set([
@@ -79,42 +76,71 @@ const BAD = new Set([
 const isBad = word =>
     Boolean(word) && (BAD.has(word) || /^(exit code (?!0$)|killed by )/.test(word));
 
-/* The same words when nothing comes after them. */
-const ALONE = new Map([
-    ['connected to', 'connected'], ['refused by', 'refused'], ['no answer from', 'no answer'],
-    ['no way to', 'out of reach'], ['sent to', 'sent'], ['listened on', 'listened'],
-    ['wrote', 'written'], ['set by a program of the run itself', 'set during the run'],
-    ['set from outside', 'set beforehand'],
+/* In the terminal a name follows the word. Here both are cells of a table. */
+const TERMS = new Map([
+    ['wrote', 'written'], ['there', 'exists'], ['maybe changed', 'opened for writing'],
+    ['written and deleted', 'written, deleted'], ['not allowed', 'permission denied'],
+    ['connected to', 'connected'], ['refused by', 'refused'], ['no answer from', 'timeout'],
+    ['no way to', 'unreachable'], ['sent to', 'sent'], ['listened on', 'listening'],
+    ['looked up', 'resolved'], ['tried', 'pending'], ['already in use', 'port in use'],
+    ['set by a program of the run itself', 'set in the run'], ['set from outside', 'inherited'],
 ]);
-const alone = word => ALONE.get(word) || word;
+const term = word =>
+    TERMS.get(word) || word.replace(/^exit code /, 'exit ').replace(/^killed by /, '')
+        .replace(/^started by way of /, 'via ');
 
-/* Of a file, a host or a variable that did not work out. */
-const FAILURES = new Map([
-    ['not found', 'was not found'], ['not set', 'was not set'], ['no such host', 'was not found'],
-    ['refused by', 'refused the connection'], ['no answer from', 'did not answer'],
-    ['no way to', 'could not be reached'], ['not allowed', 'could not be used'],
-    ['already in use', 'was already in use'], ['no access', 'could not be used'],
-]);
+/* Other values are paths, arguments and the like. */
+const value = text => /["/\\=]|^-/.test(text) ? code(text) : text;
 
-/* One step of a program: words, with the name in the place of the star. */
-const STEPS = new Map([
-    ['written', 'wrote *'], ['not found', 'looked for *, which was not there'],
-    ['there', 'checked *'], ['maybe changed', 'opened * for writing'],
-    ['refused by', '* refused the connection'], ['no answer from', '* did not answer'],
-    ['no way to', '* could not be reached'], ['no such host', 'looked up *, which does not exist'],
-    ['not allowed', 'was not allowed to use *'], ['no access', 'had no access to *'],
-    ['failed', '* failed'], ['written and deleted', 'wrote * and deleted it again'],
-    ['set', 'asked for *, which was set'], ['not set', 'asked for *, which was not set'],
-    ['already in use', '* was already in use'],
-]);
-
-function tell(word, name) {
-    const text = STEPS.get(word), shown = code(marked(name));
-    if (!text && word[0] === '"') return ['asked for ', shown, ', which was ', code(word)];
-    if (!text) return [word + ' ', shown];
-    const [before, after] = text.split('*');
-    return [before, shown, after];
+const NOISE = [
+    [/^files? of tools$/, 'tool file'], [/^files? in caches$/, 'cache file'],
+    [/^files? only looked for in one run$/, 'file lookup'],
+    [/^arguments? that looks? random$/, 'random argument'],
+    [/^cache files? maybe changed$/, 'cache file opened for writing',
+        'cache files opened for writing'],
+    [/^places? where nothing was found$/, 'failed lookup'],
+    [/^director(y|ies) listed$/, 'directory listing'], [/^files? only checked$/, 'file check'],
+    [/^harmless programs? not watched$/, 'harmless program not recorded',
+        'harmless programs not recorded'],
+    [/^common variables? looked up$/, 'common variable'],
+    [/^variables? read (together|all)/, 'variable read in bulk', 'variables read in bulk'],
+    [/^hosts? looked up only$/, 'host only resolved', 'hosts only resolved'],
+    [/^name servers? asked$/, 'DNS server'], [/^services? of the system used$/, 'system service'],
+    [/^connections? of/, 'self-connection'],
+];
+function noise(item) {
+    const [, n, what] = item.match(/^(\d+) (.*)$/) || [], known = NOISE.find(k => k[0].test(what));
+    return known ? count(+n, known[1], known[2]) : item;
 }
+
+const GAPS = new Map([
+    ['The system does not allow watching', 'Protected by the system'],
+    ['Statically linked, so library calls are invisible', 'Statically linked'],
+    ['Built for another processor architecture', 'Other CPU architecture'],
+    ['Runtell could not get into', 'Injection failed'],
+    ['Tracing system calls is not available for', 'No system call tracing'],
+    ['Events were lost on the way from', 'Events lost'],
+    ['Still running, so what it does from now on is unknown', 'Still running at the end'],
+]);
+function gap(line) {
+    const at = line.indexOf(': '), known = GAPS.get(line.slice(0, at));
+    if (known) return known + line.slice(at);
+    return line.replace(/^How (\d+ process(es)?) started$/, 'Start of $1')
+        .replace(': Runtell does not watch this here yet', ': not watched');
+}
+
+const PROCESSES = 'What programs did';
+const SECTIONS = new Map(two ? [
+    ['Settings', 'Config'], ['Environment variables', 'Env'], ['Programs', 'Executable'],
+    ['Libraries', 'Library'], ['Files', 'File'], ['Changed', 'File'], ['Other files read', 'File'],
+    [PROCESSES, 'Process'],
+] : [
+    ['Opened for writing, maybe changed', 'Opened for writing'], ['Configuration read', 'Config'],
+    ['Environment variables', 'Env'], ['Looked for, but not found', 'Not found'],
+    ['Not allowed', 'Permission denied'], ['Checked for access, but has none', 'No access'],
+    ['Failed for another reason', 'Failed'], ['Other files read', 'Read'],
+]);
+const sectionOf = f => SECTIONS.get(f.section) || f.section;
 
 /* ---- Programs ---- */
 
@@ -213,7 +239,7 @@ function parts(p, i) {
 const onItsOwn = (p, i) =>
     parts(p, i).reduce((sum, [from, to, own]) => sum + (own ? to - from : 0), 0);
 
-/* In a single run the programs that worked longest have a color, like the services in a trace. */
+/* In a single run the programs with the most time have a color, like the services in a trace. */
 const colors = new Map();
 if (!two) {
     const sums = [...sameName].map(([name, list]) =>
@@ -254,11 +280,10 @@ function timeIn(i, {p, at}) {
     return both ? at[1 - i] - p.runs[1 - i].start + p.runs[i].start : at[1 - i];
 }
 
-const PROGRAMS = 'What programs did';
 const ranOnce = f => /^ran only/.test(f.what || '');
-const isExit = f => f.section === PROGRAMS && /^(exit code|killed by)/.test(f.a || f.b || '');
+const isExit = f => f.section === PROCESSES && /^(exit code|killed by)/.test(f.a || f.b || '');
 
-/* Some sentences are better as a word and what each of the runs had. */
+/* Some sentences fit into the table as a word and what each of the runs had. */
 function simplify(f) {
     const each = /^(\D*?):? (\d.*) in A, (\d.*) in B$/.exec(f.what || '');
     const asked = /^looked for only in ([AB]), not found$/.exec(f.what || '');
@@ -270,9 +295,9 @@ function simplify(f) {
 /* How the culprit ended is no difference among others, but where they lead to. */
 const differences = !two ? [] :
     data.findings.map(simplify).filter(f => !(culprit && isExit(f) && f.program === culprit.i));
-const ending = run => run ? run.result || 'its end was not seen' : 'did not run';
+const ending = run => run ? run.result || 'not recorded' : 'not run';
 const finish = !two || !culprit ? null : {
-    name: title(culprit), section: 'Programs', no: 'end', program: culprit.i,
+    name: title(culprit), section: PROCESSES, no: 'exit', program: culprit.i,
     a: ending(culprit.runs[0]), b: ending(culprit.runs[1]),
     at: culprit.runs.map(r => r ? r.end : null),
 };
@@ -285,7 +310,7 @@ if (finish) finish.place = {f: finish, p: culprit, at: finish.at};
 const lists = p => [p.files, p.net, p.vars];
 /* A mark is {f, p, at, words}. The words are only there if that program has seen something else. */
 const wordsAt = m => m.words || [m.f.a, m.f.b];
-const kindOf = f => ({'Network': 1, 'Environment variables': 2, [PROGRAMS]: 3})[f.section] || 0;
+const kindOf = f => ({'Network': 1, 'Environment variables': 2, [PROCESSES]: 3})[f.section] || 0;
 const byName = [new Map(), new Map(), new Map(), new Map()];
 for (const f of differences) {
     const p = programs[f.program];
@@ -318,21 +343,7 @@ const above = programs.filter(isAbove);
 const nearest = !culprit ? [] : [[culprit], above].map(before).find(list => list.length) || [];
 const near = [...new Set(nearest.map(m => m.f))];
 for (const m of [...nearest].reverse()) m.f.place = m;
-
-/* Otherwise one of each kind before there is a second one. */
-const amounts = new Map(), varied = [];
-for (const f of differences) {
-    const n = amounts.get(f.section) || 0;
-    amounts.set(f.section, n + 1);
-    varied.push([n, f]);
-}
-varied.sort((x, y) => x[0] - y[0]);
-const FEW = 4;
-const first = (near.length ? [...near] : varied.map(v => v[1]))
-    .slice(0, differences.length > FEW ? FEW - 1 : FEW);
-const timeOf = f => f.place ? timeIn(here, f.place) || 0 : 0;
-first.sort((x, y) => timeOf(x) - timeOf(y));
-const ordered = [...new Set([...first, ...near, ...differences])];
+const ordered = [...new Set([...near, ...differences])];
 ordered.forEach((f, i) => { f.no = i + 1; });
 const stops = finish ? [...ordered, finish] : ordered;
 
@@ -414,8 +425,8 @@ const MOST_STEPS = 200;
 const state = {
     from: 0, to: end,    /* what part of the time is shown */
     query: '',
-    quiet: false,        /* also what hardly ever matters */
-    all: false,          /* the table of differences */
+    quiet: false,        /* also the noise */
+    all: false,          /* all differences */
     chosen: null,        /* the difference that was gone to */
     open: new Set(culprit ? [culprit.i] : []),
     folded: new Set(programs.filter(p => p.only >= 0 && p.kids.length && !p.hot).map(p => p.i)),
@@ -454,51 +465,39 @@ const root = document.documentElement;
 const isDark = () => root.dataset.theme ? root.dataset.theme === 'dark'
                                         : matchMedia('(prefers-color-scheme: dark)').matches;
 const systems = new Map([['macos', 'macOS'], ['linux', 'Linux'], ['windows', 'Windows']]);
-const placeOf = r => [`${systems.get(r.os) || r.os} ${r.arch}`,
-    r.started.replace('T', ' ').replace(/(:\d\d)?Z$/, ' UTC')].filter(Boolean).join(', ');
+
+const dateOf = r => r.started.replace('T', ' ').replace(/(:\d\d)?Z$/, ' UTC');
 
 function head() {
     const commands = [...new Set(runs.map(r => r.command))].join('  /  ');
-    const same = two && placeOf(runs[0]) === placeOf(runs[1]);
-    const switcher = el('button', {
-        class: 'quiet icon', title: 'Light or dark', 'aria-label': 'Light or dark',
-        onclick: () => { root.dataset.theme = isDark() ? 'light' : 'dark'; },
-    }, svg('svg', {width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true'},
-           svg('circle', {cx: 8, cy: 8, r: 6.2, class: 'ring'}),
-           svg('path', {d: 'M8 1.8a6.2 6.2 0 0 1 0 12.4z', class: 'half'})));
-    const copier = el('button', {class: 'quiet', onclick: () => copy(copier)}, 'Copy as text');
-    const result = r => !r.result ? el('span', {class: 'bad'}, 'the record was cut short') :
-        el('span', {class: r.bad ? 'bad' : 'good'}, (r.bad ? '\u2715 ' : '\u2713 ') + r.result);
-    return el('header', {class: 'head'},
-        el('div', null, el('span', {class: 'command code'}, commands),
-           runs.map((r, i) => el('span', {class: 'run'},
-               two ? key(i) : null, el('b', null, bare[i]),
-               result(r), el('span', {class: 'num'}, duration(r.took)),
-               same ? null : el('span', {class: 'dim'}, placeOf(r)))),
-           same ? el('span', {class: 'dim place'}, 'both on ' + placeOf(runs[0])) : null),
-        el('span', {class: 'tools'}, copier, switcher));
+    const switcher = el('button', {class: 'plain', onclick: () => {
+        root.dataset.theme = isDark() ? 'light' : 'dark';
+    }}, 'Theme');
+    const copier = el('button', {class: 'plain', onclick: () => copy(copier)}, 'Copy');
+    const result = r => !r.result ? el('td', {class: 'bad'}, 'truncated')
+        : el('td', {class: r.bad ? 'bad' : null}, term(r.result));
+    return el('header', {class: 'head'}, el('h1', {class: 'code'}, commands),
+        el('span', {class: 'tools'}, copier, ' ', switcher),
+        el('table', {class: 'runs'}, el('tbody', null, runs.map((r, i) => el('tr', null,
+            two ? el('td', null, key(i)) : null, el('td', {class: 'code'}, r.name), result(r),
+            el('td', {class: 'num'}, duration(r.took)),
+            el('td', {class: 'dim'}, `${systems.get(r.os) || r.os} ${r.arch}`),
+            el('td', {class: 'dim num'}, dateOf(r)))))));
 }
 
-/* ---- The answer ---- */
+/* ---- The result ---- */
 
-/* A difference as a sentence. */
-function says(f) {
-    const name = code(strip(cut(f.name, 70))), words = wordsAt(placeAt(f));
-    const mine = words[here], theirs = words[other];
-    const me = called[here], them = called[other];
-    if (/^other contents/.test(f.what || '')) return [name, ' has other contents'];
-    if (ranOnce(f)) return [name, ' ', named(f.what)];
-    if (f.what) return [name, ': ', named(f.what)];
-    if (mine === theirs) return [name, ' has another value, which is hidden'];
-    if (mine === 'not found' && !theirs) {
-        return [name, ` was looked for only in ${me}, and not found`];
-    }
-    if (FAILURES.has(mine)) return [name, ` ${FAILURES.get(mine)} in ${me}`];
-    if (!theirs || FAILURES.has(theirs)) {
-        return [name, ` was ${alone(mine || theirs)} only in ${me}`];
-    }
-    if (!mine) return [name, ` was ${alone(theirs)} only in ${them}`];
-    return [name, `: ${alone(theirs)} in ${them}, ${alone(mine)} in ${me}`];
+/* A difference in a few words. */
+function brief(f) {
+    const name = code(cut(strip(f.name), 70)), words = wordsAt(placeAt(f));
+    const mine = words[here], theirs = words[other], where = called[mine ? here : other];
+    if (/^other contents/.test(f.what || '')) return [name, ' content differs'];
+    if (f.what) return [name, ' ', named(f.what)];
+    if (mine === theirs) return [name, ' differs (masked)'];
+    if (!mine || !theirs) return [name, ` ${term(mine || theirs)} only in ${where}`];
+    if (isBad(mine)) return [name, ` ${term(mine)} in ${called[here]}`];
+    return [name, ': ', value(term(theirs)), ` in ${called[other]}, `,
+            value(term(mine)), ` in ${called[here]}`];
 }
 
 /* Who used the time: at every moment those that are on their own share it. Longest first. */
@@ -531,298 +530,218 @@ function shares(i) {
     }).sort((x, y) => y.time - x.time);
 }
 
-/* The headline and what is below it. */
-function answer() {
-    if (!two) return culprit ? answerFailure() : answerTime();
-    if (culprit) return answerCulprit();
-    const results = runs.map(r => endedAs(r.result)), isSame = results[0] === results[1];
-    const ended = isSame ? `Both ${results[0].replace(/^was/, 'were')}. `
-                         : `${called[0]} ${results[0]}, ${called[1]} ${results[1]}. `;
-    const total = differences.length + (data.more || 0);
-    if (!total) return [['No differences that matter'], [ended, pace(), moved()]];
-    if (total === 1) return [says(differences[0]), [ended, pace()]];
-    if (total < FEW) {
-        const shown = differences.map(f => code(cut(strip(f.name), 40)));
-        return [[listOf(shown), ' differ'], [ended, pace()]];
-    }
-    const kinds = [...amounts].map(([kind, n]) => `${titleOf(kind)} ${n}`).join(', ');
-    return [[`${number(total)} differences`], [kinds + '. ', ended, pace()]];
-}
+const outcome = run => run ? run.result ? term(run.result) : 'no exit recorded' : 'not run';
 
-const endedAs = result => !result ? 'was not seen to end'
-    : /^killed/.test(result) ? 'was ' + result : 'ended with ' + result;
-
-function answerCulprit() {
-    const name = p => code(cut(title(p), 60)), p = name(culprit), where = called[worse];
-    const ended = i => culprit.runs[i] ? endedAs(culprit.runs[i].result) : 'did not run';
-    const against = `; in ${called[other]} it ${ended(other)}.`;
-    if (near.length) {
-        const {place} = near[0], isOwn = place.p === culprit;
-        const later = duration(culprit.runs[worse].end - timeIn(worse, place));
-        return [says(near[0]), ['That is the first difference that matters in ', name(place.p),
-                                `. ${later} later `, isOwn ? 'it' : p, ' ', ended(worse), against]];
+/* What failed, and what came before it. Only the order is known, not the cause. */
+function verdict() {
+    if (!culprit) {
+        const isSame = two && !differences.length && !data.more;
+        return [isSame ? ['No differences'] : null, two ? pace() : selfTimes()];
     }
-    const failure = [`In ${where} it ${ended(worse)}`, against, ' '];
-    if (!differences.length) {
-        return [[p, ` failed in ${where}, and nothing else that matters was different`],
-                [failure, 'What it printed may say more: Runtell does not record that.']];
+    const name = p => code(cut(title(p), 80)), failure = culprit.runs[worse];
+    if (!two) {
+        const missed = lists(culprit).flat()
+            .filter(e => e[1] && isBad(names[e[2]]) && e[3] <= failure.end)
+            .sort((x, y) => y[3] - x[3])[0];
+        return [[name(culprit), ': ', outcome(failure)],
+                missed && ['Last unsuccessful call: ', code(strip(names[missed[0]])),
+                           ` ${term(names[missed[2]])}, ${duration(failure.end - missed[3])}`,
+                           ' before exit'], selfTimes()];
     }
-    return [[p, culprit.only < 0 ? ` failed in ${where}` : ` ran only in ${where}, and failed`],
-            [failure, 'Nothing that matters was different in it before that, only elsewhere.']];
-}
-
-function answerFailure() {
-    const run = culprit.runs[0], missed = lists(culprit).flat()
-        .filter(e => e[1] && isBad(names[e[2]]) && e[3] <= run.end).sort((x, y) => y[3] - x[3])[0];
-    const hint = missed && ['The last thing that was missing or failed before that, ',
-                            duration(run.end - missed[3]), ' earlier: ',
-                            tell(names[missed[2]], names[missed[0]]), '. '];
-    return [[code(cut(title(culprit), 60)), ' failed: ' + run.result], [hint, whereTimeWent()]];
+    const title_ = [name(culprit), `: ${outcome(failure)} in ${called[worse]}, `,
+                    `${outcome(culprit.runs[other])} in ${called[other]}`];
+    if (!near.length) {
+        return [title_, ordered.length ? 'No earlier difference in this process'
+                                       : 'No other differences'];
+    }
+    const {place} = near[0], ahead = duration(failure.end - timeIn(worse, place));
+    return [title_, ['First difference: ', brief(near[0]),
+                     place.p === culprit ? '' : [' (', name(place.p), ')'],
+                     `, ${ahead} before exit`]];
 }
 
 const partOf = time => Math.min(100, Math.round(time / Math.max(1, runs[0].took) * 100));
 
-function answerTime() {
-    const longest = shares(0)[0];
-    if (!longest) return [['Runtell saw nothing of it'], []];
-    return [[longest.shown, ` took ${partOf(longest.time)} % of the time`], whereTimeWent()];
-}
-
-function whereTimeWent() {
-    const [longest, ...rest] = shares(0);
-    if (!longest) return [];
-    const others = rest.slice(0, 3).filter(s => partOf(s.time) >= 2);
-    const total = duration(runs[0].took);
-    return [longest.shown, ` was on its own for ${duration(longest.time)} of the ${total}`,
-            others.length ? ', ' : '',
-            listOf(others.map(s => [s.shown, ' ' + duration(s.time)])), '.'];
-}
-
-function pace() {
-    const [a, b] = runs.map(r => r.took), slow = b > a ? 1 : 0;
-    const ratio = Math.max(a, b) / Math.max(1, Math.min(a, b));
-    const more = ratio >= 2 ? ratio.toFixed(1) + ' times as long'
-                            : duration(Math.abs(b - a)) + ' longer';
-    return Math.abs(b - a) < 1000 ? '' : `${called[slow]} took ${more}. `;
-}
-
-/* Which programs made the runs faster or slower. */
-function moved() {
-    const before = new Map(shares(0).map(s => [s.name, s.time]));
-    const list = shares(1).map(s => ({...s, time: s.time - (before.get(s.name) || 0)}))
-        .filter(s => Math.abs(s.time) > Math.max(5000, runs[0].took * .03))
-        .sort((x, y) => Math.abs(y.time) - Math.abs(x.time)).slice(0, 3);
+function selfTimes() {
+    const list = shares(0).slice(0, 4).filter((s, i) => !i || partOf(s.time) >= 2);
     if (!list.length) return null;
-    const each = s =>
-        [s.shown, ` took ${duration(Math.abs(s.time))} ${s.time > 0 ? 'more' : 'less'}`];
-    return ['In all, ', listOf(list.map(each)), '. Times change from run to run.'];
+    return ['Self time: ', listOf(list.map(s =>
+        [s.shown, ` ${duration(s.time)} (${partOf(s.time)}%)`]))];
 }
 
-/* ---- What was different ---- */
+const change = us =>
+    Math.abs(us) < 1000 ? '0' : (us > 0 ? '+' : '\u2212') + duration(Math.abs(us));
 
-const titleOf = section => section === PROGRAMS ? 'Programs' : section;
+/* Which run was slower, and which processes made it so. */
+function pace() {
+    const took_ = runs.map(r => r.took), slow = took_[1] > took_[0] ? 1 : 0;
+    const [more, less] = [took_[slow], took_[1 - slow]], ratio = more / Math.max(1, less);
+    if (more - less < 1000) return null;
+    const before = new Map(shares(1 - slow).map(s => [s.name, s.time]));
+    const moved = shares(slow).map(s => ({...s, time: s.time - (before.get(s.name) || 0)}))
+        .filter(s => Math.abs(s.time) > Math.max(5000, less * .03))
+        .sort((x, y) => Math.abs(y.time) - Math.abs(x.time)).slice(0, 3);
+    return [`${called[slow]} took ` + (ratio >= 2 ? `${ratio.toFixed(1)}\u00d7 as long as `
+                                                  : `${duration(more - less)} longer than `),
+            called[1 - slow], moved.length ? ': ' : '',
+            listOf(moved.map(s => [s.shown, ' ' + change(s.time)]))];
+}
+
+/* ---- Differences ---- */
+
 /* What one of the runs had, in a few words. */
 function half(f, i, words = wordsAt(placeAt(f))) {
-    if (ranOnce(f)) return f.what.includes('in ' + letters[i]) ? 'ran' : 'did not run';
+    if (ranOnce(f)) {
+        const [, end_] = f.what.split(' -> ');
+        const ran = f.what.includes('in ' + letters[i]);
+        return !ran ? '\u2013' : end_ ? 'run, ' + term(end_) : 'run';
+    }
     if (f.what && !f.word) return '';
-    return words[i] ? alone(words[i]) : 'not used';
+    return words[i] ? (f.word === 'wrote' ? 'written: ' : '') + term(words[i]) : '\u2013';
 }
+/* What the two values are of. */
+const noteOn = f => /^other contents/.test(f.what || '') ? 'content differs'
+    : f.a && f.a === f.b ? 'differs, masked'
+    : f.what && !f.word && !ranOnce(f) ? named(f.what) : '';
 
-/*
- * The runs are one line as long as they do the same, and then one line for each. Where they part
- * is the first difference.
- */
-function fork() {
-    const list = finish ? [...first, finish] : first, more = ordered.length - first.length;
-    const both = programs.filter(p => p.only < 0).length;
-    const line = (d, side) => svg('path', {d, class: side});
-    const box = el('div', {class: 'fork'},
-        el('div', {class: 'trunk'}, el('span', null, 'The same in both'), el('i'),
-           el('small', null, count(both, 'program'))),
-        svg('svg', {class: 'switch', viewBox: '0 0 60 164', 'aria-hidden': 'true'},
-            line('M0 78.5C34 78.5 26 38 60 38', 'a'), line('M0 85.5C34 85.5 26 126 60 126', 'b')),
-        list.map((f, i) => station(f, list[i - 1])));
-    if (more > 0) box.insertBefore(moreStation(more), finish ? box.lastChild : null);
+const FIRST = 10, OMITTED = 'omitted (report size limit)';
+const headsOf = () => runs.map((_, i) => el('th', null, key(i), canSay ? ' ' + called[i] : ''));
+
+function differencesTable() {
+    const isTimed = near.length > 0, list = state.all ? stops : stops.slice(0, FIRST);
+    const box = el('section', {class: 'found'}), total = number(stops.length + (data.more || 0));
+    box.append(el('h2', null, 'Differences ', el('span', {class: 'dim'}, total)),
+        el('table', {class: 'list'}, el('thead', null, el('tr', null,
+            el('th'), el('th', null, 'Type'), el('th', null, 'Name'), headsOf(),
+            el('th', null, 'Process'),
+            isTimed ? el('th', {class: 'num'}, 'Before exit') : null)),
+        el('tbody', null, list.map((f, i) => differenceRow(f, list[i - 1], isTimed)))));
+    if (stops.length > FIRST) {
+        box.append(el('button', {class: 'wide', onclick: () => {
+            state.all = !state.all;
+            const next = differencesTable();
+            box.replaceWith(next);
+            next.querySelector('.wide').focus({preventScroll: true});
+        }}, state.all ? `Show first ${FIRST}` : `Show all ${number(stops.length)}`));
+    }
+    if (data.more) box.append(el('p', {class: 'dim'}, `${number(data.more)} more ${OMITTED}`));
     return box;
 }
 
-function station(f, previous) {
-    const words = i => {
-        const where = el('span', {class: previous ? 'where' : null}, ` in ${called[i]}`);
-        return el('span', {class: 'says ' + sides[i]},
-            el('b', {class: isWrong(wordsAt(placeAt(f)), i) ? 'bad' : null}, half(f, i)), where);
-    };
-    const track = i => {
-        const run = f === finish && culprit.runs[i], bad = run && run.bad;
-        const sign = f !== finish ? f.no : !run ? '\u2013' : bad ? '\u2715' : '\u2713';
-        return el('span', {class: 'track ' + sides[i], 'aria-hidden': 'true'},
-                  el('span', {class: 'dot' + (bad ? ' wrong' : '')}, sign));
-    };
-    const what = el('span', {class: 'what'},
-        el('span', {class: 'code', title: f.name}, shortPath(f.name, 30)),
-        el('small', null, noteOn(f, previous)));
-    return el('button', {class: 'station', onclick: () => go(f)},
-              words(0), track(0), what, track(1), words(1));
-}
-
-function noteOn(f, previous) {
-    if (f.what && !ranOnce(f)) return f.word || named(f.what);
-    if (!near.length) return titleOf(f.section);
-    if (!previous) return 'first difference';
-    return duration(Math.max(0, timeOf(f) - timeOf(previous))) + ' later';
-}
-
-function moreStation(more) {
-    const words = () => state.all ? 'hide them' : 'show all', text = el('small', null, words());
-    const button = el('button', {class: 'station rest', 'aria-expanded': 'false', onclick: () => {
-        state.all = !state.all;
-        text.textContent = words();
-        button.setAttribute('aria-expanded', state.all ? 'true' : 'false');
-        drawTable();
-    }}, el('span', {class: 'says a'}), el('span', {class: 'track a'}),
-        el('span', {class: 'what'}, el('span', null, `${number(more)} more`), text),
-        el('span', {class: 'track b'}));
-    return button;
-}
-
-/* All of them, by kind. */
-const table = el('div', {class: 'table', hidden: true});
-
-function drawTable() {
-    const body = el('tbody'), kinds = new Map();
-    table.hidden = !state.all;
-    if (!state.all) return;
-    for (const f of ordered) {
-        if (!kinds.has(f.section)) kinds.set(f.section, []);
-        kinds.get(f.section).push(f);
-    }
-    for (const [kind, list] of kinds) {
-        body.append(el('tr', {class: 'kind'}, el('th', {colspan: 5}, titleOf(kind) + ' ',
-                                                el('span', {class: 'dim'}, number(list.length)))),
-                    ...list.map(differenceRow));
-    }
-    if (data.more) {
-        const left = count(data.more, 'more is', 'more are') + ' not in this report.';
-        body.append(el('tr', null, el('td', {colspan: 5, class: 'dim'}, left)));
-    }
-    table.replaceChildren(el('table', null, el('thead', null, el('tr', null,
-        el('th'), el('th', null, 'All differences'), el('th', null, key(0)), el('th', null, key(1)),
-        el('th', null, 'Program'))), body));
-}
-
-function differenceRow(f) {
-    const p = programs[f.program], times = f.times ? ` \u00d7${f.times}` : '', words = [f.a, f.b];
-    const cell = i => el('td', {class: isWrong(words, i) ? 'bad' : words[i] ? null : 'dim'},
-                         f.word && !i ? f.word + ': ' : '', half(f, i, words));
-    return el('tr', {class: p ? 'go' : null, onclick: () => go(f, p)},
-        el('td', {class: 'num dim'}, f.no),
+function differenceRow(f, previous, isTimed) {
+    const isEnd = f === finish, p = isEnd ? culprit : programs[f.program], note = noteOn(f);
+    /* If the process that failed has seen it, then as that one did. */
+    const place = isEnd ? null : near.includes(f) ? f.place : p && {f, p, at: f.at};
+    const words = place ? wordsAt(place) : [f.a, f.b];
+    const isBadAt = i => isEnd ? culprit.runs[i] && culprit.runs[i].bad : isWrong(words, i);
+    const type = previous && sectionOf(previous) === sectionOf(f) ? '' : sectionOf(f);
+    const time = isTimed && near.includes(f)
+        ? duration(culprit.runs[worse].end - timeIn(worse, f.place)) : '';
+    return el('tr', {class: p ? 'go' : null, 'data-no': f.no,
+                     onclick: () => place ? go(f, place.p) : go(f)},
+        el('td', {class: 'num dim'}, isEnd ? '' : f.no),
+        el('td', {class: 'dim type'}, type),
         el('td', null, p ? el('button', {class: 'code'}, f.name) : code(f.name),
-           el('span', {class: 'dim'}, times)),
-        f.what && !f.word ? el('td', {colspan: 2}, named(f.what)) : [cell(0), cell(1)],
-        el('td', {class: 'code dim'}, p ? cut(title(p), 40) : ''));
+           f.times ? ` \u00d7${f.times}` : '',
+           note ? el('span', {class: 'dim'}, ' ' + note) : null),
+        [0, 1].map(i => el('td', {class: isBadAt(i) ? 'bad' : null}, value(half(f, i, words)))),
+        el('td', {class: 'code dim'}, place ? cut(title(place.p), 40) : ''),
+        isTimed ? el('td', {class: 'num dim'}, time) : null);
 }
 
-/* ---- Where nothing was different: a single line, and what happened along it ---- */
+/* ---- What a single run did: the same as the text of `runtell show` ---- */
 
-const stop = (name, note, last) =>
-    el('div', {class: 'stop' + (last ? ' last' : '')}, name, el('i'), note);
+const EACH = 6;
 
-function sameLine() {
-    const seen = (kind, words) => new Set(programs.flatMap(p => lists(p)[kind])
-        .filter(e => e[1] && (!words || words.includes(names[e[2]]))).map(e => e[0])).size;
-    const read = seen(0, ['read', 'loaded']), hosts = seen(1);
-    const written = seen(0, ['written', 'maybe changed', 'written and deleted']);
-    const facts = [
-        count(programs.filter(p => p.only < 0).length, 'program'),
-        read ? count(read, 'file') + ' read' : 'No files read',
-        written ? count(written, 'file') + ' written' : 'No files written',
-        hosts ? count(hosts, 'host') : 'No network',
-    ];
-    const [a, b] = runs.map(r => r.result || 'the record was cut short');
-    return el('div', {class: 'flat'},
-        facts.map(text => stop(el('b', null, text), el('small', null, 'the same in both'))),
-        stop(el('b', null, a === b ? a : `${a}, ${b}`),
-             el('small', null, a === b ? 'in both' : ''), true));
-}
-
-/* The same as the text of `runtell show`, without the programs. */
-const whole = new Set();
-const EACH = 4;
-
-function actionLine() {
-    const kinds = new Map(), [run] = runs;
+function summaryTable() {
+    const kinds = new Map(), body = el('tbody');
     for (const s of data.summary) {
         if (!kinds.has(s.section)) kinds.set(s.section, []);
         kinds.get(s.section).push(s);
     }
-    const box = el('div', {class: 'flat'}, [...kinds].map(([kind, list]) => {
-        const all = whole.has(kind), items = list.slice(0, all ? list.length : EACH).map(action);
-        if (list.length > EACH) {
-            const text = all ? 'fewer' : `and ${number(list.length - EACH)} more`;
-            items.push(el('li', null, el('button', {class: 'dim', 'data-kind': kind, onclick() {
-                if (all) whole.delete(kind); else whole.add(kind);
-                const next = actionLine(), buttons = [...next.querySelectorAll('[data-kind]')];
-                box.replaceWith(next);
-                buttons.find(b => b.dataset.kind === kind).focus({preventScroll: true});
-            }}, text)));
-        }
-        return stop(el('b', null, kind), el('ul', null, items));
-    }));
-    const result = el('b', {class: run.bad ? 'bad' : null},
-                      run.result || 'the record was cut short');
-    const last = stop(result, el('small', null, 'after ' + duration(run.took)), true);
-    if (run.bad) last.classList.add('wrong');
-    box.append(last);
-    return box;
+    for (const list of kinds.values()) {
+        const cell = el('td'), fillCell = all => {
+            cell.replaceChildren(...list.slice(0, all ? list.length : EACH).map(action));
+            if (list.length <= EACH) return;
+            cell.append(el('button', {class: 'dim', onclick: () => {
+                fillCell(!all);
+                cell.lastChild.focus({preventScroll: true});
+            }}, all ? 'Show less' : `Show ${number(list.length - EACH)} more`));
+        };
+        fillCell(false);
+        body.append(el('tr', null, el('th', null, sectionOf(list[0])), cell));
+    }
+    return el('section', {class: 'found'}, el('h2', null, 'Summary'),
+              el('table', {class: 'summary'}, body));
 }
 
 function action(s) {
-    const can = s.program >= 0;
-    const place = can && {f: s, p: programs[s.program], at: s.at};
-    return el('li', null,
-        s.what ? el('span', {class: runs[0].bad && isBad(s.what) ? 'bad' : 'dim'}, s.what) : null,
-        el(can ? 'button' : 'span', {class: can ? 'code' : null, title: s.name,
-                                     onclick: can && (() => go({...s, place}))},
-           shortPath(s.name, 30)));
+    const can = s.program >= 0, place = can && {f: s, p: programs[s.program], at: s.at};
+    const name = el(can ? 'button' : 'span', {class: can ? 'code' : null,
+                                              onclick: can && (() => go({...s, place}))}, s.name);
+    if (!s.what) return el('div', null, name);
+    const isWrong_ = runs[0].bad && isBad(s.what);
+    return el('div', null, el('span', {class: isWrong_ ? 'bad' : 'dim'}, term(s.what)), ' ', name);
 }
 
-function story() {
-    const [headline, sub] = answer(), title_ = el('h1', null, headline);
-    const left = data.left && `Left out, because it hardly ever matters: ${data.left}.`;
-    const notes = [...data.notes.map(named), left].filter(Boolean).map(n => el('p', null, n));
-    if (data.gaps.some(g => g.length)) {
-        notes.push(el('p', null, el('a', {href: '#unseen'}, 'What Runtell could not see')));
+/* ---- What the lists leave out ---- */
+
+function remarks() {
+    const list = [], blind = [0, 1].filter(i => data.gaps[i] && data.gaps[i].length);
+    if (two && (runs[0].os !== runs[1].os || runs[0].arch !== runs[1].arch)) {
+        list.push('Different systems: system programs, libraries and files are not compared');
     }
-    document.title = cut(title_.textContent, 80) + ' - ' + cut(runs[0].command, 40);
-    return el('section', {class: 'story'}, title_, el('p', {class: 'sub'}, sub),
-        !two ? actionLine() : stops.length ? fork() : sameLine(), table,
-        notes.length ? el('div', {class: 'note'}, notes) : null);
+    if (data.contents === false) {
+        list.push('File contents are not compared: missing in at least one record');
+    }
+    runs.forEach((r, i) => {
+        if (!r.skipped) return;
+        const where = two ? ` in ${called[i]}` : '';
+        list.push(`${count(r.skipped, 'unknown event')} skipped${where} (from a newer Runtell)`);
+    });
+    if (blind.length) {
+        const where = two ? ' in ' + blind.map(i => called[i]).join(' and ') : '';
+        list.push(el('a', {href: '#unseen'}, `Incomplete recording${where}`));
+    }
+    if (data.left) list.push('Hidden as noise: ' + data.left.split(', ').map(noise).join(', '));
+    if (!list.length) return null;
+    return el('div', {class: 'remarks dim'}, list.map(text => el('p', null, text)));
+}
+
+function result() {
+    const [title_, ...lines] = verdict().filter((x, i) => !i || x);
+    const what = title_ && el('p', {class: 'verdict'}, title_);
+    const plain = what ? what.textContent : two ? count(ordered.length, 'difference') : '';
+    document.title = [cut(runs[0].command, 60), cut(plain, 80), 'Runtell'].filter(Boolean)
+        .join(' - ');
+    const top = el('section', {class: 'result'}, what, lines.map(l => el('p', null, l)));
+    return [top.firstChild && top,
+            !two ? summaryTable() : stops.length ? differencesTable() : null, remarks()];
 }
 
 /* ---- As text ---- */
 
 /* In Markdown a name could be anything, too, such as a link. So names are code. */
 const asCode = text => '`' + text.replace(/`/g, "'") + '`';
-const plainly = text => /^[\w ,-]*$/.test(text) ? text : asCode(text);
+const plainly = text => /^[\w ,\u2013-]*$/.test(text) ? text : asCode(text);
 const markdown = node => [...node.childNodes].map(c => c.nodeType === 3 ? c.data
     : c.classList.contains('code') ? asCode(c.textContent) : markdown(c)).join('');
 
 function asText() {
-    const [headline, sub] = answer().map(content => markdown(el('span', null, content)).trim());
-    const cell = text => plainly(text).replace(/\|/g, '\\|'), lines = [headline, '', sub, ''];
-    const row = f => [asCode(f.name), ...f.what && !f.word ? [named(f.what), '']
-                                                           : [half(f, 0), half(f, 1)]];
+    const cell = text => plainly(text).replace(/\|/g, '\\|');
+    const text = verdict().filter(Boolean).map(line => markdown(el('span', null, line)));
+    const lines = [asCode(runs.map(r => r.command)[0]), '', ...text.flatMap(line => [line, ''])];
     if (stops.length) {
         lines.push(`| | ${cell(called[0])} | ${cell(called[1])} |`, '| --- | --- | --- |');
         for (const f of stops.slice(0, 20)) {
-            const [name, a, b] = row(f);
-            lines.push(`| ${name.replace(/\|/g, '\\|')} | ${cell(a)} | ${cell(b)} |`);
+            const note = noteOn(f), name = asCode(f.name).replace(/\|/g, '\\|');
+            const values_ = [0, 1].map(i => cell(half(f, i))).join(' | ');
+            lines.push(`| ${name}${note ? ' ' + plainly(note) : ''} | ${values_} |`);
         }
         if (stops.length > 20) lines.push('', `and ${number(stops.length - 20)} more`);
         lines.push('');
     }
-    const how = two ? 'compared' : 'recorded';
-    lines.push(`${asCode(runs[0].command)}, ${how} with Runtell ${data.tool}`);
+    lines.push(`Runtell ${data.tool}`);
     return lines.join('\n');
 }
 
@@ -833,13 +752,13 @@ async function copy(button) {
         await navigator.clipboard.writeText(asText());
         done = true;
     } catch { /* The browser does not allow it. */ }
-    button.textContent = done ? 'Copied' : 'Could not copy';
+    button.textContent = done ? 'Copied' : 'Not allowed';
     setTimeout(() => { button.textContent = before; }, 1500);
 }
 
 /* ---- Time ---- */
 
-const ruler = el('div', {class: 'time'}), rows = el('div', {class: 'rows'});
+const ruler = el('div', {class: 'time', title: 'Drag to zoom'}), rows = el('div', {class: 'rows'});
 const tip = el('div', {class: 'tip', hidden: true, role: 'tooltip'});
 const now = el('div', {class: 'now', hidden: true});
 let width = 600;
@@ -892,7 +811,7 @@ function drawRuler({list, step}) {
         at(el('span', {class: 'tick'}, isFree(x(t)) ? tickName(t, step) : '\u200b'), x(t))), now);
     const lines = list.map(t => at(el('i'), x(t)));
     if (flag !== null) {
-        const text = (two ? called[worse] + ' ' : '') + 'failed';
+        const text = (two ? letters[worse] + ' ' : '') + outcome(culprit.runs[worse]);
         const place = 'flag' + (flag > width - 60 ? ' at-end' : '');
         ruler.append(at(el('span', {class: place}, text), flag));
         lines.push(at(el('i', {class: 'wrong'}), flag));
@@ -902,7 +821,7 @@ function drawRuler({list, step}) {
 
 /* ---- Rows ---- */
 
-const HIGH = two ? 44 : 30, MIDDLE = HIGH / 2;
+const HIGH = two ? 36 : 24, MIDDLE = HIGH / 2;
 
 /*
  * A program is a line for as long as it ran: thick while it was on its own, thin while one that
@@ -914,7 +833,7 @@ function bar(p, i) {
     const list = parts(p, i);
     const seen = list.filter(([from, to]) => to >= state.from && from <= state.to);
     const d = seen.map(([from, to, own]) => {
-        const left = Math.max(-2, x(from)), high = own ? 10 : 2.5;
+        const left = Math.max(-2, x(from)), high = own ? (two ? 8 : 10) : 2;
         const long = Math.max(list.length === 1 ? 2 : .6, Math.min(width + 2, x(to)) - left);
         const top = !two ? MIDDLE - high / 2 : i ? MIDDLE + .5 : MIDDLE - high - .5;
         return `M${left.toFixed(1)} ${top}h${long.toFixed(1)}v${high}h${(-long).toFixed(1)}z`;
@@ -933,13 +852,13 @@ function marks(p, i) {
     }
     for (const {f, bad, x: left} of list.sort((l, r) => l.x - r.x)) {
         const last = joined[joined.length - 1];
-        const isFree = !last || left - last.x >= 11 + 9 * last.list.length;
+        const isFree = !last || left - last.x >= 8 + 9 * last.list.length;
         if (isFree) joined.push({list: [f], bad, x: left});
         else Object.assign(last, {list: [...last.list, f], bad: last.bad || bad});
     }
     return joined.map(m => {
         const all = m.list.map(f => f.no).join(' ');
-        const text = m.list.length > 3 ? m.list.length + ' differences' : all;
+        const text = m.list.length > 3 ? '\u00d7' + m.list.length : all;
         return at(el('button', {
             class: `mark ${sides[i]}${m.bad ? ' wrong' : ''}`,
             tabindex: -1, 'aria-label': 'Difference ' + text, 'data-numbers': all,
@@ -953,32 +872,25 @@ const guides = depth => Array.from({length: Math.min(depth, 10)}, (_, i, all) =>
     el('span', {class: 'guide' + (i === Math.min(depth, 10) - 1 ? ' bend' : '')}));
 
 function tags(p) {
-    const list = [], short = r => r.result.replace(/^(exit) code|^killed by /, '$1');
-    if (p.missing) list.push(el('span', {class: 'tag'}, 'only in ' + called[p.only]));
-    if (p === culprit) {
-        const where = two ? ' in ' + called[worse] : '';
-        const text = `\u2715 ${short(p.runs[worse])}${where}`;
-        return [...list, el('span', {class: 'tag wrong'}, text)];
-    }
+    const list = p.missing ? [el('span', {class: 'dim'}, letters[p.only] + ' only')] : [];
     const bad = p.runs.map((r, i) => r && r.bad ? i : -1).filter(i => i >= 0);
     if (!bad.length) return list;
-    const same = !two || (bad.length === 2 && p.runs[0].result === p.runs[1].result);
-    const text = isAbove(p) ? 'passed on ' + short(p.runs[worse])
-        : bad.map(i => short(p.runs[i]) + (same ? '' : ' in ' + called[i]))
-             .slice(0, same ? 1 : 2).join(', ');
-    return [...list, el('span', {class: 'dim'}, text)];
+    const same = bad.length === 2 && p.runs[0].result === p.runs[1].result;
+    const text = !two || same ? term(p.runs[bad[0]].result)
+        : bad.map(i => `${letters[i]} ${term(p.runs[i].result)}`).join(', ');
+    return [...list, el('span', {class: p === culprit ? 'bad' : 'dim'}, text)];
 }
 
 function nameOf(p, depth, isFolded, why) {
     const many = p.kids.length > 0, rest = p.own ? '\u2026 ' + p.own : p.args;
     /* If there is no room, the middle is left out. */
     const tail = rest.length > 22 ? 15 : 0, middle = rest.length - tail;
-    const reason = !why ? null : why.command ? 'in its command'
-        : why.entry && tell(names[why.entry[2]] ?? names[why.entry[4]],
-                            shortPath(names[why.entry[0]], 24));
+    const reason = !why ? null : why.command ? 'in the command line' : why.entry &&
+        [term(names[why.entry[2]] ?? names[why.entry[4]]), ' ',
+         code(marked(shortPath(names[why.entry[0]], 24)))];
     return el('div', {class: 'name'}, guides(depth),
         el('button', {class: 'fold' + (many ? '' : ' leaf'), tabindex: -1,
-                      'aria-label': 'Programs it started',
+                      'aria-label': 'Child processes',
                       'aria-expanded': isFolded ? 'false' : 'true',
                       onclick: e => { e.stopPropagation(); fold(p); }},
            svg('svg', {width: 9, height: 9, viewBox: '0 0 9 9'},
@@ -989,7 +901,7 @@ function nameOf(p, depth, isFolded, why) {
            el('b', null, marked(p.name)),
            rest ? el('span', {class: 'start'}, marked(rest.slice(0, middle))) : null,
            tail ? el('span', null, marked(rest.slice(middle))) : null),
-        isFolded && many ? el('span', {class: 'dim more'}, '+' + number(p.size - 1)) : null,
+        isFolded && many ? el('span', {class: 'dim more'}, `(${number(p.size - 1)})`) : null,
         reason ? el('span', {class: 'why'}, reason) : null, el('span', {class: 'tags'}, tags(p)));
 }
 
@@ -1002,11 +914,9 @@ function numbers(took_, own) {
         return el('div', {class: 'numbers num'}, text(took_[0]),
                   isThere(own) ? text(own, much) : el('span'));
     }
-    const [a, b] = took_, more = b - a;
-    const change = Math.abs(more) < 1000 ? 'same'
-        : (more > 0 ? '+' : '\u2212') + duration(Math.abs(more));
+    const [a, b] = took_;
     return el('div', {class: 'numbers num'}, text(a), text(b),
-              el('span', {class: 'dim'}, isThere(a) && isThere(b) ? change : ''));
+              el('span', {class: 'dim'}, isThere(a) && isThere(b) ? change(b - a) : ''));
 }
 
 function programRow(p, depth, isFolded, why) {
@@ -1023,9 +933,9 @@ function programRow(p, depth, isFolded, why) {
 /* Thirty at once are drawn on as many lines as ran at the same time. */
 function groupRow(g, depth) {
     const most = Math.max(...g.high), wide = most <= 6, gap = wide ? 2 : most < 40 ? 1 : 0;
-    const high = wide ? 17 : Math.min(6, 240 / most);
+    const high = wide ? 15 : Math.min(5, 240 / most);
     const tiles = [];
-    let top = 5;
+    let top = 4;
     runs.forEach((_, i) => {
         if (!g.high[i]) return;
         const color = two ? sides[i] : 'c' + (colors.get(g.name) || 0);
@@ -1036,19 +946,18 @@ function groupRow(g, depth) {
             const long = Math.max(1.5, Math.min(width + 1, x(run.end)) - left - 1);
             const room = Math.floor((long - 8) / 6.7);
             tiles.push(svg('rect', {x: left, y, width: long, height: high,
-                                    rx: wide && long > 8 ? 2.5 : 0,
                                     class: 'tile ' + color, 'data-unit': k.i, 'data-run': i}));
             if (wide && k.label && room >= 4) {
-                tiles.push(svg('text', {x: left + 5, y: y + 12.5}, cut(k.label, room)));
+                tiles.push(svg('text', {x: left + 5, y: y + 11}, cut(k.label, room)));
             }
         }
         top += g.high[i] * (high + gap) + 5;
     });
     const about = [
-        g.only >= 0 ? 'only in ' + called[g.only] : two ? 'the same in both' : null,
-        g.kinds.length > 1 ? 'each ' + cut(g.kinds.join(', '), 80) : null,
-        most > 1 ? `up to ${number(most)} at once` : 'one after the other',
-    ].filter(Boolean).join('; ');
+        g.only >= 0 ? letters[g.only] + ' only' : null,
+        g.kinds.length > 1 ? cut(g.kinds.join(', '), 80) : null,
+        most > 1 ? `${number(most)} parallel` : null,
+    ].filter(Boolean).join(', ');
     const open = () => takeApart(g);
     return el('div', {class: 'row group', onclick: open},
         el('div', {class: 'name'}, guides(depth), el('span', {class: 'fold leaf'}),
@@ -1062,7 +971,7 @@ function groupRow(g, depth) {
 }
 
 function putTogether(g, depth) {
-    const text = `Put the ${number(g.units.length)} \u00d7 ${g.name} together again`;
+    const text = `Collapse ${number(g.units.length)} \u00d7 ${g.name}`;
     return el('div', {class: 'row pack'}, el('div', {class: 'name'}, guides(depth),
         el('button', {class: 'title link', 'data-key': g.id, onclick: () => takeApart(g)}, text)));
 }
@@ -1114,9 +1023,9 @@ function layout() {
     return list;
 }
 
-/* ---- What one program did ---- */
+/* ---- The events of one process ---- */
 
-/* All its steps, in the order of time, and how many of them hardly ever matter. */
+/* In the order of time, and how many of them are noise. */
 function stepsOf(p) {
     const ref = p.only >= 0 ? p.only : here, both = two && p.only < 0;
     const quiet = {all: 0, different: 0};
@@ -1126,10 +1035,9 @@ function stepsOf(p) {
         const name = names[e[0]], m = mine[kind].get(name);
         const words = runs.map((_, i) => e[2 + 2 * i] < 0 ? null : names[e[2 + 2 * i]]);
         const times = runs.map((_, i) => words[i] === null ? null : e[3 + 2 * i]);
-        const differs = both && words[0] !== words[1];
         if (!e[1] && !m) {
             quiet.all++;
-            if (differs) quiet.different++;
+            if (both && words[0] !== words[1]) quiet.different++;
             if (!state.quiet && !(found && found[e[0]])) return;
         }
         left.delete(m);
@@ -1137,161 +1045,122 @@ function stepsOf(p) {
         if (m && !m.f.what && m.f.program === p.i) {
             sides.slice(0, runs.length).forEach((side, i) => { words[i] = m.f[side] || words[i]; });
         }
-        list.push({at: times, name, words, f: m && m.f, differs: Boolean(m) || differs,
-                   quiet: !e[1] && !m});
+        list.push({at: times, name, words, f: m && m.f, quiet: !e[1] && !m});
     }));
     for (const k of p.kids) {
         const m = [...left].find(one => one.f.program === k.i && one.p === p);
         left.delete(m);
         list.push({at: runs.map((_, i) => k.runs[i] ? k.runs[i].start : null), kid: k, f: m && m.f,
-                   differs: both && k.only >= 0 && (Boolean(m) || Boolean(k.missing))});
+                   words: runs.map((_, i) => k.runs[i] ? 'started' : null)});
     }
     for (const {f, at: times} of left) {
-        if (!ranOnce(f)) list.push({at: times, name: f.name, words: [f.a, f.b], f, differs: true});
+        if (!ranOnce(f)) list.push({at: times, name: f.name, words: [f.a, f.b], f});
     }
     /* A variable that the command was started with has no time if nobody has asked for it. */
     const time = s => timeIn(ref, {p, at: s.at}) ?? end + 1;
     list.sort((l, r) => time(l) - time(r));
-    const ends = runs.map((_, i) => p.runs[i] ? ending(p.runs[i]) : null);
-    list.push({at: runs.map((_, i) => p.runs[i] ? p.runs[i].end : null), ends,
-               f: p === culprit ? finish : null,
-               differs: both && ends[0] !== ends[1]});
+    list.push({at: runs.map((_, i) => p.runs[i] ? p.runs[i].end : null), isEnd: true, name: 'exit',
+               words: runs.map((_, i) => p.runs[i] ? ending(p.runs[i]) : null),
+               f: p === culprit ? finish : null});
     return {list, quiet};
 }
 
-function stepText(s) {
-    const {f, words, ends} = s;
-    if (ends && s.differs) {
-        return ['ended: ', runs.map((_, i) => [i ? ', ' : '',
-            el('b', {class: worse === i ? 'bad' : null}, ends[i]), ` in ${called[i]}`])];
-    }
-    if (ends) {
-        const text = ends.find(Boolean);
-        return ['ended: ', el('span', {class: isBad(text) ? 'bad' : null}, text)];
-    }
-    const onlyIn = i => el('span', {class: 'dim'}, `only in ${called[i]}: `);
-    if (s.kid) {
-        return [s.differs ? onlyIn(s.kid.only) : null, 'started ',
-                el('button', {class: 'code link', onclick: () => reveal(s.kid)},
-                   cut(title(s.kid), 110))];
-    }
-    if (!s.differs) return tell(words.find(Boolean), s.name);
-    const name = el('b', {class: 'code'}, marked(s.name));
-    if (f && f.what && !f.word) return [name, ': ', named(f.what)];
-    if (f && f.what) {
-        const each = i => [i ? ', ' : '', f[sides[i]], ` in ${called[i]}`];
-        return [name, `: ${f.word}, `, each(0), each(1)];
-    }
-    if (!words[0] || !words[1]) {
-        return [onlyIn(words[0] ? 0 : 1), tell(words.find(Boolean), s.name)];
-    }
-    return [name, ' ', words.map((w, i) => [i ? ', ' : '',
-        el('span', {class: isWrong(words, i) ? 'bad' : null}, alone(w)), ` in ${called[i]}`]),
-        s.at.some(isThere) ? null
-            : el('span', {class: 'dim'}, ', but nothing was seen to ask for it')];
-}
-
-/*
- * The line beside the steps is that of the fork above: one while both runs do the same, and two
- * from the first difference on.
- */
-function rail(p, s, isParting, isApart) {
-    const dot = (i, place) => {
-        const bad = s.ends ? isBad(s.ends[i]) : s.f && isWrong(s.words || [], i);
-        const sign = s.ends ? (bad ? '\u2715' : '\u2713') : s.f ? s.f.no : '';
-        return el('i', {class: `dot ${place}${sign ? ' big' : ''}${bad ? ' wrong' : ''}`}, sign);
-    };
-    const line = (class_) => el('i', {class: 'rail ' + class_});
-    const has = [0, 1].filter(i => isThere(s.at[i])), there = has.length ? has : [0, 1];
-    const late = isParting ? ' late' : '';
-    if (!isApart) {
-        return el('span', {class: 'line', 'aria-hidden': 'true'},
-                  line('one ' + (p.only >= 0 ? sides[p.only] : '')), dot(there[0] ?? 0, 'one'));
-    }
-    return el('span', {class: 'line', 'aria-hidden': 'true'},
-        isParting ? svg('svg', {width: 44, height: 20, viewBox: '0 0 44 20'},
-                        svg('path', {class: 'a', d: 'M21 0C21 12 13 8 13 20'}),
-                        svg('path', {class: 'b', d: 'M23 0C23 12 31 8 31 20'})) : null,
-        line('a' + late), line('b' + late), there.map(i => dot(i, sides[i])));
-}
+/* The runs that a process was in. */
+const runsOf = p => !two ? [0] : p.only < 0 ? [0, 1] : [p.only];
 
 const unit = end < 100e6 ? 'ms' : 's';
 const shortTime = us =>
     (us / (unit === 'ms' ? 1000 : 1e6)).toFixed(end < 1e6 || unit === 's' ? 1 : 0);
 
-function steps(p, list) {
-    const box = el('div', {class: 'steps'}), both = two && p.only < 0;
-    let isApart = false;
-    for (const s of list.slice(0, state.steps)) {
-        const isParting = both && s.differs && !isApart, class_ = ['step'];
-        isApart = isApart || isParting;
-        if (isParting) class_.push('parting');
-        if (s.quiet) class_.push('dim');
-        if (s.f && s.f !== finish) class_.push('told');
-        if (s.f && s.f === state.chosen) class_.push('chosen');
-        box.append(el('div', {class: class_.join(' '), 'data-no': s.f ? s.f.no : null},
-            runs.map((_, i) => el('span', {class: 'at num ' + (two ? sides[i] : '')},
-                                  isThere(s.at[i]) ? shortTime(s.at[i]) : '')),
-            rail(p, s, isParting, isApart), el('span', {class: 'text'}, stepText(s))));
+/* What the runs had: once if it is the same in both. */
+function values(s, shown) {
+    const {f, words} = s, isContent = f && f.what && !ranOnce(f);
+    const text = i => {
+        if (isContent && half(f, i)) return value(half(f, i));
+        if (!words[i]) return '\u2013';
+        return value(s.isEnd ? term(words[i]).replace(/^exit /, '') : term(words[i]));
+    };
+    if (shown.length > 1 && !f && words[0] === words[1]) {
+        return el('span', {class: 'value both dim'}, text(0));
     }
-    if (list.length > state.steps) {
-        box.append(el('button', {class: 'wide', onclick: () => { state.steps += 1000; draw(); }},
-                      `Show more of the other ${number(list.length - state.steps)}`));
-    }
-    return box;
+    return shown.map(i => {
+        const bad = s.isEnd ? isBad(words[i]) : isWrong(words, i);
+        const ink = bad ? 'bad' : shown.length === 1 || !words[i] ? 'dim' : '';
+        return el('span', {class: `value ${two ? sides[i] : ''} ${ink}`}, text(i));
+    });
+}
+
+function step(p, s) {
+    const shown = runsOf(p), {f} = s, no = f && f !== finish ? f.no : '';
+    const isDifferent = shown.length > 1 && (f || s.words[0] !== s.words[1]);
+    const note = f && !s.at.some(isThere) ? 'no read recorded' : no ? noteOn(f) : '';
+    const name = s.isEnd ? 'exit' : !s.kid ? code(marked(s.name))
+        : el('button', {class: 'code link', onclick: () => reveal(s.kid)}, cut(title(s.kid), 110));
+    const classes = ['step', isDifferent && 'other', s.quiet && 'dim',
+                     f && f === state.chosen && 'chosen'];
+    return el('div', {class: classes.filter(Boolean).join(' '), 'data-no': f ? f.no : null},
+        el('span', {class: 'num dim'}, no),
+        shown.map(i => el('span', {class: 'num dim'}, isThere(s.at[i]) ? shortTime(s.at[i]) : '')),
+        el('span', {class: 'event'}, name, note ? el('span', {class: 'dim'}, ' ' + note) : null),
+        values(s, shown));
 }
 
 function facts(p) {
     const list = el('dl'), ran = [0, 1].filter(i => p.runs[i]);
     const add = (name, get, class_) => {
-        const values = ran.map(get);
-        if (!values.some(Boolean)) return;
+        const all = ran.map(get);
+        if (!all.some(Boolean)) return;
         list.append(el('dt', null, name));
-        if (values.every(v => v === values[0])) list.append(el('dd', {class: class_}, values[0]));
+        if (all.every(v => v === all[0])) list.append(el('dd', {class: class_}, all[0]));
         else ran.forEach((i, n) => list.append(
-            el('dd', {class: class_}, key(i), ' ', values[n] || 'none')));
+            el('dd', {class: class_}, key(i), ' ', all[n] || '\u2013')));
     };
     add('Command', i => p.runs[i].command, 'code clamp');
-    add('Program', i => p.runs[i].path, 'code');
-    add('Started by way of', i => (p.runs[i].via || []).join(', '), 'code');
+    add('Executable', i => p.runs[i].path, 'code');
+    add('Exec chain', i => (p.runs[i].via || []).join(', '), 'code');
     if (p.parent) {
-        list.append(el('dt', null, 'Started by'), el('dd', null,
+        list.append(el('dt', null, 'Parent'), el('dd', null,
             el('button', {class: 'code link', onclick: () => reveal(p.parent)},
                cut(title(p.parent), 60))));
     }
     if (p.kids.length) {
-        add('On its own', i => `${duration(onItsOwn(p, i))} of ${duration(took(p, i))}`, 'num');
+        add('Self time', i => `${duration(onItsOwn(p, i))} of ${duration(took(p, i))}`, 'num');
     }
     return list;
 }
 
 function details(p, depth) {
     const {list, quiet} = stepsOf(p), side = el('div', {class: 'side'}, facts(p));
+    const shown = runsOf(p), isPair = shown.length > 1;
     const check = el('input', {type: 'checkbox', 'data-key': 'quiet-' + p.i,
                                onchange: () => { state.quiet = !state.quiet; draw(); }});
     check.checked = state.quiet;
     side.style.setProperty('--depth', Math.min(depth, 6));
-    const matters = quiet.all === 1 ? 'matters' : 'matter';
-    const rest = ` Also ${number(quiet.all)} that hardly ever ${matters}` +
-                 (quiet.different ? `, ${number(quiet.different)} of them different` : '');
-    const left = p.dropped && `${number(p.dropped)} more are not in this report, ` +
-                              'because it would be too large.';
-    return el('div', {class: 'more-of', 'data-details': p.i}, side, el('div', {class: 'did'},
-        el('div', {class: 'caption'},
-           runs.map((_, i) => el('span', {class: 'at ' + (two ? sides[i] : '')},
-                                 p.runs[i] ? [two ? key(i) : null, ' ' + unit] : null)),
-           el('span', {class: 'line'}), el('strong', null, 'What it did, in this order'),
-           quiet.all ? el('label', null, check, rest) : null),
-        steps(p, list), left ? el('p', {class: 'dim'}, left) : null));
+    const different = quiet.different ? `, ${number(quiet.different)} different` : '';
+    const heads = el('div', {class: 'step heads'}, el('span'),
+        shown.map(i => el('span', {class: 'num'}, two ? [key(i), ' '] : null, unit)),
+        el('span', {class: 'event'}, 'Event',
+           quiet.all ? el('label', null, check, `Noise (${number(quiet.all)}${different})`) : null),
+        isPair ? shown.map(i => el('span', {class: 'value'}, key(i)))
+               : el('span', {class: 'value'}, 'Result'));
+    const box = el('div', {class: 'steps' + (isPair ? ' pair' : '')}, heads,
+                   list.slice(0, state.steps).map(s => step(p, s)));
+    if (list.length > state.steps) {
+        box.append(el('button', {class: 'wide', onclick: () => { state.steps += 1000; draw(); }},
+                      `Show more (${number(list.length - state.steps)} left)`));
+    }
+    if (p.dropped) box.append(el('p', {class: 'dim'}, `${number(p.dropped)} more ${OMITTED}`));
+    return el('div', {class: 'more-of', 'data-details': p.i}, side, box);
 }
 
 /* ---- The whole timeline ---- */
 
-const search = el('input', {type: 'search', placeholder: 'Find a program, file, variable or host',
+const search = el('input', {type: 'search', title: 'Shortcut: /',
+                            placeholder: 'Filter: process, file, variable, host',
                             'aria-label': 'Search'});
 const hint = el('span', {class: 'dim hint', role: 'status'});
 const back = el('button', {class: 'plain', hidden: true, onclick: () => { zoom(0, end); draw(); }},
-                'Show the whole run');
+                'Reset zoom');
 const stepper = el('span', {class: 'stepper'});
 
 function draw() {
@@ -1308,12 +1177,10 @@ function draw() {
     rows.replaceChildren(...shown);
     if (list.length > state.rows) rows.append(nextRows(list.length - state.rows));
     if (state.query) sayMatches(list.hits);
-    hint.textContent = !state.query ? '' : !list.hits ? 'Nothing has it'
-        : count(list.hits, 'program has', 'programs have') + ' it';
+    hint.textContent = state.query ? count(list.hits, 'match', 'matches') : '';
     if (data.hidden) {
-        const left = count(data.hidden, 'more program is', 'more programs are');
-        rows.append(el('p', {class: 'empty'},
-                       left + ' not in this report, because it would be too large.'));
+        const left = count(data.hidden, 'more process', 'more processes');
+        rows.append(el('p', {class: 'empty'}, `${left} ${OMITTED}`));
     }
     back.hidden = state.from === 0 && state.to === end;
     drawStepper();
@@ -1334,16 +1201,15 @@ function nextRows(left) {
 function sayMatches(hits) {
     const quiet = state.quiet ? 0 : programs.filter(p => match(p, true)).length - hits;
     if (quiet) {
-        const text = count(quiet, 'more program has it', 'more programs have it');
-        rows.append(el('p', {class: 'empty'}, text + ', but only in what hardly ever matters. ',
+        const text = count(quiet, 'more match', 'more matches') + ' in noise ';
+        rows.append(el('p', {class: 'empty'}, text,
             el('button', {class: 'plain', onclick() {
                 state.quiet = true;
                 draw();
                 search.focus();
-            }}, 'Show that, too')));
+            }}, 'Show noise')));
     } else if (!hits) {
-        rows.append(el('p', {class: 'empty'},
-                       'No program, file, variable or host has this in its name.'));
+        rows.append(el('p', {class: 'empty'}, 'No matches'));
     }
 }
 
@@ -1351,13 +1217,13 @@ function drawStepper() {
     const now_ = stops.indexOf(state.chosen), n = stops.length;
     if (n < 2) return;
     const button = (name, text, to) => el('button', {class: 'plain', 'data-key': name,
-                                                     'aria-label': text,
+                                                     'aria-label': text, title: text,
                                                      onclick: () => go(stops[(to + n) % n])},
                                           name === 'next' ? '\u203a' : '\u2039');
-    stepper.replaceChildren(button('previous', 'The difference before', now_ < 0 ? -1 : now_ - 1),
+    stepper.replaceChildren(button('previous', 'Previous difference (p)', now_ < 0 ? -1 : now_ - 1),
         el('span', {class: 'num'},
-           now_ < 0 ? count(n, 'difference') : `${now_ + 1} of ${number(n)}`),
-        button('next', 'The next difference', now_ + 1));
+           `${now_ < 0 ? '\u2013' : now_ + 1} / ${number(n)}`),
+        button('next', 'Next difference (n)', now_ + 1));
 }
 
 /* Opens a program and all that lead to it, and goes there. */
@@ -1395,27 +1261,20 @@ function go(f, p) {
     if (f.no) history.replaceState(null, '', '#' + f.no);
 }
 
-const KEYS = [
-    ['/', 'find'], ['\u2191 \u2193', 'move'], ['\u2190 \u2192', 'fold'], ['Enter', 'open'],
-    ...(stops.length > 1 ? [['n p', 'next and previous difference']] : []), ['Esc', 'back'],
-];
-
 function timeline() {
     const swatch = d =>
-        svg('svg', {width: 34, height: 12, 'aria-hidden': 'true'}, svg('path', {d}));
-    const heads = two ? [key(0), key(1), 'B \u2212 A'] : ['took', 'on its own'];
-    const all = count(programs.length + (data.hidden || 0), 'program');
+        svg('svg', {width: 20, height: 12, 'aria-hidden': 'true'}, svg('path', {d}));
+    const heads = two ? [key(0), key(1), 'B \u2212 A'] : ['total', 'self'];
+    const all = count(programs.length + (data.hidden || 0), 'process', 'processes');
     return el('section', {class: 'timeline' + (two ? ' two' : '')},
         el('div', {class: 'bar-top'},
            el('h2', null, 'Timeline ', el('span', {class: 'dim'}, all)),
            el('span', {class: 'finder'}, search, hint, back), stepper,
-           el('span', {class: 'legend'}, el('span', null, swatch('M0 1h34v10h-34z'), 'on its own'),
-              el('span', null, swatch('M0 5h34v2.5h-34z'), 'a program it started was running'))),
+           el('span', {class: 'legend dim'}, el('span', null, swatch('M0 2h20v8h-20z'), 'self'),
+              el('span', null, swatch('M0 5h20v2h-20z'), 'child running'))),
         el('div', {class: 'ruler'}, el('div', {class: 'name'}), ruler,
            el('div', {class: 'numbers'}, heads.map(h => el('span', null, h)))),
-        rows,
-        el('p', {class: 'keys dim'}, 'Drag along the time to look closer. ',
-           KEYS.map(([k, what]) => el('span', null, el('kbd', null, k), ' ' + what))));
+        rows);
 }
 
 /* ---- Mouse ---- */
@@ -1493,8 +1352,8 @@ function around(p, i, time) {
     return list.sort((l, r) => r.matters - l.matters || l.away - r.away);
 }
 
-const sentence = f => f.what ? named(f.what)
-    : `${half(f, 0)} in ${called[0]}, ${half(f, 1)} in ${called[1]}`;
+const both = f => [noteOn(f) ? noteOn(f) + ' ' : '', half(f, 0) || half(f, 1) ?
+    [key(0), ` ${half(f, 0)}  `, key(1), ` ${half(f, 1)}`] : null];
 
 function hover(e) {
     const part = partAt(e), row = e.target.closest('.row');
@@ -1507,7 +1366,7 @@ function hover(e) {
         const list = mark.dataset.numbers.split(' ').slice(0, 6).map(no => ordered[no - 1]);
         showTip(e, ...list.map(f => el('div', {class: 'said'},
                                        el('b', null, f.no + ' '), code(cut(f.name, 80)),
-                                       el('div', null, sentence(f)))));
+                                       el('div', null, both(f)))));
     } else if (tile) {
         const unit_ = programs[tile.dataset.unit];
         showTip(e, el('div', {class: 'code'}, cut(title(mainOf(unit_)), 140)), timesOf(unit_));
@@ -1527,10 +1386,11 @@ function tipOf(e, p, row, time) {
     const part = parts(p, i).find(([from, to]) => time >= from && time <= to);
     const list = around(p, i, time), more = list.length - 4;
     showTip(e, el('div', {class: 'code'}, cut(title(p), 140)), timesOf(p),
-        part ? el('div', null, part[2] ? 'on its own' : 'a program it started was running') : null,
+        part ? el('div', {class: 'dim'}, part[2] ? 'self' : 'child running') : null,
         !list.length ? null : el('ul', null,
-            list.slice(0, 4).map(s => el('li', null, tell(s.word, cut(s.name, 80)))),
-            more > 0 ? el('li', {class: 'dim'}, `and ${more} more`) : null));
+            list.slice(0, 4).map(s => el('li', null, el('span', {class: 'dim'}, term(s.word) + ' '),
+                                                     code(cut(s.name, 80)))),
+            more > 0 ? el('li', {class: 'dim'}, `${more} more`) : null));
 }
 
 /* ---- Keyboard ---- */
@@ -1588,15 +1448,15 @@ addEventListener('resize', () => { clearTimeout(resized); resized = setTimeout(d
 
 function unseen() {
     const items = data.gaps.flatMap((lines, i) =>
-        lines.map(line => el('li', null, two ? [key(i), ' '] : null, line)));
+        lines.map(line => el('li', null, two ? [key(i), ' '] : null, gap(line))));
     if (!items.length) return null;
     return el('section', {class: 'unseen', id: 'unseen'},
-              el('h2', null, 'What Runtell could not see'),
+              el('h2', null, 'Not recorded'),
               el('ul', null, items));
 }
 
 const trace = timeline();
-page.replaceChildren(...[head(), story(), trace, unseen()].filter(Boolean));
+page.replaceChildren(...[head(), ...result(), trace, unseen()].filter(Boolean));
 document.body.append(tip);
 drags(trace);
 trace.addEventListener('pointermove', hover);

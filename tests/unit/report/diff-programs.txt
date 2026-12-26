@@ -8,7 +8,7 @@
 {"section":"What programs did","name":"cc","a":"-O2","b":"-O0 -g","program":3,"at":[500,600]},
 {"section":"What programs did","name":"lint .","what":"ran only in A","program":5,"at":[900,null]},
 {"section":"What programs did","name":"true","what":"ran only in A","program":9,"at":[1300,null]},
-{"section":"What programs did","name":"retry cc","what":"ran only in B -\u003e killed by SIGKILL","times":2,"program":7,"at":[null,1000]}],"notes":[],"left":"","gaps":[[],[]],"programs":[
+{"section":"What programs did","name":"retry cc","what":"ran only in B -\u003e killed by SIGKILL","times":2,"program":7,"at":[null,1000]}],"left":"","gaps":[[],[]],"programs":[
 {"up":-1,"args":"test","name":"npm","runs":[{"start":100,"end":1600,"result":"exit code 0","bad":false,"command":"npm test","path":"/usr/bin/npm","via":[]},{"start":100,"end":1500,"result":"exit code 2","bad":true,"command":"npm test","path":"/usr/bin/npm","via":[]}],"files":[],"net":[],"vars":[]},
 {"up":0,"args":"","name":"build.sh","runs":[{"start":200,"end":1500,"result":"exit code 0","bad":false,"command":"sh build.sh","path":"/bin/sh","via":[]},{"start":200,"end":1400,"result":"exit code 2","bad":true,"command":"sh build.sh","path":"/bin/sh","via":[]}],"files":[],"net":[],"vars":[]},
 {"up":1,"args":"gen.py","name":"python3.12","runs":[{"start":300,"end":400,"result":"exit code 0","bad":false,"command":"python3.12 gen.py","path":"/usr/bin/python3.12","via":[]},{"start":300,"end":500,"result":"exit code 0","bad":false,"command":"python3.13 gen.py","path":"/usr/local/bin/python3.13","via":["/home/tools/python3.13"]}],"files":[],"net":[],"vars":[]},
