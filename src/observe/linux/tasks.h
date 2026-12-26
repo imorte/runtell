@@ -62,7 +62,9 @@ typedef struct rt_process {
     uint64_t library; /* the rt_library_note for our library, or 0 */
     enum { RT_LOADED, RT_ADDED, RT_OPENED_LIBRARY } loading; /* what the loader does with it */
     rt_reported reported;
+    size_t threads; /* that are not ending */
     size_t sockets; /* how many rt_sockets has for it */
+    size_t sockets_limit; /* when to look for closed ones among them, 0: at the usual number */
     unsigned char gaps[RT_GAP_RUNNING + 1]; /* what was already reported as lost, by reason */
     rt_opened opened[RT_OPENED];
     unsigned next_opened;
@@ -83,6 +85,8 @@ typedef struct rt_task {
     pid_t tid;
     rt_process *process;
     bool early; /* its parent has not told us about it yet */
+    bool ending; /* and will do nothing more */
+    bool connects; /* it has begun a connection whose outcome was not known at once */
     const rt_call *call;
     char *path;
     char *to;
@@ -109,6 +113,9 @@ typedef struct rt_tasks {
 rt_task *rt_tasks_find(rt_tasks *t, pid_t tid);
 rt_task *rt_tasks_add(rt_tasks *t, pid_t tid, rt_process *process);
 void rt_tasks_remove(rt_tasks *t, pid_t tid);
+
+/* The thread is about to end, or lives on after all. */
+void rt_task_set_ending(rt_task *task, bool ending);
 
 rt_process *rt_tasks_process(rt_tasks *t, pid_t pid);
 /* A copy of `parent`, or without a program if that is NULL. */

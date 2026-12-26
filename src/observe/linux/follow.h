@@ -26,7 +26,7 @@ bool rt_net_enter(rt_tracer *t, rt_task *task, const rt_call *call);
 void rt_net_leave(rt_tracer *t, rt_task *task, int64_t value);
 
 /*
- * The thread ends, and perhaps the process with it. Then nobody will ask any more how its
+ * The thread ends, and perhaps the process with it. It will not ask any more how its
  * connections went, but those that are there have worked.
  */
 void rt_net_settle(rt_tracer *t, rt_task *task);

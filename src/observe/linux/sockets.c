@@ -50,16 +50,27 @@ uint64_t rt_socket_number(pid_t pid, int fd) {
 
 /* ---- Asking the socket itself ---- */
 
-/* The same socket, for us. -1 before Linux 5.6, and where it is forbidden. */
-static int borrow(pid_t pid, int fd) {
+/*
+ * The same socket, for us. -1 before Linux 5.6, and where it is forbidden. The system takes it
+ * from the first thread, and so it can be another one than that of this thread.
+ */
+static int borrow(pid_t pid, pid_t tid, int fd) {
+    struct stat st;
     int process = (int)syscall(SYS_pidfd_open, pid, 0);
     if (process < 0) return -1;
     int ours = (int)syscall(SYS_pidfd_getfd, process, fd, 0);
     close(process);
+    if (ours >= 0 && (fstat(ours, &st) != 0 || st.st_ino != rt_socket_number(tid, fd))) {
+        close(ours);
+        return -1;
+    }
     return ours;
 }
 
 /* ---- Asking /proc ---- */
+
+/* All others mean that there is a connection, or was one until the other side closed it. */
+enum { TCP_IS_CONNECTING = 2, TCP_IS_CLOSED = 7, UNIX_CONNECTED = 3 };
 
 typedef struct entry {
     struct sockaddr_storage address;
@@ -107,13 +118,13 @@ static bool read_unix(const char *line, uint64_t number, entry *e) {
     return true;
 }
 
-static bool find_entry(pid_t pid, int fd, entry *e) {
+static bool find_entry(pid_t tid, int fd, entry *e) {
     static const char *const tables[] = {"tcp", "tcp6", "udp", "udp6", "unix"};
-    uint64_t number = rt_socket_number(pid, fd);
+    uint64_t number = rt_socket_number(tid, fd);
     bool found = false;
     for (size_t i = 0; number && !found && i < sizeof tables / sizeof *tables; i++) {
         char name[48], line[512], address[40];
-        snprintf(name, sizeof name, "/proc/%d/net/%s", (int)pid, tables[i]);
+        snprintf(name, sizeof name, "/proc/%d/net/%s", (int)tid, tables[i]);
         FILE *f = fopen(name, "re");
         while (f && !found && fgets(line, sizeof line, f)) {
             unsigned long long other;
@@ -134,24 +145,25 @@ static bool find_entry(pid_t pid, int fd, entry *e) {
 
 /* ---- Both ---- */
 
-bool rt_socket_address(pid_t pid, int fd, struct sockaddr_storage *address, socklen_t *size) {
+bool rt_socket_address(pid_t pid, pid_t tid, int fd, struct sockaddr_storage *address,
+                       socklen_t *size) {
     entry e;
-    int ours = borrow(pid, fd);
+    int ours = borrow(pid, tid, fd);
     if (ours >= 0) {
         *size = sizeof *address;
         bool ok = getsockname(ours, (struct sockaddr *)address, size) == 0;
         close(ours);
         return ok;
     }
-    if (!find_entry(pid, fd, &e)) return false;
+    if (!find_entry(tid, fd, &e)) return false;
     *address = e.address;
     *size = e.size;
     return true;
 }
 
-rt_connected rt_socket_connected(pid_t pid, int fd) {
+rt_connected rt_socket_connected(pid_t pid, pid_t tid, int fd) {
     entry e;
-    int ours = borrow(pid, fd);
+    int ours = borrow(pid, tid, fd);
     if (ours >= 0) {
         struct sockaddr_storage address;
         socklen_t size = sizeof address;
@@ -160,13 +172,16 @@ rt_connected rt_socket_connected(pid_t pid, int fd) {
         close(ours);
         return result == 0 ? RT_CONNECTED_YES : no ? RT_CONNECTED_NO : RT_CONNECTED_UNKNOWN;
     }
-    if (!find_entry(pid, fd, &e)) return RT_CONNECTED_UNKNOWN;
-    return e.state == 1 /* ESTABLISHED */ ? RT_CONNECTED_YES : RT_CONNECTED_NO;
+    if (!find_entry(tid, fd, &e)) return RT_CONNECTED_UNKNOWN;
+    bool no = e.address.ss_family == AF_UNIX
+                  ? e.state != UNIX_CONNECTED
+                  : e.state == TCP_IS_CONNECTING || e.state == TCP_IS_CLOSED;
+    return no ? RT_CONNECTED_NO : RT_CONNECTED_YES;
 }
 
-bool rt_socket_is_datagram(pid_t pid, int fd) {
+bool rt_socket_is_datagram(pid_t pid, pid_t tid, int fd) {
     entry e;
-    int ours = borrow(pid, fd);
+    int ours = borrow(pid, tid, fd);
     if (ours >= 0) {
         int type = 0;
         socklen_t size = sizeof type;
@@ -174,7 +189,7 @@ bool rt_socket_is_datagram(pid_t pid, int fd) {
         close(ours);
         return ok && type == SOCK_DGRAM;
     }
-    return find_entry(pid, fd, &e) && e.type == SOCK_DGRAM;
+    return find_entry(tid, fd, &e) && e.type == SOCK_DGRAM;
 }
 
 /* ---- What we remember ---- */

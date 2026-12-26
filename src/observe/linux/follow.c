@@ -610,6 +610,7 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
 }
 
 void rt_follow_ending(rt_tracer *t, rt_task *task) {
+    rt_task_set_ending(task, true);
     rt_report_end(t, task);
     rt_net_settle(t, task);
 }
@@ -767,6 +768,8 @@ static void look_at_start(rt_tracer *t, rt_task *task) {
 
 void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
     rt_process *process = task->process;
+    rt_task_set_ending(task, false); /* it has taken the place of the first thread */
+    task->connects = false;
     int hidden = read_program(t, process, task->path);
     if (process->program) process->program->foreign = foreign;
     for (size_t i = 0; i < RT_OPENED; i++) process->opened[i].fd = -1;

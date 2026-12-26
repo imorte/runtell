@@ -40,8 +40,8 @@ static void forbid_borrowing(void) {
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
     };
-    struct sock_fprog program = {sizeof code / sizeof *code, code};
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, 2, &program)) _exit(124);
+    struct sock_fprog filter = {sizeof code / sizeof *code, code};
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, 2, &filter)) _exit(124);
 }
 
 static void expect_tcp(preparation prepare) {
@@ -114,6 +114,51 @@ static void expect_unasked(preparation prepare) {
 
 static void test_unasked(void) {
     expect_unasked(NULL);
+}
+
+/* In a thread as well, and by both ways to find it out. */
+static void test_thread_asks(void) {
+    const char *expected = "1 listen ok tcp 127.0.0.1:a\n"
+                           "1 connect pending tcp 127.0.0.1:a\n"
+                           "1 connect ok tcp 127.0.0.1:a\n"
+                           "1 connect pending tcp 127.0.0.1:a\n"
+                           "1 connect ok tcp 127.0.0.1:a\n";
+    expect_scene(NULL, "thread-asks", NULL, expected);
+    expect_scene(forbid_borrowing, "thread-asks", NULL, expected);
+}
+
+static void test_thread_leaves(void) {
+    expect_scene(NULL, "thread-leaves", NULL,
+                 "1 listen ok tcp 127.0.0.1:a\n"
+                 "1 connect ok tcp 127.0.0.1:a\n"
+                 "1 connect pending tcp 127.0.0.1:a\n"
+                 "1 connect ok tcp 127.0.0.1:a\n");
+}
+
+static void test_other_network(void) {
+    expect_scene(NULL, "other-network", NULL,
+                 "1 listen ok tcp 127.0.0.1:a\n"
+                 "1 connect pending tcp 127.0.0.1:a\n"
+                 "1 connect ok tcp 127.0.0.1:a\n");
+}
+
+static void test_own_descriptors(void) {
+    expect_scene(NULL, "own-descriptors", NULL,
+                 "1 listen ok tcp 127.0.0.1:a\n"
+                 "1 connect ok tcp 127.0.0.1:a\n"
+                 "1 listen ok tcp 127.0.0.1:b\n"
+                 "1 connect ok tcp 127.0.0.1:b\n"
+                 "1 connect pending tcp 127.0.0.1:b\n");
+}
+
+static void test_gives_up(void) {
+    use_actor("net_actor");
+    run(NULL, COMMAND(actor, "gives-up", scene));
+    show();
+    expect_code(0, 0);
+    if (count_lines("1 connect pending ") != 6001 || count_lines("1 connect ok ") != 2) {
+        fail("%d pending, %d ok", count_lines("1 connect pending "), count_lines("1 connect ok "));
+    }
 }
 
 static void test_net_interrupted(void) {
@@ -297,6 +342,11 @@ static const test tests[] = {
     {"ipv6", test_ipv6},
     {"pending", test_pending},
     {"unasked", test_unasked},
+    {"thread-asks", test_thread_asks},
+    {"thread-leaves", test_thread_leaves},
+    {"other-network", test_other_network},
+    {"own-descriptors", test_own_descriptors},
+    {"gives-up", test_gives_up},
     {"interrupted", test_net_interrupted},
     {"hangs", test_hangs},
     {"fails", test_fails},

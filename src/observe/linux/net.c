@@ -3,12 +3,14 @@
 #include "remote.h"
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 
@@ -18,6 +20,9 @@
 
 /* As many as the system takes at once. */
 #define MESSAGES 1024
+
+/* More than most programs ever have. */
+#define MANY_SOCKETS 1024
 
 static rt_result to_result(int64_t value) {
     if (value >= 0) return RT_RESULT_OK;
@@ -142,26 +147,58 @@ static rt_socket *find_socket(rt_tracer *t, const rt_task *task, int fd) {
     return number ? rt_sockets_find(&t->sockets, number) : NULL;
 }
 
+static void forget(rt_tracer *t, rt_socket *known) {
+    rt_process *owner = rt_tasks_process(&t->tasks, known->pid);
+    if (owner) owner->sockets--;
+    rt_sockets_remove(&t->sockets, known->number);
+}
+
+/*
+ * Nobody tells us when a program closes a socket. So from time to time, when there are many,
+ * we look which ones it still has.
+ */
+static void forget_closed(rt_tracer *t, rt_task *task) {
+    char name[32];
+    rt_process *process = task->process;
+    size_t limit = process->sockets_limit ? process->sockets_limit : MANY_SOCKETS;
+    if (process->sockets < limit) return;
+    snprintf(name, sizeof name, "/proc/%d/fd", (int)task->tid);
+    DIR *d = opendir(name);
+    if (!d) return;
+    for (const struct dirent *e; (e = readdir(d));) {
+        struct stat st;
+        if (fstatat(dirfd(d), e->d_name, &st, 0) != 0 || !S_ISSOCK(st.st_mode)) continue;
+        rt_socket *known = rt_sockets_find(&t->sockets, st.st_ino);
+        if (known) known->open = true;
+    }
+    closedir(d);
+    for (size_t i = 0; i < RT_SOCKET_BUCKETS; i++) {
+        for (rt_socket *known = t->sockets.sockets[i], *next; known; known = next) {
+            next = known->next;
+            if (!known->open && known->pid == process->pid) forget(t, known);
+            else known->open = false;
+        }
+    }
+    process->sockets_limit = process->sockets * 2 > MANY_SOCKETS ? process->sockets * 2
+                                                                 : MANY_SOCKETS;
+}
+
 /* Finds what we know of the socket, or begins to remember it. */
 static rt_socket *remember(rt_tracer *t, rt_task *task, int fd) {
     rt_socket *known = find_socket(t, task, fd);
     uint64_t number = known ? 0 : rt_socket_number(task->tid, fd);
     if (!number) return known;
+    forget_closed(t, task);
     known = rt_sockets_add(&t->sockets, number);
     if (!known) {
         t->queue.dropped = true;
         return NULL;
     }
     known->pid = task->process->pid;
+    known->tid = task->tid;
     known->fd = fd;
     task->process->sockets++;
     return known;
-}
-
-static void forget(rt_tracer *t, rt_socket *known) {
-    rt_process *owner = rt_tasks_process(&t->tasks, known->pid);
-    if (owner) owner->sockets--;
-    rt_sockets_remove(&t->sockets, known->number);
 }
 
 /* The program now knows how a connection went that was pending. */
@@ -195,6 +232,7 @@ static void connected(rt_tracer *t, rt_task *task, int fd, int64_t value) {
         known = remember(t, task, fd);
         if (!known) return;
         known->pending = true;
+        task->connects = true;
         known->proto = proto;
         known->port = task->port;
         free(known->addr);
@@ -219,19 +257,23 @@ static void asked(rt_tracer *t, rt_task *task, int fd, uint64_t address) {
     if (!known || !known->pending) return;
     if (!rt_remote_read(task->tid, address, &error, sizeof error)) return;
     /* No error can also mean that it is not over yet. */
-    if (error == 0 && rt_socket_connected(task->tid, fd) == RT_CONNECTED_NO) return;
+    pid_t pid = task->process->pid;
+    if (error == 0 && rt_socket_connected(pid, task->tid, fd) == RT_CONNECTED_NO) return;
     finish(t, task->process, known, to_result(-(int64_t)error));
 }
 
 void rt_net_settle(rt_tracer *t, rt_task *task) {
     rt_process *process = task->process;
-    for (size_t i = 0; process->sockets && i < RT_SOCKET_BUCKETS; i++) {
+    bool last = process->threads == 0;
+    if (!process->sockets || !(last || task->connects)) return;
+    for (size_t i = 0; i < RT_SOCKET_BUCKETS; i++) {
         for (rt_socket *known = t->sockets.sockets[i], *next; known; known = next) {
             next = known->next;
             if (known->pid != process->pid || !known->pending) continue;
+            if (!last && known->tid != task->tid) continue; /* others can still ask */
             /* The number of the descriptor may belong to another socket by now. */
             if (rt_socket_number(task->tid, known->fd) == known->number &&
-                rt_socket_connected(task->tid, known->fd) == RT_CONNECTED_YES) {
+                rt_socket_connected(process->pid, task->tid, known->fd) == RT_CONNECTED_YES) {
                 finish(t, process, known, RT_RESULT_OK);
             }
         }
@@ -320,7 +362,7 @@ static void bound(rt_tracer *t, rt_task *task, int fd, int64_t value) {
     if (value == -EFAULT || !find_proto(t, task, fd, &proto)) return;
     bool waits = proto == RT_PROTO_UDP && task->port;
     if (value == 0 && proto == RT_PROTO_UNIX && task->path) {
-        waits = rt_socket_is_datagram(task->tid, fd);
+        waits = rt_socket_is_datagram(process->pid, task->tid, fd);
         rt_socket *known = waits ? NULL : remember(t, task, fd);
         /* The socket itself only knows the path as it was given. */
         if (known && !known->addr) known->addr = strdup(task->path);
@@ -338,7 +380,7 @@ static void listens(rt_tracer *t, rt_task *task, int fd, int64_t value) {
     rt_socket *known = value == 0 ? remember(t, task, fd) : find_socket(t, task, fd);
     if (value == 0 && known && known->listening) return; /* only a new limit */
     const char *path = proto == RT_PROTO_UNIX && known ? known->addr : NULL;
-    if (!path && rt_socket_address(task->tid, fd, &address, &size)) {
+    if (!path && rt_socket_address(task->process->pid, task->tid, fd, &address, &size)) {
         decode(task, &address, size, &own);
     }
     send_event(t, task->process, RT_NET_LISTEN, proto, to_result(value), path ? path : own.text,

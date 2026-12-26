@@ -20,7 +20,15 @@ rt_task *rt_tasks_add(rt_tasks *t, pid_t tid, rt_process *process) {
     task->process = process;
     task->next = t->tasks[bucket(tid)];
     t->tasks[bucket(tid)] = task;
+    process->threads++;
     return task;
+}
+
+void rt_task_set_ending(rt_task *task, bool ending) {
+    if (task->ending == ending) return;
+    task->ending = ending;
+    if (ending) task->process->threads--;
+    else task->process->threads++;
 }
 
 void rt_task_forget_call(rt_task *task) {
@@ -51,6 +59,7 @@ void rt_tasks_remove(rt_tasks *t, pid_t tid) {
     rt_task *task = *p;
     if (!task) return;
     *p = task->next;
+    rt_task_set_ending(task, true);
     rt_task_forget_call(task);
     rt_task_forget_lookup(task);
     free(task);

@@ -227,6 +227,126 @@ static void nothing(int signal) {
     (void)signal;
 }
 
+/* The other side ends the connection at once, but there was one. */
+static void *ask_for_closed(void *context) {
+    int listening = *(int *)context, fd = new_socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK);
+    char byte;
+    check(try_connect(fd, own_address(listening)) < 0 && errno == EINPROGRESS, "connect");
+    close(accept(listening, NULL, NULL));
+    struct pollfd p = {fd, POLLIN, 0};
+    check(poll(&p, 1, 5000) == 1 && recv(fd, &byte, 1, MSG_PEEK) == 0, "the end");
+    check(ask(fd) == 0, "ask");
+    close(fd);
+    return NULL;
+}
+
+static void in_thread(void *(*function)(void *), void *context) {
+    pthread_t thread;
+    check(pthread_create(&thread, NULL, function, context) == 0, "pthread_create");
+    pthread_join(thread, NULL);
+}
+
+static int thread_asks(void) {
+    int fd = server("127.0.0.1", 5);
+    in_thread(ask_for_closed, &fd);
+    ask_for_closed(&fd);
+    return 0;
+}
+
+static void *connect_and_end(void *context) {
+    int *fds = context;
+    check(try_connect(fds[0], own_address(fds[1])) < 0 && errno == EINPROGRESS, "connect");
+    return NULL;
+}
+
+/* The connection is there only after its thread has ended, and nobody asks. */
+static int thread_leaves(void) {
+    int fds[2] = {new_socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK), server("127.0.0.1", 0)};
+    check(try_connect(new_socket(AF_INET, SOCK_STREAM), own_address(fds[1])) == 0, "connect");
+    in_thread(connect_and_end, fds);
+    close(accept(fds[1], NULL, NULL));
+    wait_until_writable(fds[0]);
+    return 0;
+}
+
+/* The files in /proc only know the sockets of the network that the thread is in now. */
+static void *connect_elsewhere(void *context) {
+    int fd = ((int *)context)[0];
+    check(try_connect(fd, own_address(((int *)context)[1])) < 0 && errno == EINPROGRESS,
+          "connect");
+    wait_until_writable(fd);
+    return NULL;
+}
+
+static int other_network(void) {
+    int fds[2] = {new_socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK), server("127.0.0.1", 5)};
+    if (unshare(CLONE_NEWUSER | CLONE_NEWNET) != 0) return 77;
+    in_thread(connect_elsewhere, fds);
+    close(fds[0]); /* so only the end of the thread was a time to find out */
+    return 0;
+}
+
+/* The same number is a connected socket in the first thread, and another one in this one. */
+static void *ask_with_own_descriptors(void *context) {
+    int fd = *(int *)context;
+    address busy = busy_server();
+    check(unshare(CLONE_FILES) == 0, "unshare");
+    check(dup2(new_socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK), fd) == fd, "dup2");
+    check(try_connect(fd, busy) < 0 && errno == EINPROGRESS, "connect to somebody busy");
+    check(ask(fd) == 0, "ask too early");
+    return NULL;
+}
+
+static int own_descriptors(void) {
+    int fd = new_socket(AF_INET, SOCK_STREAM);
+    check(try_connect(fd, own_address(server("127.0.0.1", 5))) == 0, "connect");
+    in_thread(ask_with_own_descriptors, &fd);
+    return 0;
+}
+
+static void *no_work(void *context) {
+    return context;
+}
+
+/* The best of several rounds, because other programs are running as well. */
+static double time_threads(void) {
+    double best = 1e9;
+    for (int round = 0; round < 5; round++) {
+        struct timespec from, to;
+        clock_gettime(CLOCK_MONOTONIC, &from);
+        for (int i = 0; i < 200; i++) in_thread(no_work, NULL);
+        clock_gettime(CLOCK_MONOTONIC, &to);
+        double time = (double)(to.tv_sec - from.tv_sec) + (double)(to.tv_nsec - from.tv_nsec) / 1e9;
+        if (time < best) best = time;
+    }
+    return best;
+}
+
+/* Gives up on many connections, which must not make everything else slow. */
+static int gives_up(void) {
+    address busy = busy_server(), a = own_address(server("127.0.0.1", 5));
+    const int later = SOCK_STREAM | SOCK_NONBLOCK;
+    int fd = new_socket(AF_INET, later), moved;
+    double before = time_threads();
+    check(try_connect(fd, a) < 0 && errno == EINPROGRESS, "connect");
+    moved = fcntl(fd, F_DUPFD, 50);
+    close(fd);
+    for (int i = 0; i < 6000; i++) {
+        fd = new_socket(AF_INET, later);
+        check(try_connect(fd, busy) < 0 && errno == EINPROGRESS, "connect to somebody busy");
+        close(fd);
+    }
+    double after = time_threads();
+    if (after > before * 4 + 0.3) {
+        fprintf(stderr, "threads take %.2f s instead of %.2f s\n", after, before);
+        return 1;
+    }
+    /* This one is still there, by another number. */
+    wait_until_writable(moved);
+    check(ask(moved) == 0, "ask");
+    return 0;
+}
+
 /* A signal ends the call. The attempt goes on, and later it works. */
 static int interrupted(void) {
     struct sigaction action = {.sa_handler = nothing};
@@ -498,6 +618,11 @@ static const struct {
     {"mapped", mapped},
     {"pending", pending},
     {"unasked", unasked},
+    {"thread-asks", thread_asks},
+    {"thread-leaves", thread_leaves},
+    {"other-network", other_network},
+    {"own-descriptors", own_descriptors},
+    {"gives-up", gives_up},
     {"interrupted", interrupted},
     {"hangs", hangs},
     {"fails", fails},
