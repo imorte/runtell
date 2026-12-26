@@ -2,6 +2,7 @@
 #include "remote.h"
 
 #include <elf.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,6 +62,14 @@ static bool is_same(const char *ours, char *theirs) {
     bool same = ours && theirs && strcmp(ours, theirs) == 0;
     free(theirs);
     return same;
+}
+
+rt_status rt_library_check(const char *directory, rt_error *err) {
+    char name[PATH_MAX];
+    int n = snprintf(name, sizeof name, "%s" NAME, directory);
+    if (n < 0 || (size_t)n >= sizeof name) errno = ENAMETOOLONG;
+    else if (access(name, R_OK) == 0) return RT_OK;
+    return rt_fail(err, RT_ERR_IO, 0, "cannot use %s" NAME ": %s", directory, strerror(errno));
 }
 
 void rt_library_find(rt_library *l, const char *directory) {

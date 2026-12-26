@@ -4,8 +4,8 @@ Runtell runs a command and tells you what it did: which files it read, changed o
 for in vain, whom it talked to, which environment variables it asked for, and which programs
 it started.
 
-> **Early development.** The network and the variables are shown on macOS so far; Linux and
-> Windows are next. After that comes comparing two records, to find out why something works
+> **Early development.** The network and the variables are shown on macOS and Linux so far;
+> Windows is next. After that comes comparing two records, to find out why something works
 > on one machine and fails on another.
 
 ```sh
@@ -96,7 +96,7 @@ No root or administrator rights are needed. What cannot be seen differs between 
 | System | Not seen from the inside |
 | --- | --- |
 | [macOS](src/observe/macos/README.md) | Most programs that come with macOS, among them `make`, `find`, `sed`, `curl`, `zsh` and Apple's own `git` and `python3`, and apps that are signed to refuse libraries. `sh`, `bash` and file tools such as `cp`, `mv`, `rm`, `mkdir` and `cat` are seen, and so are programs from Homebrew |
-| [Linux](src/observe/linux/README.md) | 32-bit programs. `sudo` inside a script fails, as it does under `strace` |
+| [Linux](src/observe/linux/README.md) | 32-bit programs, and the names of hosts that static programs and those written in Go look up: their connections are shown by address. `sudo` inside a script fails, as it does under `strace` |
 | [Windows](src/observe/windows/README.md) | Programs started by a service, for example with "Run as administrator". ARM64 is not supported yet |
 
 So far it has been tested on macOS 26 and 27 with Apple Silicon, on Debian and Ubuntu, and

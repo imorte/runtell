@@ -155,7 +155,8 @@ endforeach()
 add_order_test(random many)
 add_order_test(random ends-unseen)
 
-foreach(name shell npm git python go busybox strace gdb sudo node-net python-net go-net git-net curl)
+foreach(name incomplete shell npm git python go busybox strace gdb sudo node-net python-net go-net
+        git-net curl)
   add_test(NAME linux-command-${name} COMMAND
     sh ${CMAKE_CURRENT_SOURCE_DIR}/commands.sh $<TARGET_FILE:observe> ${RUNTELL_LIBRARY_DIR} ${name})
   set_tests_properties(linux-command-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)

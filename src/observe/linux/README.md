@@ -97,6 +97,8 @@ It must fit every program and not be noticed.
   fail to load it and then complain: another user who cannot read the file, a root directory
   without it, a file system without the right to run programs, a profile of AppArmor or SELinux,
   Landlock. The same goes for a directory with a space, a colon or a dollar sign in its path.
+- **If the file is missing,** Runtell is not installed completely. It says so and does not run the
+  command.
 - **What it needs.** Nothing: no C library, no lock, no memory but its own. The same file works
   with glibc and musl.
 - **Programs that restrict themselves** with seccomp could be ended for a call that they do not

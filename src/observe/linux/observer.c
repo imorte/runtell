@@ -3,6 +3,7 @@
  * waits for the end.
  */
 #include "command.h"
+#include "library.h"
 #include "tracer.h"
 
 #include "runtell/observer.h"
@@ -221,7 +222,9 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
     rt_command command;
     int error = 0;
     r.start.link = -1;
-    rt_status status = prepare(&r, &command, options->argv, err);
+    rt_status status = rt_library_check(options->library_dir, err);
+    if (status != RT_OK) return status;
+    status = prepare(&r, &command, options->argv, err);
     if (status != RT_OK) {
         clean_up(&r, &command);
         return status;

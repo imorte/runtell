@@ -56,6 +56,13 @@ started() {
 }
 
 case $case in
+incomplete)
+    mkdir "$work/empty"
+    "$observe" "$work/empty" "$work/session" "$work/out.rec" touch started >"$work/out" 2>&1 &&
+        fail "it did not notice that our library is missing"
+    grep -q 'cannot use .*/empty/runtell-observe.so' "$work/out" || fail "$(cat "$work/out")"
+    [ ! -e started ] || fail "the command was started"
+    ;;
 shell)
     printf '#!/bin/sh\necho "$1" >new\ncat <new | wc -c\ncat missing\nexit 5\n' >script
     chmod +x script

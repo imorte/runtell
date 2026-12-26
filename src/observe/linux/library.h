@@ -4,6 +4,8 @@
 
 #include "stack.h"
 
+#include "runtell/error.h"
+
 #include <limits.h>
 
 typedef struct rt_library {
@@ -12,6 +14,12 @@ typedef struct rt_library {
     char *rights;        /* what we ourselves may do, see library.c */
     char *label;
 } rt_library;
+
+/*
+ * Fails if the file is not there at all: then Runtell was not installed completely, and
+ * without a word the names of hosts would be missing everywhere.
+ */
+rt_status rt_library_check(const char *directory, rt_error *err);
 
 /* `directory` as in rt_run_options. */
 void rt_library_find(rt_library *library, const char *directory);
