@@ -22,8 +22,12 @@ void rt_json_write_string(FILE *out, const char *s) {
             s++;
             continue;
         }
-        if (n > 1) {
+        unsigned long point = n > 1 ? rt_utf8_decode(s, n) : c;
+        if (n > 1 && !rt_utf8_is_deceptive(point)) {
             fwrite(s, 1, n, out);
+        } else if (point > 0xFFFF) {
+            point -= 0x10000;
+            fprintf(out, "\\u%04lx\\u%04lx", 0xD800 + (point >> 10), 0xDC00 + (point & 0x3FF));
         } else if (c == '"' || c == '\\') {
             putc('\\', out);
             putc(c, out);
@@ -33,8 +37,8 @@ void rt_json_write_string(FILE *out, const char *s) {
             fputs("\\r", out);
         } else if (c == '\t') {
             fputs("\\t", out);
-        } else if (c < 0x20) {
-            fprintf(out, "\\u%04x", c);
+        } else if (rt_utf8_is_deceptive(point)) {
+            fprintf(out, "\\u%04lx", point); /* a record can also end up on a terminal */
         } else {
             putc(c, out);
         }

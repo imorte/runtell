@@ -35,3 +35,9 @@ unsigned long rt_utf8_decode(const char *s, size_t length) {
     for (size_t i = 1; i < length; i++) c = c << 6 | (p[i] & 0x3F);
     return c;
 }
+
+bool rt_utf8_is_deceptive(unsigned long c) {
+    return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD || c == 0x61C || c == 0x200B ||
+           c == 0x200E || c == 0x200F || (c >= 0x2028 && c <= 0x202E) ||
+           (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF || (c >= 0xE0000 && c <= 0xE007F);
+}

@@ -98,7 +98,8 @@ looking at the disk, so a path through a symlink followed by `..` can come out w
 
 Unix file names can contain any bytes. A byte that is not valid UTF-8 is written as
 `\udc80` to `\udcff`, where the last two digits are the byte. Python reads this with
-the `surrogateescape` error handler.
+the `surrogateescape` error handler. Control characters and those that are invisible or
+change the direction of the text are written as `\u` escapes, so a record is safe to look at.
 
 ## Secrets
 

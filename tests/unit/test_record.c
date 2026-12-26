@@ -169,6 +169,28 @@ static void test_bad_input(void) {
     expect(HEADER WRITE(",\"existed\":1"), RT_ERR_FORMAT, 2);
 }
 
+/* What could change the look of a terminal is written as an escape and read back the same. */
+static void test_escapes(void) {
+    static const char raw[] = "a\x1b\x7f\xc2\x9b\xe2\x80\xae\xe2\x81\xa6\xef\xbb\xbf"
+                              "\xf3\xa0\x81\x81\xff\xc3\xa9\xf0\x9f\x99\x82\xe2\x80\x8d\\\"";
+    static const char written[] = "\"a\\u001b\\u007f\\u009b\\u202e\\u2066\\ufeff"
+                                  "\\udb40\\udc41\\udcff\xc3\xa9\xf0\x9f\x99\x82\xe2\x80\x8d\\\\\\\"\"";
+    const char *const argv[] = {raw, NULL};
+    rt_record r, again;
+    memset(&r, 0, sizeof r);
+    r.header.tool = r.header.os = r.header.arch = r.header.started = "x";
+    r.header.cwd = raw;
+    r.header.argv = argv;
+    text t = write_record(&r);
+    t.data[t.length] = '\0';
+    CHECK(strstr(t.data, written) != NULL);
+    for (size_t i = 0; i < t.length; i++) CHECK(t.data[i] == '\n' || (unsigned char)t.data[i] >= ' ');
+    CHECK(rt_record_parse(t.data, t.length, &again, NULL) == RT_OK);
+    CHECK(strcmp(again.header.cwd, raw) == 0 && strcmp(again.header.argv[0], raw) == 0);
+    rt_record_free(&again);
+    free(t.data);
+}
+
 /* Both lines are valid JSON; the deep one must be refused, not recursed into. */
 static void test_nesting(void) {
     static const size_t depths[] = {20, 1500};
@@ -254,6 +276,7 @@ int main(int argc, char **argv) {
     }
     test_contents(argv[1]);
     test_bad_input();
+    test_escapes();
     test_nesting();
     test_cut_short(argv[1]);
     if (failures) fprintf(stderr, "%d checks failed\n", failures);

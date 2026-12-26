@@ -55,20 +55,13 @@ void rt_text_format(rt_text *t, const char *format, ...) {
     t->length += (size_t)n;
 }
 
-/* Characters that are invisible or change how the text around them is shown. */
-static bool is_deceptive(unsigned long c) {
-    return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD || c == 0x61C || c == 0x200B ||
-           c == 0x200E || c == 0x200F || (c >= 0x2028 && c <= 0x202E) ||
-           (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF || (c >= 0xE0000 && c <= 0xE007F);
-}
-
 void rt_text_escape(rt_text *t, const char *s, size_t length) {
     const char *end = s + length;
     const char *plain = s; /* start of what can be copied as it is */
     while (s < end) {
         size_t n = rt_utf8_length(s, end);
         unsigned long c = n ? rt_utf8_decode(s, n) : 0;
-        if (n && !is_deceptive(c)) {
+        if (n && !rt_utf8_is_deceptive(c)) {
             s += n;
             continue;
         }
