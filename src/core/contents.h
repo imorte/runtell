@@ -66,9 +66,12 @@ bool rt_content_source(const char *path, rt_text *out);
  */
 #define RT_CONTENT_DIGITS 4
 
-/* Of a file that is not read completely: this many pieces, the first and the last among them. */
-#define RT_CONTENT_PIECES 16
-#define RT_CONTENT_PIECE ((size_t)16 * 1024)
+/*
+ * Of a file that is not read completely: this many pieces, the first and the last among them.
+ * The first one has the build number that every system puts into programs.
+ */
+#define RT_CONTENT_PIECES 8
+#define RT_CONTENT_PIECE ((size_t)8 * 1024)
 
 /* Nothing larger is read completely. */
 #define RT_CONTENT_LARGE ((uint64_t)16 * 1024 * 1024)

@@ -116,8 +116,8 @@ After the last event there can be a line for each program, library and settings 
 used, and for the files of the project that were read. It tells whether a file with the same path
 was the same file in another run. `size` is in bytes. `hash` is a fingerprint of the contents:
 the first 16 bits of SHA-256 as hexadecimal digits. Before, each `\r\n` becomes `\n`, so that a
-text file is the same on Windows. Of programs and libraries above 256 kB and of other files above
-16 MB only 16 parts of 16 kB are read, spread evenly from the start to the end, and nothing is
+text file is the same on Windows. Of programs and libraries above 64 kB and of other files above
+16 MB only 8 parts of 8 kB are read, spread evenly from the start to the end, and nothing is
 replaced.
 
 One change in 65,536 goes unnoticed that way if the size stays the same. In return a fingerprint
