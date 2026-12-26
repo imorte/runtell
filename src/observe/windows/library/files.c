@@ -43,7 +43,7 @@ rt_result rt_result_from(NTSTATUS status) {
 }
 
 void rt_file_event(uint64_t time, rt_file_op op, rt_result result, const char *path,
-                   const char *to) {
+                   const char *to, rt_existed existed) {
     rt_event e;
     memset(&e, 0, sizeof e);
     e.type = RT_EVENT_FILE;
@@ -53,12 +53,19 @@ void rt_file_event(uint64_t time, rt_file_op op, rt_result result, const char *p
     e.u.file.result = result;
     e.u.file.path = path;
     e.u.file.to = to;
+    if (result == RT_RESULT_OK) e.u.file.existed = existed;
     rt_log_event(&e);
 }
 
+static void report_write(rt_paths *p, NTSTATUS status, rt_existed existed) {
+    rt_utf8(p->first, p->wide, p->length);
+    rt_file_event(rt_log_now(), RT_FILE_WRITE, rt_result_from(status), p->first, NULL, existed);
+}
+
+/* Anything else about a single file. */
 static void report(rt_paths *p, rt_file_op op, NTSTATUS status) {
     rt_utf8(p->first, p->wide, p->length);
-    rt_file_event(rt_log_now(), op, rt_result_from(status), p->first, NULL);
+    rt_file_event(rt_log_now(), op, rt_result_from(status), p->first, NULL, RT_EXISTED_UNKNOWN);
 }
 
 /* An older or simpler file system does not know a request; the caller tries another. */
@@ -129,7 +136,7 @@ static void report_change_failed(rt_paths *p, const opening *o) {
         if (n && n < RT_PATH_UNITS && rt_path_of_dos_name(p, &name)) {
             rt_utf8(p->second, p->wide, p->length);
             rt_file_event(rt_log_now(), RT_FILE_RENAME, rt_result_from(o->status), p->first,
-                          p->second);
+                          p->second, RT_EXISTED_UNKNOWN);
         }
         return;
     }
@@ -168,9 +175,10 @@ static void report_file(rt_paths *p, const opening *o) {
         /* One action, so one time. A program that does both mostly means to write. */
         uint64_t time = rt_log_now();
         rt_result result = rt_result_from(o->status);
+        rt_existed existed = o->action == FILE_CREATED ? RT_EXISTED_NO : RT_EXISTED_YES;
         rt_utf8(p->first, p->wide, p->length);
-        if (writes) rt_file_event(time, RT_FILE_WRITE, result, p->first, NULL);
-        if (reads) rt_file_event(time, RT_FILE_READ, result, p->first, NULL);
+        if (writes) rt_file_event(time, RT_FILE_WRITE, result, p->first, NULL, existed);
+        if (reads) rt_file_event(time, RT_FILE_READ, result, p->first, NULL, RT_EXISTED_UNKNOWN);
         if (writes && ok) mark(written, o->file);
     }
     if (ok && o->options & FILE_DELETE_ON_CLOSE) {
@@ -380,8 +388,9 @@ static bool changes_nothing(const FILE_BASIC_INFO *info) {
  */
 static NTSTATUS change(HANDLE file, IO_STATUS_BLOCK *io, void *data, ULONG size, int class) {
     rt_paths *p = rt_paths_take();
-    bool known = false, renames = false;
+    bool known = false, renames = false, links = false;
     rt_file_op op = RT_FILE_WRITE;
+    rt_existed existed = RT_EXISTED_YES;
 
     __try {
         switch (class) {
@@ -400,16 +409,21 @@ static NTSTATUS change(HANDLE file, IO_STATUS_BLOCK *io, void *data, ULONG size,
         case RT_INFO_LINK_BYPASS:
         case RT_INFO_LINK_EX:
         case RT_INFO_LINK_EX_BYPASS:
-            known = true;
+            known = links = true;
             break;
         default:
             known = renames = true;
             op = RT_FILE_RENAME;
         }
         known = known && p && rt_path_of_handle(p, file);
-        if (known && (renames || (op == RT_FILE_WRITE && class != RT_INFO_BASIC))) {
+        if (known && (renames || links)) {
             rt_utf8(p->first, p->wide, p->length);
             known = new_path(p, data, size);
+            /* The first byte says whether the new name may be in use. */
+            existed = known && *(const BYTE *)data ? rt_path_look(p) : RT_EXISTED_NO;
+            rt_utf8(p->second, p->wide, p->length);
+            /* A new spelling of the same name finds the file itself. */
+            if (_stricmp(p->first, p->second) == 0) existed = RT_EXISTED_NO;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         known = false;
@@ -418,10 +432,11 @@ static NTSTATUS change(HANDLE file, IO_STATUS_BLOCK *io, void *data, ULONG size,
     NTSTATUS status = rt_nt.set_information(file, io, data, size, class);
     if (known && !not_supported(status)) {
         if (renames) {
-            rt_utf8(p->second, p->wide, p->length);
-            rt_file_event(rt_log_now(), op, rt_result_from(status), p->first, p->second);
-        } else if (class != RT_INFO_BASIC || (NT_SUCCESS(status) && mark(written, file))) {
+            rt_file_event(rt_log_now(), op, rt_result_from(status), p->first, p->second, existed);
+        } else if (op == RT_FILE_DELETE) {
             report(p, op, status);
+        } else if (class != RT_INFO_BASIC || (NT_SUCCESS(status) && mark(written, file))) {
+            report_write(p, status, existed);
         }
     }
     if (p) rt_paths_give(p);

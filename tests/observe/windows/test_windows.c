@@ -250,8 +250,10 @@ static void print_event(const rt_event *e) {
     } else if (e->type == RT_EVENT_EXIT) {
         printf("exit %lld\n", (long long)e->u.exit.code);
     } else if (e->type == RT_EVENT_FILE) {
-        printf("%s %s %s%s%s\n", rt_file_op_name(e->u.file.op), rt_result_name(e->u.file.result),
-               e->u.file.path, e->u.file.to ? " -> " : "", e->u.file.to ? e->u.file.to : "");
+        static const char *const existed[] = {"", " (new)", " (old)"};
+        printf("%s %s %s%s%s%s\n", rt_file_op_name(e->u.file.op),
+               rt_result_name(e->u.file.result), e->u.file.path, e->u.file.to ? " -> " : "",
+               e->u.file.to ? e->u.file.to : "", existed[e->u.file.existed]);
     } else if (e->type == RT_EVENT_GAP) {
         printf("gap %s lost %u %s\n", rt_gap_reason_name(e->u.gap.reason), e->u.gap.lost,
                e->u.gap.what ? e->u.gap.what : "");
@@ -544,6 +546,40 @@ static void test_watching(void) {
     check_files(&o, "read ok list\\one.txt\nread missing list\\six.txt\n"
                     "write ok list\\change.txt\n");
     if (failures != before) dump(&o, 100);
+    release(&o);
+}
+
+/* Whether there was something at the path before the last write to it or rename to it. */
+static rt_existed existed(const outcome *o, const char *name) {
+    size_t length = strlen(home_utf8);
+    rt_existed last = RT_EXISTED_UNKNOWN;
+    for (size_t i = 0; i < o->record.count; i++) {
+        const rt_event *e = &o->record.events[i];
+        if (e->type != RT_EVENT_FILE || e->u.file.result != RT_RESULT_OK) continue;
+        const char *path = e->u.file.op == RT_FILE_WRITE ? e->u.file.path : e->u.file.to;
+        if (path && strncmp(path, home_utf8, length) == 0 && strcmp(path + length + 1, name) == 0) {
+            last = e->u.file.existed;
+        }
+    }
+    return last;
+}
+
+static void test_existed(void) {
+    static const char *const fresh[] = {"new.txt", "new-2.txt", "new-3.txt", "new-4.txt",
+                                        "CASE.txt"};
+    static const char *const old[] = {"old-1.txt", "old-2.txt", "old-3.txt", "old-4.txt"};
+    int before = failures;
+    outcome o = compare_action(L"replace");
+    for (size_t i = 0; i < COUNT(fresh); i++) CHECK(existed(&o, fresh[i]) == RT_EXISTED_NO);
+    for (size_t i = 0; i < COUNT(old); i++) CHECK(existed(&o, old[i]) == RT_EXISTED_YES);
+    for (size_t i = 0; i < o.record.count; i++) {
+        const rt_event *e = &o.record.events[i];
+        if (e->type != RT_EVENT_FILE) continue;
+        bool wants = e->u.file.result == RT_RESULT_OK &&
+                     (e->u.file.op == RT_FILE_WRITE || e->u.file.op == RT_FILE_RENAME);
+        CHECK((e->u.file.existed != RT_EXISTED_UNKNOWN) == wants);
+    }
+    if (failures != before) dump(&o, 200);
     release(&o);
 }
 
@@ -1485,6 +1521,7 @@ int wmain(int argc, wchar_t **argv) {
         {L"crash", test_crash},
         {L"damaged", test_damaged},
         {L"disk", test_disk},
+        {L"existed", test_existed},
         {L"files", test_files},
         {L"killed", test_killed},
         {L"leave", test_leave},

@@ -14,7 +14,7 @@ static void report(const UNICODE_STRING *name) {
     if (!p) return;
     if (rt_path_of_dos_name(p, name)) {
         rt_utf8(p->first, p->wide, p->length);
-        rt_file_event(rt_log_now(), RT_FILE_LOAD, RT_RESULT_OK, p->first, NULL);
+        rt_file_event(rt_log_now(), RT_FILE_LOAD, RT_RESULT_OK, p->first, NULL, RT_EXISTED_UNKNOWN);
     }
     rt_paths_give(p);
 }

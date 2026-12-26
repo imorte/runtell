@@ -204,6 +204,24 @@ static int watching(void) {
     return 0;
 }
 
+/* Whether something was there before is a part of the record. */
+static int replace(void) {
+    static const wchar_t *const old[] = {L"old-1.txt", L"old-2.txt", L"old-3.txt", L"old-4.txt",
+                                         L"from-1.txt", L"from-2.txt", L"from-3.txt",
+                                         L"case.txt"};
+    for (int i = 0; i < 8; i++) create(old[i], "x");
+    SHOW(create(L"new.txt", "text"));
+    SHOW(create(L"old-1.txt", "text"));
+    SHOW(close_file(open_file(L"old-2.txt", FILE_APPEND_DATA, OPEN_ALWAYS, 0)));
+    SHOW(CopyFileW(L"old-1.txt", L"old-3.txt", FALSE));
+    SHOW(MoveFileExW(L"from-1.txt", L"old-4.txt", MOVEFILE_REPLACE_EXISTING));
+    SHOW(MoveFileExW(L"from-2.txt", L"new-2.txt", MOVEFILE_REPLACE_EXISTING));
+    SHOW(MoveFileW(L"from-3.txt", L"new-3.txt"));
+    SHOW(MoveFileExW(L"case.txt", L"CASE.txt", MOVEFILE_REPLACE_EXISTING));
+    SHOW(CreateHardLinkW(L"new-4.txt", L"new.txt", NULL));
+    return 0;
+}
+
 /* ---- processes ---- */
 
 static int finish(BOOL ok, PROCESS_INFORMATION *info) {
@@ -545,6 +563,7 @@ int wmain(int argc, wchar_t **argv) {
     if (wcscmp(action, L"names") == 0) return names();
     if (wcscmp(action, L"relative") == 0) return relative();
     if (wcscmp(action, L"watching") == 0) return watching();
+    if (wcscmp(action, L"replace") == 0) return replace();
     if (wcscmp(action, L"spawn") == 0) return spawn();
     if (wcscmp(action, L"spawn-all") == 0) return spawn_all(argv[0]);
     if (wcscmp(action, L"spawn-token") == 0) return spawn_token(argv[0]);

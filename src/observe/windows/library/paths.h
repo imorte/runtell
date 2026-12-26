@@ -5,6 +5,8 @@
 #include "nt.h"
 #include "text.h"
 
+#include "runtell/event.h"
+
 #define RT_PATH_UNITS 32768 /* a UNICODE_STRING cannot hold more */
 
 /* Too large for the stack of a thread we know nothing about. */
@@ -35,5 +37,8 @@ bool rt_path_of_dos_name(rt_paths *p, const UNICODE_STRING *name);
 
 /* Adds the name of an entry to the path of a directory. */
 bool rt_path_append(rt_paths *p, const wchar_t *name, size_t count);
+
+/* Looks whether there is something at the path in p->wide. Overwrites p->object. */
+rt_existed rt_path_look(rt_paths *p);
 
 #endif

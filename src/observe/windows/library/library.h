@@ -74,7 +74,7 @@ extern volatile LONG rt_processes_created;
 
 /* `time` is from rt_log_now. `to` is NULL except for RT_FILE_RENAME. */
 void rt_file_event(uint64_t time, rt_file_op op, rt_result result, const char *path,
-                   const char *to);
+                   const char *to, rt_existed existed);
 rt_result rt_result_from(NTSTATUS status);
 
 /* Called once when the library is loaded, before the first injection. */

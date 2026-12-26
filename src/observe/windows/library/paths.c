@@ -298,3 +298,29 @@ bool rt_path_of_dos_name(rt_paths *p, const UNICODE_STRING *name) {
     redirect(p);
     return true;
 }
+
+rt_existed rt_path_look(rt_paths *p) {
+    const wchar_t *prefix = L"\\??\\";
+    size_t skip = 0;
+    if (rt_starts_with(p->wide, p->length, L"\\\\?\\")) {
+        skip = 4;
+    } else if (p->wide[0] == L'\\') {
+        prefix = L"\\??\\UNC\\";
+        skip = 2;
+    }
+    size_t n = wcslen(prefix), length = n + p->length - skip;
+    /* For a 32-bit program the system would redirect the path a second time. */
+    if (p->redirected || length >= RT_PATH_UNITS) return RT_EXISTED_UNKNOWN;
+    memcpy(p->object.text, prefix, n * sizeof(wchar_t));
+    memcpy(p->object.text + n, p->wide + skip, (p->length - skip) * sizeof(wchar_t));
+
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attributes;
+    FILE_BASIC_INFO info;
+    name.Buffer = p->object.text;
+    name.Length = name.MaximumLength = (USHORT)(length * sizeof(wchar_t));
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    NTSTATUS status = rt_nt.query_attributes(&attributes, &info);
+    if (NT_SUCCESS(status)) return RT_EXISTED_YES;
+    return status == STATUS_OBJECT_NAME_NOT_FOUND ? RT_EXISTED_NO : RT_EXISTED_UNKNOWN;
+}
