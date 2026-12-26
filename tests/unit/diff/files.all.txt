@@ -9,12 +9,16 @@ Other files read
   only in B  ./src/late.js
 Changed
   wrote only in A  ./dist/app.css
-  wrote only in A  /data/out.txt
   wrote only in B  ./error.log
   deleted only in A  ./stale
 Files of tools and the system
+  only in A  ./node_modules/pad/package.json
   only in A  ./node_modules/pad/index.js
   only in A  ./node_modules/old/index.js
   only in B  ./node_modules/new/index.js
-Left out, because it hardly ever matters: 2 files in caches, 1 file only looked for in one run
+Files in caches
+  only in A  ~/.cache/x/1
+  only in B  ~/.cache/x/2
+Only looked for
+  only in A  ./src
 exit code 1

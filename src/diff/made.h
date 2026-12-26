@@ -24,6 +24,7 @@ typedef struct rt_made {
     size_t pattern_count;
     size_t pattern_capacity;
     rt_map ports; /* of this computer, chosen by the system for the run */
+    long day;     /* when the run was, or -1 */
     bool failed;
 } rt_made;
 
@@ -52,15 +53,16 @@ bool rt_made_path(const rt_made *made, const char *path, rt_text *out);
 bool rt_made_argument(const rt_made *made, const char *argument, rt_text *out);
 
 /*
- * Appends an argument with a pattern instead of dates, long numbers and what looks random. Short
- * numbers stay: `--retries=3` is no accident.
+ * Appends an argument with a pattern instead of what looks random, long numbers, and dates from
+ * about when the run was. `--retries=3` and `--since=2020-01-01` are no accident. With `numbers`
+ * all of them are, for commands such as `kill`.
  */
-void rt_made_loosely(const char *argument, rt_text *out);
+void rt_made_loosely(const rt_made *made, const char *argument, bool numbers, rt_text *out);
 
 bool rt_made_port(const rt_made *made, int port);
 
 /*
- * Appends the pattern of a name: `#` for a number, `*8` for eight characters that look random.
+ * Appends the pattern of a name: `#` for a number, `*` for characters that look random.
  * In a directory for temporary files everything long does. False if nothing does. For tests.
  */
 bool rt_made_pattern(const char *name, size_t length, bool temporary, rt_text *out);

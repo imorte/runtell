@@ -1,0 +1,15 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["./start.sh"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":200,"parent":0,"path":"/bin/sh","argv":["/bin/sh","./start.sh"],"script":"$PROJECT/start.sh","env":["HOME","PATH"]}
+{"type":"process","proc":1,"t":300,"parent":0,"path":"/usr/bin/node","argv":["node","server.js"],"same_env":true}
+{"type":"process","proc":2,"t":400,"parent":1,"path":"/usr/local/bin/python3.12","argv":["python3","./tool.py"],"script":"$PROJECT/tool.py","same_env":true}
+{"type":"exit","proc":2,"t":500,"code":0}
+{"type":"process","proc":3,"t":600,"parent":1,"path":"/usr/bin/cc","argv":["cc","-c","two.c"],"same_env":true}
+{"type":"process","proc":4,"t":700,"parent":1,"path":"/usr/bin/cc","argv":["cc","-c","four.c"],"same_env":true}
+{"type":"exit","proc":3,"t":800,"code":0}
+{"type":"exit","proc":4,"t":900,"code":0}
+{"type":"exit","proc":1,"t":1000,"code":1}
+{"type":"content","path":"/bin/sh","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"content","path":"$PROJECT/start.sh","size":53,"hash":"2222222222222222"}
+{"type":"content","path":"$PROJECT/tool.py","size":60,"hash":"5555555555555555"}
+{"type":"content","path":"/usr/bin/cc","size":900,"hash":"7777777777777777"}
+{"type":"end","events":13,"code":1}

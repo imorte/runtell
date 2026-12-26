@@ -173,9 +173,14 @@ bool rt_gap_matters(const rt_programs *p, const rt_event *e) {
 
 /* ---- Showing ---- */
 
-/* Where in the arguments of an interpreter the script begins, or NULL. */
+/*
+ * Where in the arguments of an interpreter the script begins, or NULL. Only a few options can be
+ * in front of it, and looking further takes too long if there are a million of them.
+ */
+#define MOST_OPTIONS 32
+
 static const char *const *find_script(const char *script, const char *const *argv) {
-    for (size_t i = 1; script && argv && argv[0] && argv[i]; i++) {
+    for (size_t i = 1; i < MOST_OPTIONS && script && argv && argv[0] && argv[i]; i++) {
         if (strcmp(rt_base_name(argv[i]), rt_base_name(script)) == 0) return argv + i;
     }
     return NULL;

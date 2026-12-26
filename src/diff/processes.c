@@ -23,21 +23,34 @@ static const rt_process *process_at(const rt_comparison *c, int side, size_t ind
 /* ---- Finding pairs ---- */
 
 /*
- * Paths made up by the run and ports become patterns, with `loosely` everything that looks as if
- * it was different every time. The name itself comes from elsewhere.
+ * Exactly: paths made up by the run and ports become patterns. Loosely: everything that looks as
+ * if it was different every time does. The name itself comes from elsewhere.
  */
-static uint64_t hash_arguments(rt_comparison *c, int side, const rt_event *e, bool loosely) {
+typedef enum likeness { LIKE_NAME, LIKE_LOOSELY, LIKE_EXACTLY, LIKE_LITERALLY } likeness;
+
+static bool has_process_numbers(const rt_event *e) {
+    const char *name = rt_base_name(rt_program_path(e));
     const char *const *argv = rt_program_arguments(e);
+    if (strcmp(name, "kill") == 0 || strcmp(name, "taskkill.exe") == 0) return true;
+    /* sh -c "kill 812" */
+    return argv && argv[0] && argv[1] && argv[2] && strcmp(argv[1], "-c") == 0 &&
+           strncmp(argv[2], "kill ", 5) == 0;
+}
+
+static uint64_t hash_arguments(rt_comparison *c, int side, const rt_event *e, likeness how) {
+    const char *const *argv = rt_program_arguments(e);
+    const bool numbers = has_process_numbers(e);
     uint64_t key = 0;
     rt_text text = {0}, loose = {0};
     for (size_t i = 1; argv && argv[0] && argv[i]; i++) {
         rt_text_clear(&text);
-        rt_made_argument(&c->sides[side].made, argv[i], &text);
-        if (loosely) {
+        if (how == LIKE_LITERALLY) rt_text_put(&text, argv[i]);
+        else rt_made_argument(&c->sides[side].made, argv[i], &text);
+        if (how == LIKE_LOOSELY) {
             rt_text_clear(&loose);
-            rt_made_loosely(rt_text_string(&text), &loose);
+            rt_made_loosely(&c->sides[side].made, rt_text_string(&text), numbers, &loose);
         }
-        const rt_text *one = loosely ? &loose : &text;
+        const rt_text *one = how == LIKE_LOOSELY ? &loose : &text;
         key = rt_hash(key, rt_text_string(one), one->length + 1);
     }
     if (text.failed || loose.failed) c->out.failed = true;
@@ -48,8 +61,7 @@ static uint64_t hash_arguments(rt_comparison *c, int side, const rt_event *e, bo
 
 typedef struct kin {
     uint64_t name;
-    uint64_t arguments;
-    uint64_t loosely; /* the same without what looks random */
+    uint64_t arguments[LIKE_LITERALLY + 1]; /* by likeness */
 } kin;
 
 typedef struct pairing {
@@ -101,8 +113,6 @@ static bool is_free(const pairing *p, int side, size_t index, size_t depth) {
            p->c->sides[side].partner[index] == RT_NO_PROCESS;
 }
 
-typedef enum likeness { LIKE_NAME, LIKE_LOOSELY, LIKE_EXACTLY } likeness;
-
 /*
  * What two processes must have in common. The parent is that of the second run. Returns false if
  * the parent has no partner.
@@ -115,8 +125,7 @@ static bool key_of(const pairing *p, int side, size_t index, likeness how, uint6
         if (!side) parent = partner;
     }
     *key = rt_hash(hash_number(0, parent), &p->kin[side][index].name, sizeof(uint64_t));
-    if (how == LIKE_EXACTLY) *key = hash_number(*key, p->kin[side][index].arguments);
-    if (how == LIKE_LOOSELY) *key = hash_number(*key, p->kin[side][index].loosely);
+    if (how != LIKE_NAME) *key = hash_number(*key, p->kin[side][index].arguments[how]);
     return true;
 }
 
@@ -201,7 +210,7 @@ static bool pair_replaced(pairing *p, size_t depth, int side) {
         if (is_free(p, !side, i, depth) && key_of(p, !side, i, LIKE_EXACTLY, &key)) {
             ok = rt_map_add(&shells, key, i) != NULL;
         } else if (is_free(p, !side, i, depth + 1) && process->parent != RT_NO_PROCESS) {
-            key = key_of_child(process->parent, k->name, k->arguments);
+            key = key_of_child(process->parent, k->name, k->arguments[LIKE_EXACTLY]);
             ok = rt_map_add(&children, key, i) != NULL;
         }
     }
@@ -213,12 +222,13 @@ static bool pair_replaced(pairing *p, size_t depth, int side) {
         for (int way = 0; q != process->last && way < LONGEST_WAY; q = q->next, way++) {
             uint64_t key;
             p->kin[side][i].name = hash_program(q->event);
-            p->kin[side][i].arguments = hash_arguments(p->c, side, q->event, false);
+            p->kin[side][i].arguments[LIKE_EXACTLY] =
+                hash_arguments(p->c, side, q->event, LIKE_EXACTLY);
             const bool has_key = key_of(p, side, i, LIKE_EXACTLY, &key);
             const size_t *shell = has_key ? rt_map_find(&shells, key) : NULL;
             if (!shell || other->partner[*shell] != RT_NO_PROCESS) continue;
-            const size_t *child =
-                rt_map_find(&children, key_of_child(*shell, last.name, last.arguments));
+            key = key_of_child(*shell, last.name, last.arguments[LIKE_EXACTLY]);
+            const size_t *child = rt_map_find(&children, key);
             if (!child || other->partner[*child] != RT_NO_PROCESS) continue;
             own->partner[i] = *child;
             other->partner[*child] = i;
@@ -248,8 +258,10 @@ static bool find_pairs(pairing *p) {
             if (process->depth > deepest) deepest = process->depth;
             if (!process->last) continue;
             p->kin[side][i].name = hash_program(process->last->event);
-            p->kin[side][i].arguments = hash_arguments(p->c, side, process->last->event, false);
-            p->kin[side][i].loosely = hash_arguments(p->c, side, process->last->event, true);
+            for (int how = LIKE_LOOSELY; how <= LIKE_LITERALLY; how++) {
+                p->kin[side][i].arguments[how] =
+                    hash_arguments(p->c, side, process->last->event, (likeness)how);
+            }
         }
     }
     /* The commands themselves belong together, whatever they are. */
@@ -259,8 +271,9 @@ static bool find_pairs(pairing *p) {
     for (size_t depth = 0; depth <= deepest; depth++) {
         find_levels(p, 0);
         find_levels(p, 1);
-        if (!pair_equal(p, depth, LIKE_EXACTLY) || !pair_equal(p, depth, LIKE_LOOSELY) ||
-            !pair_replaced(p, depth, 0) || !pair_replaced(p, depth, 1) || !pair_similar(p, depth)) {
+        if (!pair_equal(p, depth, LIKE_LITERALLY) || !pair_equal(p, depth, LIKE_EXACTLY) ||
+            !pair_equal(p, depth, LIKE_LOOSELY) || !pair_replaced(p, depth, 0) ||
+            !pair_replaced(p, depth, 1) || !pair_similar(p, depth)) {
             return false;
         }
     }
@@ -278,35 +291,66 @@ static const char *file_of(const rt_event *e) {
     return e->u.process.script ? e->u.process.script : e->u.process.path;
 }
 
-/* `node` was another file, or the same path led to another one. */
-static void compare_paths(rt_comparison *c, const rt_event *a, const rt_event *b) {
-    const char *path_a = file_of(a), *path_b = file_of(b);
-    rt_text name = {0}, what = {0}, first = {0}, second = {0}, size = {0};
-    if (!c->same_system || rt_made_by_run(&c->sides[0].made, path_a) ||
-        rt_made_by_run(&c->sides[1].made, path_b)) {
-        return;
-    }
-    bool other = rt_contents_differ(c, path_a, path_b, &size);
-    bool known = rt_find_content(&c->sides[0], path_a) && rt_find_content(&c->sides[1], path_b);
-    if (strcmp(path_a, path_b) != 0 && (other || !known)) {
-        put_command(&name, b, false);
-        rt_show_path(&first, path_a, false);
-        rt_show_path(&second, path_b, false);
-        rt_put_both(&what, rt_text_string(&first), rt_text_string(&second));
-    } else if (strcmp(path_a, path_b) == 0 && other) {
-        rt_show_path(&name, path_a, false);
-        rt_text_put(&what, rt_text_string(&size));
-    }
-    if (first.failed || second.failed || size.failed) what.failed = true;
+/* `node` was another file. That the same path led to another one is found by compare_contents. */
+static void compare_paths(rt_comparison *c, const char *a, const char *b) {
+    rt_text name = {0}, what = {0}, first = {0}, second = {0}, ignored = {0};
+    if (!c->same_system || strcmp(a, b) == 0) return;
+    if (rt_made_by_run(&c->sides[0].made, a) || rt_made_by_run(&c->sides[1].made, b)) return;
+    const bool same = rt_find_content(&c->sides[0], a) && rt_find_content(&c->sides[1], b) &&
+                      !rt_contents_differ(c, a, b, &ignored);
+    rt_text_free(&ignored);
+    if (same) return;
+    rt_show_string(&name, rt_base_name(b));
+    rt_show_path(&first, a, false);
+    rt_show_path(&second, b, false);
+    rt_put_both(&what, rt_text_string(&first), rt_text_string(&second));
+    if (first.failed || second.failed) what.failed = true;
     rt_text_free(&first);
     rt_text_free(&second);
-    rt_text_free(&size);
-    if (name.length) {
-        rt_rows_add(&c->programs, 0, &name, &what);
-    } else {
-        rt_text_free(&name);
-        rt_text_free(&what);
+    rt_rows_add(&c->programs, 0, &name, &what);
+}
+
+/* The program, or the script and the program that runs it. */
+static void compare_programs(rt_comparison *c, const rt_event *a, const rt_event *b) {
+    const bool scripts = a->u.process.script && b->u.process.script;
+    compare_paths(c, file_of(a), file_of(b));
+    if (scripts) compare_paths(c, a->u.process.path, b->u.process.path);
+}
+
+/* Programs and scripts that ran in either run, whether or not their processes have a partner. */
+static void compare_contents(rt_comparison *c) {
+    const rt_record *first = c->sides[0].record;
+    for (size_t i = 0; i < first->content_count; i++) {
+        const char *path = first->contents[i].path;
+        rt_text name = {0}, what = {0};
+        if (!rt_is_program(c, path)) continue;
+        if (!c->same_system && rt_classify(path) != RT_CLASS_OTHER) continue;
+        if (!rt_contents_differ(c, path, path, &what)) continue;
+        rt_show_path(&name, path, false);
+        /* What belongs to the user first: a new version of `ls` is hardly ever the reason. */
+        rt_rows_add(&c->programs, rt_classify(path) == RT_CLASS_OTHER ? 0 : 1, &name, &what);
     }
+}
+
+static bool find_program_files(rt_side *s) {
+    for (size_t i = 0; i < s->record->count; i++) {
+        const rt_event *e = &s->record->events[i];
+        if (e->type != RT_EVENT_PROCESS) continue;
+        const char *paths[] = {e->u.process.path, e->u.process.script};
+        for (int k = 0; k < 2; k++) {
+            if (!paths[k]) continue;
+            if (!rt_map_add(&s->program_files, rt_hash(0, paths[k], strlen(paths[k])), 1)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool rt_is_program(const rt_comparison *c, const char *path) {
+    const uint64_t key = rt_hash(0, path, strlen(path));
+    return rt_map_find(&c->sides[0].program_files, key) ||
+           rt_map_find(&c->sides[1].program_files, key);
 }
 
 /* Whether it was the same program there. `sh` is dash on one computer and bash on the next. */
@@ -348,28 +392,33 @@ static void compare_ways(rt_comparison *c, const rt_process *const pair[2]) {
             rt_text_put(&what, "started by way of ");
             rt_show_path(&what, file_of(q->event), false);
             rt_text_put(&what, rt_only_in(side));
-            rt_rows_add(&c->programs, 1, &name, &what);
+            rt_rows_add(&c->programs, 2, &name, &what);
         }
     }
 }
 
-static bool same_argument(rt_comparison *c, const char *a, const char *b) {
-    rt_text x = {0}, y = {0};
-    rt_made_argument(&c->sides[0].made, a, &x);
-    rt_made_argument(&c->sides[1].made, b, &y);
-    bool same = strcmp(rt_text_string(&x), rt_text_string(&y)) == 0;
-    if (!same) {
-        rt_text loose[2] = {{0}, {0}};
-        rt_made_loosely(rt_text_string(&x), &loose[0]);
-        rt_made_loosely(rt_text_string(&y), &loose[1]);
-        same = strcmp(rt_text_string(&loose[0]), rt_text_string(&loose[1])) == 0;
-        if (loose[0].failed || loose[1].failed) c->out.failed = true;
-        rt_text_free(&loose[0]);
-        rt_text_free(&loose[1]);
+/* Whether two arguments are the same after the made up names have been replaced. */
+static bool same_argument(rt_comparison *c, const rt_event *const pair[2], const char *a,
+                          const char *b, likeness how) {
+    const char *arguments[2] = {a, b};
+    rt_text shown[2] = {{0}, {0}};
+    if (strcmp(a, b) == 0) return true;
+    for (int side = 0; side < 2; side++) {
+        const rt_made *made = &c->sides[side].made;
+        rt_text exact = {0};
+        rt_made_argument(made, arguments[side], &exact);
+        if (how == LIKE_LOOSELY) {
+            rt_made_loosely(made, rt_text_string(&exact), has_process_numbers(pair[side]),
+                            &shown[side]);
+        } else {
+            rt_text_put(&shown[side], rt_text_string(&exact));
+        }
+        if (exact.failed || shown[side].failed) c->out.failed = true;
+        rt_text_free(&exact);
     }
-    if (x.failed || y.failed) c->out.failed = true;
-    rt_text_free(&x);
-    rt_text_free(&y);
+    bool same = strcmp(rt_text_string(&shown[0]), rt_text_string(&shown[1])) == 0;
+    rt_text_free(&shown[0]);
+    rt_text_free(&shown[1]);
     return same;
 }
 
@@ -382,24 +431,28 @@ static const char *skip_same_words(const char *a, const char *b) {
     return a + word;
 }
 
-/* Shows only the arguments between the first and the last that differ. */
-static void compare_arguments(rt_comparison *c, const rt_event *const pair[2]) {
+/*
+ * Shows only the arguments between the first and the last that differ. Returns false if there is
+ * none.
+ */
+static bool show_arguments(rt_comparison *c, const rt_event *const pair[2], likeness how,
+                           rt_rows *rows) {
     const char *const *lists[2] = {rt_program_arguments(pair[0]), rt_program_arguments(pair[1])};
     size_t start = 1, counts[2] = {0, 0};
     for (int side = 0; side < 2; side++) {
-        if (!lists[side] || !lists[side][0]) return;
+        if (!lists[side] || !lists[side][0]) return false;
         while (lists[side][counts[side]]) counts[side]++;
     }
     while (start < counts[0] && start < counts[1] &&
-           same_argument(c, lists[0][start], lists[1][start])) {
+           same_argument(c, pair, lists[0][start], lists[1][start], how)) {
         start++;
     }
     while (counts[0] > start && counts[1] > start &&
-           same_argument(c, lists[0][counts[0] - 1], lists[1][counts[1] - 1])) {
+           same_argument(c, pair, lists[0][counts[0] - 1], lists[1][counts[1] - 1], how)) {
         counts[0]--;
         counts[1]--;
     }
-    if (counts[0] == start && counts[1] == start) return;
+    if (counts[0] == start && counts[1] == start) return false;
     rt_text name = {0}, what = {0}, shown[2] = {{0}, {0}};
     const bool one_each = counts[0] == start + 1 && counts[1] == start + 1;
     for (int side = 0; side < 2; side++) {
@@ -422,7 +475,14 @@ static void compare_arguments(rt_comparison *c, const rt_event *const pair[2]) {
     }
     rt_text_free(&shown[0]);
     rt_text_free(&shown[1]);
-    rt_rows_add(&c->processes, 1, &name, &what);
+    rt_rows_add(rows, 1, &name, &what);
+    return true;
+}
+
+/* What looks as if it was different every time is only counted. */
+static void compare_arguments(rt_comparison *c, const rt_event *const pair[2]) {
+    if (show_arguments(c, pair, LIKE_LOOSELY, &c->processes)) return;
+    show_arguments(c, pair, LIKE_EXACTLY, &c->left_arguments);
 }
 
 static bool same_exit(const rt_process *a, const rt_process *b) {
@@ -489,19 +549,21 @@ static void add_singles(rt_comparison *c, int side) {
 
 void rt_compare_processes(rt_comparison *c) {
     pairing p = {c, {NULL, NULL}, {NULL, NULL}};
-    if (!find_pairs(&p)) {
+    const bool ready = find_program_files(&c->sides[0]) && find_program_files(&c->sides[1]);
+    if (!ready || !find_pairs(&p)) {
         c->out.failed = true;
     } else {
+        compare_contents(c);
         for (size_t i = 0; i < c->sides[1].programs.count; i++) {
             size_t partner = c->sides[1].partner[i];
             if (partner == RT_NO_PROCESS || c->sides[0].partner[partner] != i) continue;
             const rt_process *pair[2] = {process_at(c, 0, partner), process_at(c, 1, i)};
             if (!pair[0]->first || !pair[1]->first) continue;
             const rt_event *last[2] = {pair[0]->last->event, pair[1]->last->event};
-            if (p.kin[0][partner].name == p.kin[1][i].name) compare_paths(c, last[0], last[1]);
+            const bool same_name = p.kin[0][partner].name == p.kin[1][i].name;
+            if (same_name) compare_programs(c, last[0], last[1]);
             compare_ways(c, pair);
-            /* The commands themselves are in the title. */
-            if (i || partner) compare_arguments(c, last);
+            if (same_name) compare_arguments(c, last);
         }
         compare_exits(c);
         add_singles(c, 0);

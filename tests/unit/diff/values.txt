@@ -1,0 +1,11 @@
+A  a.rec: python3 app.py  -> exit code 0 after less than 1 ms
+B  b.rec: python3 app.py  -> exit code 1 after less than 1 ms
+Environment variables
+  LANG             "en_US.UTF-8" in A, not set in B
+  TZ               "America/New_York" in A, not set in B
+  NODE_ENV         "production" and "test" in A, "development" and "test" in B
+  LC_ALL           set in A, not set in B
+  LD_LIBRARY_PATH  set in A, not set in B
+  DATABASE_URL     set in A, not set in B
+Left out, because it hardly ever matters: 1 variable
+exit code 1

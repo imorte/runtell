@@ -1,0 +1,5 @@
+A  a.rec: node test.js  -> exit code 0 after 1 ms
+B  b.rec: node test.js  -> exit code 0 after 1 ms
+No differences that matter
+Left out, because it hardly ever matters: 2 connections, 1 argument that looks random
+exit code 0

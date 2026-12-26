@@ -5,7 +5,11 @@ Settings
   ./config.json  other contents: 10 bytes in A, 11 bytes in B
 What programs did
   python.exe x.py  exit code 0 in A, exit code 1 in B
+Other variables
+  HOME         set in A, not set in B
+  USERPROFILE  not set in A, set in B
 Files of tools and the system
   only in A  /usr/share/zoneinfo/UTC
-Left out, because it hardly ever matters: 2 variables
+  only in A  /usr/lib/libc.so.6
+  only in B  C:/Windows/System32/ntdll.dll
 exit code 1

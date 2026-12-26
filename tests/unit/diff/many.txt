@@ -16,7 +16,10 @@ Environment variables
   OWN_DA  set in A, not set in B
   OWN_EA  set in A, not set in B
   OWN_FA  set in A, not set in B
-  and 24 more
+  OWN_GA  set in A, not set in B
+  OWN_HA  set in A, not set in B
+  OWN_IA  set in A, not set in B
+  and 21 more
 Files
   ./\x1b[2J\nX.json  read in A, not found in B
 What programs did

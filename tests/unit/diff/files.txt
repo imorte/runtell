@@ -9,7 +9,6 @@ Other files read
   only in B  ./src/late.js
 Changed
   wrote only in A  ./dist/app.css
-  wrote only in A  /data/out.txt
   wrote only in B  ./error.log
   deleted only in A  ./stale
 Left out, because it hardly ever matters: 4 files of tools, 2 files in caches, 1 file only looked for in one run

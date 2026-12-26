@@ -1,4 +1,6 @@
 A  a.rec: node test.js  -> exit code 0 after 3 ms
 B  b.rec: node test.js  -> exit code 0 after 3 ms
 No differences that matter
+Arguments that look random
+  cc  --seed=36821 in A, --seed=137352 in B  (x2)
 exit code 0

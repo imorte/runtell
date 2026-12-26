@@ -1,0 +1,10 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["npm","install","-g","x"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/npm","argv":["npm","install","-g","x"],"env":["HOME","LANG=C","PATH"]}
+{"type":"file","proc":1,"t":200,"op":"mkdir","result":"ok","path":"/usr/local/lib/node_modules/x"}
+{"type":"file","proc":1,"t":300,"op":"mkdir","result":"ok","path":"~/.npm/_cacache/tmp/0a1b"}
+{"type":"file","proc":1,"t":400,"op":"write","result":"ok","path":"/var/log/app.log"}
+{"type":"file","proc":1,"t":500,"op":"read","result":"ok","path":"/dev/kvm"}
+{"type":"file","proc":1,"t":600,"op":"write","result":"ok","path":"/dev/tty"}
+{"type":"exit","proc":1,"t":700,"code":0}
+{"type":"content","path":"/usr/bin/npm","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"end","events":8,"code":0}

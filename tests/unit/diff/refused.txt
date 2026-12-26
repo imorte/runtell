@@ -1,0 +1,10 @@
+A  a.rec: npm install -g x  -> exit code 0 after less than 1 ms
+B  b.rec: npm install -g x  -> exit code 1 after less than 1 ms
+Files
+  ~/.npm/_cacache/tmp/0a1b       written in A, not allowed in B
+  /dev/kvm                       read in A, not allowed in B
+  /usr/local/lib/node_modules/x  written in A, not allowed in B
+  /var/log/app.log               written in A, not allowed in B
+  /opt/secret.txt                not allowed only in B
+Left out, because it hardly ever matters: 2 files only looked for in one run
+exit code 1

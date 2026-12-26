@@ -1,0 +1,12 @@
+A  a.rec: ./start.sh  -> exit code 0 after 1 ms
+B  b.rec: ./start.sh  -> exit code 1 after 1 ms
+Programs
+  ./start.sh   other contents: 37 bytes in A, 53 bytes in B
+  python3.12   /usr/bin/python3.11 in A, /usr/local/bin/python3.12 in B
+  /usr/bin/cc  other contents
+What programs did
+  cc -c one.c    ran only in A
+  cc -c three.c  ran only in A
+  cc -c two.c    ran only in B
+  cc -c four.c   ran only in B
+exit code 1

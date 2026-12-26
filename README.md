@@ -88,8 +88,8 @@ Left out, because it hardly ever matters: 9 files only looked for in one run, 2 
 What can be the reason comes first: settings, variables, programs, libraries, files that are
 missing or have other contents, connections. What follows from it comes last. Two runs that did
 the same give "No differences that matter", although temporary files, logs, ports and process
-numbers are never the same: Runtell recognises names that a run has made up. Caches and the files of
-tools are only counted, `--all` shows more of them.
+numbers are never the same: Runtell recognises names that a run has made up. Caches, the files of
+tools and arguments that look random are only counted, `--all` names them.
 
 The records can be from different systems. Then the programs, libraries and files that belong to
 the systems are not compared.
@@ -99,7 +99,7 @@ cannot be compared.
 
 What it cannot tell you: which value a variable had, except for the four named below, and what is
 different in a file. If a file with secrets such as `.env` still has the same size, a change in it
-goes unnoticed.
+goes unnoticed. So does a change in the code of a package if its version is the same.
 
 ## Records and secrets
 
@@ -109,9 +109,9 @@ the file that `-o` creates. Passwords and tokens in command lines and paths are 
 
 File contents are never recorded. Of programs, libraries, settings and the files of the project
 the record has the size and a [fingerprint](docs/format.md#contents), to notice that two files
-with the same path are not the same. Nobody can get a file back from it, only check whether they
-have the same one. Of files that keep passwords or keys, such as `.env` and `.npmrc`, it has only
-the size.
+with the same path are not the same. The fingerprint is so short that many contents share it: it
+cannot confirm for certain what is in a file. Of files that keep passwords or keys, such as `.env`
+and `.npmrc`, there is only the size.
 
 Of environment variables only the names are recorded. Four have their value, too, because it
 is harmless and often explains a difference: `NODE_ENV`, `CI`, `LANG` and `TZ`.

@@ -9,5 +9,6 @@ Settings
   ./local.yml        read only in A
 Files
   /etc/app.conf  not allowed in A, read in B
-Left out, because it hardly ever matters: 1 file only looked for in one run
+Only looked for
+  only in B  /usr/share/doc/x
 exit code 1

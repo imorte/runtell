@@ -1,0 +1,9 @@
+A  a.rec: node test.js  -> exit code 0 after 1 ms
+B  b.rec: node test.js  -> exit code 0 after 1 ms
+No differences that matter
+Other connections
+  [::ffff:127.0.0.1]:45001  connected to only in A
+  [::ffff:127.0.0.1]:45002  connected to only in B
+Arguments that look random
+  kill  812 in A, 10311 in B
+exit code 0

@@ -1,0 +1,9 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["python3","app.py"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/python3","argv":["python3","app.py"],"env":["HOME","PATH"]}
+{"type":"env","proc":1,"t":200,"name":"NODE_ENV","set":true,"value":"development"}
+{"type":"env","proc":1,"t":300,"name":"NODE_ENV","set":true,"value":"test"}
+{"type":"env","proc":1,"t":400,"name":"CI","set":true,"value":"true"}
+{"type":"env","proc":1,"t":500,"name":"CI","set":true,"value":"1"}
+{"type":"exit","proc":1,"t":600,"code":1}
+{"type":"content","path":"/usr/bin/python3","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"end","events":7,"code":1}

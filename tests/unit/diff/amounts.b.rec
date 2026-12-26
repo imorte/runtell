@@ -1,0 +1,8 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["build"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/build","argv":["build"],"env":["HOME","LANG=C","PATH"]}
+{"type":"file","proc":1,"t":200,"op":"write","result":"ok","path":"$PROJECT/out/page-1.html"}
+{"type":"net","proc":1,"t":300,"op":"listen","proto":"tcp","result":"ok","addr":"127.0.0.1","port":41001}
+{"type":"net","proc":1,"t":400,"op":"connect","proto":"tcp","result":"refused","addr":"127.0.0.1","port":54322}
+{"type":"exit","proc":1,"t":500,"code":0}
+{"type":"content","path":"/usr/bin/build","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"end","events":6,"code":0}

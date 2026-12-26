@@ -1,0 +1,14 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["node","test.js"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/node","argv":["node","test.js"],"env":["HOME","LANG=C","PATH"]}
+{"type":"net","proc":1,"t":200,"op":"listen","proto":"tcp","result":"ok","addr":"127.0.0.1","port":41001}
+{"type":"net","proc":1,"t":300,"op":"connect","proto":"tcp","result":"ok","addr":"::ffff:127.0.0.1","port":45002}
+{"type":"net","proc":1,"t":400,"op":"listen","proto":"unix","result":"ok","addr":"$TMP/ipc-10311.sock"}
+{"type":"process","proc":2,"t":500,"parent":1,"path":"/bin/kill","argv":["kill","10311"],"same_env":true}
+{"type":"exit","proc":2,"t":600,"code":0}
+{"type":"file","proc":1,"t":700,"op":"write","result":"ok","path":"$PROJECT/run/app143.log"}
+{"type":"file","proc":1,"t":800,"op":"write","result":"ok","path":"$PROJECT/run/2a8fbe05-f8a2-4e10-aa88-d579962f3140"}
+{"type":"file","proc":1,"t":900,"op":"write","result":"ok","path":"$PROJECT/run/j-x9k3j5h6g7f"}
+{"type":"file","proc":1,"t":1000,"op":"delete","result":"ok","path":"~/logs/2026-12-21T14_37_06_410Z-debug-0.log"}
+{"type":"exit","proc":1,"t":1100,"code":0}
+{"type":"content","path":"/usr/bin/node","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"end","events":12,"code":0}

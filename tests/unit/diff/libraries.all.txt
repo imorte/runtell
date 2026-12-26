@@ -6,4 +6,6 @@ Libraries
   /usr/lib/libonly.so  loaded in A, not found in B
 What programs did
   extra  ran only in B
+Files of tools and the system
+  only in B  /opt/lib/libmoved.so
 exit code 1

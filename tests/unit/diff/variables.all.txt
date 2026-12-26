@@ -6,7 +6,8 @@ Environment variables
   LATE_KEY      set in A, not set in B
   CI            "true" in A, not set in B
   LANG          "C" in A, "ru_RU.UTF-8" in B
-  NODE_OPTIONS  set in A, not set in B
   NODE_ENV      not set in A, "production" in B
-Left out, because it hardly ever matters: 2 variables
+  NODE_OPTIONS  set in A, not set in B
+  LC_ALL        not set in A, set in B
+  UNASKED_ONE   set in A, not set in B
 exit code 1

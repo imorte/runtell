@@ -6,5 +6,7 @@ Network
   127.0.0.1:3000       listened on in A, already in use in B
   [::1]:9000           refused by only in B
   api.example.com:443  connected to only in A
-Left out, because it hardly ever matters: 2 connections
+Other connections
+  10.0.0.53:53  sent to only in A
+  10.0.0.54:53  sent to only in B
 exit code 1

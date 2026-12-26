@@ -206,9 +206,20 @@ static bool is_open_for_both(const rt_record *record, size_t i) {
     return false;
 }
 
+/*
+ * No system has longer paths. One rename in a made up record could give one to thousands of files,
+ * and then everything that looks at a path takes for ever.
+ */
+#define LONGEST_PATH 100000
+
+static bool is_possible(const char *path) {
+    return !path || strlen(path) <= LONGEST_PATH;
+}
+
 static void on_file(rt_activity *a, const rt_record *record, size_t i) {
     const rt_event *e = &record->events[i];
     const char *path = e->u.file.path;
+    if (!is_possible(path) || !is_possible(e->u.file.to)) return;
     rt_file_op op = e->u.file.op;
     unsigned flags = flags_of(op, e->u.file.result);
     if (flags == RT_USED_READ) {

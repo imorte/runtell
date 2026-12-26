@@ -16,23 +16,22 @@ static const struct {
     {"pid1234", false, "pid#"},
     {"took-1092ms", false, "took-#ms"},
     /* mkstemp and its relatives */
-    {"app-cKVhWn", false, "app-*6"},
-    {"tmp_obj_t5khx4", false, "tmp_obj_*6"},
-    {"66fd46a2.mp3Lz3", false, "*8.*6"},
-    {"981922613b2afb6025042ff6bd878ac1994e85", false, "*38"},
+    {"app-cKVhWn", false, "app-*"},
+    {"tmp_obj_t5khx4", false, "tmp_obj_*"},
+    {"66fd46a2.mp3Lz3", false, "*.*"},
+    {"981922613b2afb6025042ff6bd878ac1994e85", false, "*"},
     {"7bb52497-3984-4af9-b376-66945e567222.tmp", false, "*uuid.tmp"},
-    {"lgqea9h3", true, "*8"},
-    {"tmp01j_obgk", true, "*11"},
-    {"ccgXk2Ti.s", true, "*8.s"},
+    {"lgqea9h3", true, "*"},
+    {"tmp01j_obgk", true, "*"},
+    {"ccgXk2Ti.s", true, "*.s"},
     /* Names that somebody has chosen */
     {"index.js", false, NULL},
     {"MainActivity.class", false, NULL},
     {"CMakeFiles", false, NULL},
     {"XMLHttpRequest.js", false, NULL},
     {"utf8.c", false, NULL},
-    {"sha512", false, NULL},
+    {"app57.log", false, "app#.log"},
     {"python3", false, NULL},
-    {"sha256.o", false, NULL},
     {"node_modules", false, NULL},
     {"", false, NULL},
 };
@@ -103,14 +102,14 @@ static void test_match(void) {
             EVENT("write", "$PROJECT/b/report-tests.txt"));
     CHECK(rt_made_match(&made[0], &made[1], &err) == RT_OK);
     check_equal(path_in(&made[0], "$PROJECT/b/Try-NTjctx/cm_f3a86.dir/x"),
-                "$PROJECT/b/Try-*6/cm_*5.dir/x");
+                "$PROJECT/b/Try-*/cm_*.dir/x");
     check_equal(path_in(&made[1], "$PROJECT/b/Try-wbybQP/cm_01771.dir/x"),
-                "$PROJECT/b/Try-*6/cm_*5.dir/x");
+                "$PROJECT/b/Try-*/cm_*.dir/x");
     check_equal(path_in(&made[0], "$PROJECT/b/report-build.txt"), "$PROJECT/b/report-build.txt");
 
     /* The name without its extension, inside of arguments, and a port. */
     check_equal(argument_in(&made[0], "-o$PROJECT/b/Try-NTjctx/cm_f3a86"),
-                "-o$PROJECT/b/Try-*6/cm_*5");
+                "-o$PROJECT/b/Try-*/cm_*");
     check_equal(argument_in(&made[0], "http://127.0.0.1:40123/x"), "http://127.0.0.1:#port/x");
     check_equal(argument_in(&made[0], "--level=12"), "--level=12");
 
@@ -128,23 +127,42 @@ static void test_match(void) {
 }
 
 static void test_loosely(void) {
-    static const char *const pairs[][2] = {
-        {"--seed=36821", "--seed=#"},
-        {"--retries=3", "--retries=3"},
-        {"--port=3000", "--port=3000"},
-        {"--since=2026-12-26T13:39:00.955Z", "--since=#date"},
-        {"/tmp/x-cKVhWn/2026-12-26.log", "/tmp/x-*6/#datelog"},
-        {"id=7BB52497-3984-4AF9-B376-66945E567222", "id=*uuid"},
-        {"id=7bb52497-3984", "id=*8-3984"},
-        {"-O2", "-O2"},
-        {"CMAKE_C_COMPILER", "CMAKE_C_COMPILER"},
+    static const struct {
+        const char *argument;
+        const char *pattern;
+        bool numbers;
+    } cases[] = {
+        /* Different every time */
+        {"--seed=36821", "--seed=#", false},
+        {"id=7BB52497-3984-4AF9-B376-66945E567222", "id=*uuid", false},
+        {"--since=2026-12-26T13:39:00.955Z", "--since=#date", false}, /* the day after */
+        {"/tmp/x-cKVhWn/log", "/tmp/x-*/log", false},
+        {"981922613b2afb6025042ff6bd878ac1994e85", "*", false},
+        {"812", "#", true},
+        /* Chosen by somebody */
+        {"--retries=3", "--retries=3", false},
+        {"--port=3000", "--port=3000", false},
+        {"--max-old-space-size=16384", "--max-old-space-size=16384", false},
+        {"--limit=50000", "--limit=50000", false},
+        {"--since=2020-01-01", "--since=2020-01-01", false},
+        {"-Xmx512m", "-Xmx512m", false},
+        {"--charset=utf8mb4", "--charset=utf8mb4", false},
+        {"--platform=arm64v8", "--platform=arm64v8", false},
+        {"--window=1280x720", "--window=1280x720", false},
+        {"-DCMAKE_C_COMPILER=clang", "-DCMAKE_C_COMPILER=clang", false},
+        {"812", "812", false},
     };
-    for (size_t i = 0; i < sizeof pairs / sizeof *pairs; i++) {
+    rt_record record;
+    rt_made made;
+    collect(&record, &made, HEADER);
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         rt_text got = {0};
-        rt_made_loosely(pairs[i][0], &got);
-        CHECK_TEXT(rt_text_string(&got), pairs[i][1]);
+        rt_made_loosely(&made, cases[i].argument, cases[i].numbers, &got);
+        CHECK_TEXT(rt_text_string(&got), cases[i].pattern);
         rt_text_free(&got);
     }
+    rt_made_free(&made);
+    rt_record_free(&record);
 }
 
 int main(void) {

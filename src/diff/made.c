@@ -56,8 +56,8 @@ static bool is_uuid(const char *s, size_t length) {
 }
 
 /*
- * The numbers in a part with letters: `26T13` and `955Z` in a date, `1092ms`, `pid1234`. Those in
- * `utf8` or `sha256` say something.
+ * The numbers in a part with letters: `26T13` and `955Z` in a date, `1092ms`, `pid1234`. The one
+ * in `utf8` says something.
  */
 static bool put_numbers(const char *s, size_t length, rt_text *out) {
     bool replaced = false;
@@ -68,7 +68,7 @@ static bool put_numbers(const char *s, size_t length, rt_text *out) {
         while (i + digits + letters < length && kind_of(after[letters]) != KIND_DIGIT) letters++;
         const bool time = letters == 1 && (*after == 'T' || *after == 'Z' || *after == 's');
         const bool unit = time || (letters == 2 && strncmp(after, "ms", 2) == 0);
-        const bool counts = i >= 3 && digits >= 4 && !letters;
+        const bool counts = i >= 3 && digits >= 2 && !letters;
         if (digits && (unit || counts || (i > 0 && s[i - 1] == 'T' && !letters))) {
             rt_text_putc(out, '#');
             replaced = true;
@@ -105,7 +105,7 @@ bool rt_made_pattern(const char *name, size_t length, bool temporary, rt_text *o
             rt_text_putc(out, '#');
             replaced = true;
         } else if (looks_random(name + i, n, temporary)) {
-            rt_text_format(out, "*%zu", n);
+            rt_text_putc(out, '*');
             replaced = true;
         } else {
             replaced |= put_numbers(name + i, n, out);
@@ -116,6 +116,25 @@ bool rt_made_pattern(const char *name, size_t length, bool temporary, rt_text *o
 }
 
 /* ---- Collecting ---- */
+
+/* Days since some day long ago, or -1. `s` starts like 2026-12-26 or 2026_12_26. */
+static long day_of(const char *s) {
+    static const char form[] = "dddd-dd-dd";
+    long numbers[3] = {0, 0, 0};
+    int field = 0;
+    for (size_t n = 0; form[n]; n++) {
+        if (form[n] != 'd') {
+            if (!s[n] || !strchr("-_/.", s[n])) return -1;
+            field++;
+        } else if (kind_of(s[n]) == KIND_DIGIT) {
+            numbers[field] = numbers[field] * 10 + (s[n] - '0');
+        } else {
+            return -1;
+        }
+    }
+    /* Every month has 31 days here, which is good enough for "the day before". */
+    return (numbers[0] * 12 + numbers[1]) * 31 + numbers[2];
+}
 
 static bool is_temporary_place(const char *path, size_t length) {
     static const char *const places[] = {"$TMP", "/tmp", "/var/tmp"};
@@ -157,6 +176,16 @@ static size_t length_of_stem(const char *name, size_t length) {
     return length;
 }
 
+/* In an argument `1` or `page-2` can be anything, and not the file of that name. */
+static bool is_unmistakable(const char *name, size_t length, const char *pattern) {
+    size_t digits = 0;
+    if (strchr(pattern, '*')) return true;
+    for (size_t i = 0; i < length && digits < 3; i++) {
+        digits = kind_of(name[i]) == KIND_DIGIT ? digits + 1 : 0;
+    }
+    return digits == 3;
+}
+
 /*
  * Programs also use the name without `.dir` or `.log`. If the pattern has the same end, what is
  * before that belongs together, too.
@@ -165,7 +194,7 @@ static void set_pattern(rt_made *made, rt_node *node, const char *pattern) {
     size_t stem = length_of_stem(node->name, node->name_length);
     size_t rest = node->name_length - stem, length = strlen(pattern);
     node->origin = rt_tree_keep(&made->tree, pattern);
-    if (!node->origin) return;
+    if (!node->origin || !is_unmistakable(node->name, node->name_length, pattern)) return;
     add_pattern(made, node->name, node->name_length, node->origin);
     if (!rest || length <= rest) return;
     if (memcmp(pattern + length - rest, node->name + stem, rest) != 0) return;
@@ -226,6 +255,7 @@ static void on_file(rt_made *made, rt_tree *seen, const rt_event *e) {
 rt_status rt_made_collect(rt_made *made, const rt_record *record, rt_error *err) {
     rt_tree seen;
     memset(made, 0, sizeof *made);
+    made->day = day_of(record->header.started);
     rt_tree_init(&made->tree);
     rt_tree_init(&seen);
     for (size_t i = 0; i < record->count && !made->failed; i++) {
@@ -341,10 +371,15 @@ static bool looks_odd(const char *part, size_t size) {
     return false;
 }
 
-/* The pattern of a name if one part of it is made up, whatever it looks like. */
-static void put_with_part(const rt_node *node, size_t start, size_t size, rt_text *out) {
+/*
+ * The pattern of a name if one part of it is made up, whatever it looks like. To be compared with
+ * others the part must have the same length.
+ */
+static void put_with_part(const rt_node *node, size_t start, size_t size, bool to_compare,
+                          rt_text *out) {
     rt_made_pattern(node->name, start, false, out);
-    rt_text_format(out, "*%zu", size);
+    if (to_compare) rt_text_format(out, "*%zu", size);
+    else rt_text_putc(out, '*');
     rt_made_pattern(node->name + start + size, node->name_length - start - size, false, out);
 }
 
@@ -371,7 +406,7 @@ static bool visit_parts(places sides[2], int side, rt_node *node, pass what, rt_
     for (int i = 0; i < MOST_PARTS && ok && !done && next_part(node, &start, &size); i++) {
         const bool odd = looks_odd(node->name + start, size);
         rt_text_clear(&pattern);
-        put_with_part(node, start, size, &pattern);
+        put_with_part(node, start, size, true, &pattern);
         const uint64_t key = rt_hash(rt_hash(0, &parent, sizeof parent), rt_text_string(&pattern),
                                      pattern.length);
         if (what == PASS_COLLECT) {
@@ -382,6 +417,8 @@ static bool visit_parts(places sides[2], int side, rt_node *node, pass what, rt_
             const size_t *other = rt_map_find(&sides[!side].parts, key);
             if (other && (*other || odd)) ok = rt_map_add(confirmed, key, 1) != NULL;
         } else if (rt_map_find(confirmed, key)) {
+            rt_text_clear(&pattern);
+            put_with_part(node, start, size, false, &pattern);
             set_pattern(p->made, node, rt_text_string(&pattern));
             p->keys[node->id] = key_of(p, node);
             done = true;
@@ -512,23 +549,45 @@ bool rt_made_argument(const rt_made *made, const char *argument, rt_text *out) {
     return replaced;
 }
 
-/* 2026-12-26 with a time after it or without. Returns how long it is, or 0. */
-static size_t length_of_date(const char *s) {
-    static const char form[] = "dddd-dd-dd";
-    size_t n = 0;
-    if (strncmp(s, "19", 2) != 0 && strncmp(s, "20", 2) != 0) return 0;
-    for (; form[n]; n++) {
-        if (form[n] == 'd' ? kind_of(s[n]) != KIND_DIGIT : !s[n] || !strchr("-_/.", s[n])) return 0;
-    }
+/*
+ * The length of the date and the time after it if that is about when the run was. The record has
+ * the time of Greenwich, so it can be the day before or after. Otherwise 0: somebody has chosen
+ * that date.
+ */
+static size_t length_of_today(const rt_made *made, const char *s) {
+    long day = day_of(s);
+    size_t n = 10;
+    if (day < 0 || made->day < 0 || day < made->day - 4 || day > made->day + 4) return 0;
     while (s[n] && (kind_of(s[n]) == KIND_DIGIT || strchr("TZ:-_.,+", s[n]))) n++;
     return n;
 }
 
 #define LONG_NUMBER 5
 
-void rt_made_loosely(const char *argument, rt_text *out) {
+/* 16384, 50000: people like round numbers, and those of processes are hardly ever round. */
+static bool is_round(const char *s, size_t length) {
+    unsigned long long number = 0;
+    if (length > 15) return false;
+    for (size_t i = 0; i < length; i++) number = number * 10 + (unsigned)(s[i] - '0');
+    return number % 100 == 0 || number % 1024 == 0;
+}
+
+/* Stricter than looks_random, which knows that a run has made up the name. */
+static bool is_random_argument(const char *s, size_t length) {
+    size_t changes = 0, digits = 0, hex = 0;
+    for (size_t i = 0; i < length; i++) {
+        digits += kind_of(s[i]) == KIND_DIGIT;
+        hex += strchr("0123456789abcdefABCDEF", s[i]) != NULL;
+        changes += i && kind_of(s[i]) != kind_of(s[i - 1]);
+    }
+    if (hex == length && length >= 16) return digits > 0;
+    if (digits) return length >= 8 && changes >= 3;
+    return length >= 6 && changes >= 3 && !is_camel_case(s, length);
+}
+
+void rt_made_loosely(const rt_made *made, const char *argument, bool numbers, rt_text *out) {
     while (*argument) {
-        size_t n = 0, digits = 0, date = length_of_date(argument);
+        size_t n = 0, digits = 0, date = length_of_today(made, argument);
         if (date) {
             rt_text_put(out, "#date");
             argument += date;
@@ -544,9 +603,13 @@ void rt_made_loosely(const char *argument, rt_text *out) {
             rt_text_putc(out, *argument++);
             continue;
         }
-        if (digits == n && n >= LONG_NUMBER) rt_text_putc(out, '#');
-        else if (digits < n && looks_random(argument, n, false)) rt_text_format(out, "*%zu", n);
-        else rt_text_add(out, argument, n);
+        if (digits == n && (numbers || (n >= LONG_NUMBER && !is_round(argument, n)))) {
+            rt_text_putc(out, '#');
+        } else if (digits < n && is_random_argument(argument, n)) {
+            rt_text_putc(out, '*');
+        } else {
+            rt_text_add(out, argument, n);
+        }
         argument += n;
     }
 }

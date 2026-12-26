@@ -155,6 +155,7 @@ int main(int argc, char **argv) {
     static const char *const names[] = {
         "same",     "settings", "variables", "programs", "shells", "libraries",
         "network",  "files",    "systems",   "old",      "short",  "many",
+        "scripts",  "refused",  "values",    "packages", "arguments", "chosen", "amounts",
     };
     if (argc < 3) return 2;
     expected_directory = argv[1];

@@ -1,0 +1,11 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["app"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/app","argv":["app"],"env":["HOME","LANG=C","PATH"]}
+{"type":"file","proc":1,"t":200,"op":"read","result":"ok","path":"$PROJECT/node_modules/.pnpm/lodash@4.17.21/node_modules/lodash/index.js"}
+{"type":"file","proc":1,"t":300,"op":"read","result":"ok","path":"/usr/lib/ruby/gems/3.2.0/gems/rack-3.0.0/lib/rack.rb"}
+{"type":"file","proc":1,"t":400,"op":"read","result":"ok","path":"~/.m2/repository/com/x/lib/1.3/lib-1.3.jar"}
+{"type":"file","proc":1,"t":500,"op":"read","result":"ok","path":"/opt/homebrew/Cellar/node/26.16.0/lib/a.js"}
+{"type":"file","proc":1,"t":600,"op":"probe","result":"ok","path":"$PROJECT/.venv/lib/python3.12/site-packages/dep/__init__.py"}
+{"type":"exit","proc":1,"t":700,"code":1}
+{"type":"content","path":"/usr/bin/app","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"content","path":"$PROJECT/.venv/lib/python3.12/site-packages/dep/__init__.py","size":11,"hash":"2222222222222222"}
+{"type":"end","events":9,"code":1}

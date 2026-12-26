@@ -1,0 +1,12 @@
+A  a.rec: tool --fast  -> exit code 0 after 1 ms
+B  b.rec: tool --slow  -> exit code 1 after 1 ms
+What programs did
+  tool   --fast in A, --slow in B
+  ta     -Xmx512m in A, -Xmx128m in B
+  tb     --max-old-space-size=16384 in A, --max-old-space-size=32768 in B
+  tc     --charset=utf8mb4 in A, --charset=utf8mb3 in B
+  td     --since=2024-01-01 in A, --since=2023-01-01 in B
+  level  1 in A, 2 in B
+Arguments that look random
+  te  --seed=54321 in A, --seed=15432 in B
+exit code 1
