@@ -13,6 +13,7 @@
 #include <linux/ptrace.h>
 #include <linux/sched.h>
 #include <linux/seccomp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -21,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
@@ -31,13 +33,35 @@
 #include <sys/time.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
+/* Newer than some system headers. */
+#ifndef SYS_open_tree
+#define SYS_open_tree 428
+#define SYS_move_mount 429
+#endif
+#ifndef SYS_clone3
+#define SYS_clone3 435
+#endif
 #ifndef SYS_openat2
 #define SYS_openat2 437
 #endif
 #ifndef SYS_faccessat2
 #define SYS_faccessat2 439
+#endif
+#ifndef SYS_fchmodat2
+#define SYS_fchmodat2 452
+#endif
+#ifndef SYS_setxattrat
+#define SYS_setxattrat 463
+#define SYS_getxattrat 464
+#define SYS_listxattrat 465
+#define SYS_removexattrat 466
+#endif
+#ifndef SYS_file_getattr
+#define SYS_file_getattr 468
+#define SYS_file_setattr 469
 #endif
 
 extern char **environ;
@@ -236,15 +260,13 @@ static int own_root(void) {
     char inside[4200], part[4200];
     uid_t user = geteuid();
     gid_t group = getegid();
-    if (unshare(CLONE_NEWNS | (user ? CLONE_NEWUSER : 0)) != 0) return 77;
-    if (user) {
-        char line[32];
-        snprintf(line, sizeof line, "0 %d 1", (int)user);
-        if (!write_line("/proc/self/uid_map", line)) return 77; /* some systems forbid it */
-        check(write_line("/proc/self/setgroups", "deny"), "setgroups");
-        snprintf(line, sizeof line, "0 %d 1", (int)group);
-        check(write_line("/proc/self/gid_map", line), "gid_map");
-    }
+    char line[32];
+    if (unshare(CLONE_NEWNS | CLONE_NEWUSER) != 0) return 77;
+    snprintf(line, sizeof line, "0 %d 1", (int)user);
+    if (!write_line("/proc/self/uid_map", line)) return 77; /* some systems forbid it */
+    check(write_line("/proc/self/setgroups", "deny"), "setgroups");
+    snprintf(line, sizeof line, "0 %d 1", (int)group);
+    check(write_line("/proc/self/gid_map", line), "gid_map");
     if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) return 77;
     check(mkdir("root", 0755) == 0 && mkdir("same", 0755) == 0, "mkdir");
     if (mount("none", "root", "tmpfs", 0, NULL) != 0) return 77;
@@ -263,6 +285,167 @@ static int own_root(void) {
     check(touch("/inside"), "touch inside");
     check(touch("relative"), "touch relative");
     check(chdir(args[-1]) == 0 && touch("same/again"), "touch again");
+    return 0;
+}
+
+/* ---- Every call ---- */
+
+/* Where every call is written down, with what should be seen of it. */
+static FILE *list;
+
+static const char *called;
+#define CALL(name, ...) (called = #name, syscall(SYS_##name, __VA_ARGS__))
+
+/*
+ * `op` is what should be reported, `existed` what about the file before: new, old or "-".
+ * A second path follows after "@/". A call that this system does not have is not seen.
+ */
+static long did(long result, const char *op, const char *existed, const char *name) {
+    if (result < 0 && errno == ENOSYS) fprintf(list, "unknown %s\n", called);
+    else fprintf(list, "%d %s %s %s\n", result < 0 ? errno : 0, op, existed, name);
+    return result;
+}
+
+static const char *made(const char *name) {
+    did(touch(name) ? 0 : -1, "write", "new", name);
+    return name;
+}
+
+/* A file of this name, open only for reading. */
+static int read_only(const char *name) {
+    int fd = open(made(name), O_RDONLY);
+    did(fd, "read", "-", name);
+    return fd;
+}
+
+/*
+ * Makes every call we follow at least once and by its number, because the C library
+ * often makes another one than the function is called. What is not here has a scene of
+ * its own: library, ring, traces, untraced, listener, own-view. remove-calls.sh checks
+ * that nothing is forgotten.
+ */
+static int every_call(void) {
+    struct {
+        unsigned long long flags, mode, resolve;
+    } how = {O_RDONLY, 0, 0};
+    struct {
+        unsigned long long value;
+        unsigned size, flags;
+    } attribute = {(unsigned long long)(unsigned long)"v", 1, 0};
+    struct {
+        struct file_handle head;
+        unsigned char rest[128];
+    } handle = {.head = {.handle_bytes = sizeof handle.rest}};
+    unsigned long long attributes[8] = {0}; /* larger than what the system fills in */
+    char buffer[4096];
+    char *argv[] = {"none", NULL};
+    int id;
+    list = fopen(args[0], "w");
+    check(list != NULL, args[0]);
+    setvbuf(list, NULL, _IONBF, 0);
+    int d = open("/proc/self/cwd", O_RDONLY | O_DIRECTORY);
+
+    did(CALL(openat, d, made("openat"), O_RDONLY), "read", "-", "openat");
+    did(CALL(openat2, d, made("openat2"), &how, sizeof how), "read", "-", "openat2");
+    did(CALL(renameat, d, made("renameat"), d, "renamed"), "rename", "new", "renameat @/renamed");
+    did(CALL(renameat2, d, made("renameat2"), d, "renamed", 0), "rename", "old",
+        "renameat2 @/renamed");
+    did(CALL(linkat, d, made("linkat"), d, "linked", 0), "write", "new", "linked");
+
+    did(CALL(newfstatat, d, made("newfstatat"), buffer, 0), "probe", "-", "newfstatat");
+    did(CALL(statx, d, made("statx"), 0, STATX_ALL, buffer), "probe", "-", "statx");
+    did(CALL(faccessat, d, made("faccessat"), R_OK), "probe", "-", "faccessat");
+    did(CALL(faccessat2, d, made("faccessat2"), R_OK, 0), "probe", "-", "faccessat2");
+    did(CALL(readlinkat, d, made("readlinkat"), buffer, 9), "probe", "-", "readlinkat");
+    did(CALL(name_to_handle_at, d, made("handle"), &handle, &id, 0), "probe", "-", "handle");
+    did(CALL(getxattrat, d, made("getxattrat"), 0, "user.x", &attribute, 16), "probe", "-",
+        "getxattrat");
+    did(CALL(listxattrat, d, made("listxattrat"), 0, buffer, sizeof buffer), "probe", "-",
+        "listxattrat");
+    did(CALL(file_getattr, d, made("file_getattr"), attributes, sizeof attributes, 0), "probe", "-",
+        "file_getattr");
+    did(CALL(statfs, made("statfs"), buffer), "probe", "-", "statfs");
+    did(CALL(chdir, "chdir"), "probe", "-", "chdir");
+    did(CALL(getxattr, made("getxattr"), "user.x", buffer, 9), "probe", "-", "getxattr");
+    did(CALL(lgetxattr, made("lgetxattr"), "user.x", buffer, 9), "probe", "-", "lgetxattr");
+    did(CALL(listxattr, made("listxattr"), buffer, sizeof buffer), "probe", "-", "listxattr");
+    did(CALL(llistxattr, made("llistxattr"), buffer, sizeof buffer), "probe", "-", "llistxattr");
+    did(CALL(inotify_add_watch, inotify_init1(0), made("inotify"), IN_OPEN), "probe", "-",
+        "inotify");
+
+    did(CALL(truncate, made("truncate"), 9L), "write", "old", "truncate");
+    did(CALL(setxattr, made("xattr"), "user.x", "v", 1, 0), "write", "old", "xattr");
+    did(CALL(removexattr, "xattr", "user.x"), "write", "old", "xattr");
+    did(CALL(lsetxattr, made("lxattr"), "user.x", "v", 1, 0), "write", "old", "lxattr");
+    did(CALL(lremovexattr, "lxattr", "user.x"), "write", "old", "lxattr");
+    did(CALL(setxattrat, d, made("xattrat"), 0, "user.x", &attribute, 16), "write", "old",
+        "xattrat");
+    did(CALL(removexattrat, d, "xattrat", 0, "user.x"), "write", "old", "xattrat");
+    did(CALL(fchmodat, d, made("fchmodat"), 0600), "write", "old", "fchmodat");
+    did(CALL(fchmodat2, d, made("fchmodat2"), 0600, 0), "write", "old", "fchmodat2");
+    did(CALL(fchownat, d, made("fchownat"), -1, -1, 0), "write", "old", "fchownat");
+    did(CALL(utimensat, d, made("utimensat"), NULL, 0), "write", "old", "utimensat");
+    did(CALL(file_setattr, d, made("file_setattr"), attributes, 24, 0), "write", "old",
+        "file_setattr");
+    did(CALL(mknodat, d, "mknodat", S_IFIFO | 0600, 0), "write", "new", "mknodat");
+    did(CALL(symlinkat, "x", d, "symlinkat"), "write", "new", "symlinkat");
+    did(CALL(mkdirat, d, "mkdirat", 0700), "mkdir", "-", "mkdirat");
+    did(CALL(unlinkat, d, made("unlinkat"), 0), "delete", "-", "unlinkat");
+    did(CALL(chroot, "chroot"), "probe", "-", "chroot");
+    did(CALL(execve, "execve", argv, NULL), "probe", "-", "execve");
+    did(CALL(execveat, d, "execveat", argv, NULL, 0), "probe", "-", "execveat");
+
+    /* The file behind a descriptor. */
+    did(CALL(fchmod, read_only("fchmod"), 0600), "write", "old", "fchmod");
+    did(CALL(fchown, read_only("fchown"), -1, -1), "write", "old", "fchown");
+    int fd = read_only("fxattr");
+    did(CALL(fsetxattr, fd, "user.x", "v", 1, 0), "write", "old", "fxattr");
+    did(CALL(fremovexattr, fd, "user.x"), "write", "old", "fxattr");
+    did(CALL(utimensat, read_only("futimens"), NULL, NULL, 0), "write", "old", "futimens");
+    fd = read_only("empty path");
+    did(CALL(utimensat, fd, "", NULL, AT_EMPTY_PATH), "write", "old", "empty path");
+    did(CALL(fchownat, fd, "", -1, -1, AT_EMPTY_PATH), "write", "old", "empty path");
+    did(CALL(fchmodat2, fd, "", 0600, AT_EMPTY_PATH), "write", "old", "empty path");
+    did(CALL(setxattrat, fd, "", AT_EMPTY_PATH, "user.x", &attribute, 16), "write", "old",
+        "empty path");
+    did(CALL(removexattrat, fd, "", AT_EMPTY_PATH, "user.x"), "write", "old", "empty path");
+    did(CALL(file_setattr, fd, "", attributes, 24, AT_EMPTY_PATH), "write", "old", "empty path");
+
+    /* Needs rights that even root in a container does not have, and then tells no path. */
+    fd = open("handle", O_RDONLY);
+    did(fd, "read", "-", "handle");
+    fd = (int)CALL(open_by_handle_at, fd, &handle, O_RDONLY);
+    if (fd >= 0) did(fd, "read", "-", "handle");
+    else fprintf(list, "unknown %s\n", called);
+
+    struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = "bind"};
+    /* The upper half of a number that has only 32 bits can be anything. */
+    did(CALL(bind, socket(AF_UNIX, SOCK_STREAM, 0), &address, sizeof address | 7ul << 32), "write",
+        "new", "bind");
+
+#ifdef __x86_64__
+    did(CALL(open, made("open"), O_RDONLY), "read", "-", "open");
+    did(CALL(creat, "creat", 0600), "write", "new", "creat");
+    did(CALL(creat, "creat", 0600), "write", "old", "creat");
+    did(CALL(rename, made("rename"), "renamed"), "rename", "old", "rename @/renamed");
+    did(CALL(link, made("link"), "linked too"), "write", "new", "linked too");
+    did(CALL(stat, made("stat"), buffer), "probe", "-", "stat");
+    did(CALL(lstat, made("lstat"), buffer), "probe", "-", "lstat");
+    did(CALL(access, made("access"), R_OK), "probe", "-", "access");
+    did(CALL(readlink, made("readlink"), buffer, 9), "probe", "-", "readlink");
+    did(CALL(chmod, made("chmod"), 0600), "write", "old", "chmod");
+    did(CALL(chown, made("chown"), -1, -1), "write", "old", "chown");
+    did(CALL(lchown, made("lchown"), -1, -1), "write", "old", "lchown");
+    did(CALL(utime, made("utime"), NULL), "write", "old", "utime");
+    did(CALL(utimes, made("utimes"), NULL), "write", "old", "utimes");
+    did(CALL(futimesat, d, made("futimesat"), NULL), "write", "old", "futimesat");
+    did(CALL(futimesat, read_only("futimes"), NULL, NULL), "write", "old", "futimes");
+    did(CALL(mknod, "mknod", S_IFIFO | 0600, 0), "write", "new", "mknod");
+    did(CALL(symlink, "x", "symlink"), "write", "new", "symlink");
+    did(CALL(mkdir, "mkdir", 0700), "mkdir", "-", "mkdir");
+    did(CALL(rmdir, "mkdir"), "delete", "-", "mkdir");
+    did(CALL(unlink, made("unlink")), "delete", "-", "unlink");
+#endif
     return 0;
 }
 
@@ -302,6 +485,85 @@ static int no_files(void) {
 }
 
 /* ---- Files again ---- */
+
+/* A child as from fork. From outside nobody can see what else it was asked for. */
+static pid_t fork_with(unsigned long long flags) {
+    unsigned long long how[8] = {flags, 0, 0, 0, SIGCHLD};
+    return (pid_t)syscall(SYS_clone3, how, sizeof how);
+}
+
+/* From now on "out" is the directory "in". */
+static int hide(void) {
+    return mount("in", "out", NULL, MS_BIND, NULL) == 0;
+}
+
+static int hide_in_child(void) {
+    pid_t child = fork();
+    if (child == 0) _exit(!hide());
+    return ended(child) == 0;
+}
+
+/*
+ * Each time there is one call after which a path leads to another file than for everyone
+ * else. Ends with 77 if the system does not allow it.
+ */
+static int own_view(void) {
+    const unsigned long long alone = CLONE_NEWUSER | CLONE_NEWNS;
+    const char *way = args[0];
+    char path[4200];
+    pid_t child;
+    if (strcmp(way, "unshare") == 0) {
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0 || !hide_in_child()) return 77;
+        return !touch("out/x");
+    }
+    if (strcmp(way, "setns") == 0) {
+        child = fork();
+        if (child == 0) {
+            int ok = unshare(CLONE_NEWUSER | CLONE_NEWNS) == 0 && hide();
+            check(touch(ok ? "ready" : "failed"), "touch");
+            pause_ms(10000);
+            _exit(0);
+        }
+        while (access("ready", F_OK) != 0 && access("failed", F_OK) != 0) pause_ms(1);
+        if (access("failed", F_OK) == 0) return 77;
+        snprintf(path, sizeof path, "/proc/%d/ns/user", (int)child);
+        int user = open(path, O_RDONLY);
+        snprintf(path, sizeof path, "/proc/%d/ns/mnt", (int)child);
+        int files = open(path, O_RDONLY);
+        check(setns(user, CLONE_NEWUSER) == 0 && setns(files, CLONE_NEWNS) == 0, "setns");
+        kill(child, SIGKILL);
+        snprintf(path, sizeof path, "%s/out/x", args[-1]);
+        return !touch(path);
+    }
+    if (strcmp(way, "clone") == 0) {
+        child = (pid_t)syscall(SYS_clone, (unsigned long)alone | SIGCHLD, 0, 0, 0, 0);
+        if (child == 0) _exit(hide_in_child() ? !touch("out/x") : 77);
+    } else {
+        child = fork_with(strcmp(way, "chroot") == 0 ? CLONE_NEWUSER : alone);
+    }
+    if (child != 0) return child < 0 ? 77 : WEXITSTATUS(ended(child));
+
+    if (strcmp(way, "mount") == 0) {
+        if (!hide()) _exit(77);
+    } else if (strcmp(way, "move_mount") == 0) {
+        int tree = (int)syscall(SYS_open_tree, AT_FDCWD, "in", 1 /* OPEN_TREE_CLONE */);
+        if (tree < 0) _exit(77);
+        check(syscall(SYS_move_mount, tree, "", AT_FDCWD, "out", 4 /* F_EMPTY_PATH */) == 0,
+              "move_mount");
+    } else if (strcmp(way, "pivot_root") == 0) {
+        if (!hide_in_child()) _exit(77);
+        check(syscall(SYS_pivot_root, "out", "out") == 0, "pivot_root");
+        _exit(!touch("/x"));
+    } else {
+        /* A link that leads to different places, depending on where the root is. */
+        check(mkdir("out/tmp", 0755) == 0 && touch("out/tmp/there"), "mkdir");
+        check(symlink("/tmp", "out/up") == 0, "symlink");
+        if (chroot("out") != 0) _exit(77);
+        check(touch("/up/there") && chdir("/") == 0 && touch("up/there"), "touch");
+        _exit(!touch("/x"));
+    }
+    _exit(!touch("out/x"));
+}
 
 static int denied(void) {
     check(touch("locked") && chmod("locked", 0) == 0, "chmod");
@@ -612,8 +874,10 @@ static int listener(void) {
 static int ring(void) {
     struct io_uring_params p;
     memset(&p, 0, sizeof p);
+    if (args[0]) p.flags = IORING_SETUP_SQPOLL; /* then there are no calls at all */
     int fd = (int)syscall(SYS_io_uring_setup, 4, &p);
     if (fd < 0) return 77;
+    if (args[0]) return 0;
     char *queue = mmap(NULL, p.sq_off.array + p.sq_entries * sizeof(unsigned),
                        PROT_READ | PROT_WRITE, MAP_SHARED, fd, IORING_OFF_SQ_RING);
     struct io_uring_sqe *requests = mmap(NULL, p.sq_entries * sizeof *requests,
@@ -743,7 +1007,9 @@ static const struct {
     {"files", files},
     {"descriptors", descriptors},
     {"existed", existed},
+    {"every-call", every_call},
     {"no-files", no_files},
+    {"own-view", own_view},
     {"addresses", addresses},
     {"deep", deep},
     {"own-root", own_root},

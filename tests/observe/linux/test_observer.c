@@ -443,6 +443,41 @@ static void test_existed(void) {
     }
 }
 
+/* What the actor says it did is what must be seen, no more and no less. */
+static void test_every_call(void) {
+    static char expected[1 << 16];
+    char path[80], line[256], op[16], existed[16], name[128];
+    int error;
+    snprintf(path, sizeof path, "%s/calls", work);
+    run(NULL, COMMAND(actor, "every-call", scene, path));
+    size_t n = (size_t)snprintf(expected, sizeof expected,
+                                "1 start actor by 0: actor every-call @ calls\n");
+    FILE *f = fopen(path, "r");
+    check(f != NULL, path);
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, "unknown %127s", name) == 1) {
+            printf("cannot be tested here: %s\n", name);
+            continue;
+        }
+        if (sscanf(line, "%d %15s %15s %127[^\n]", &error, op, existed, name) != 4) {
+            fail("the actor wrote %s", line);
+        }
+        bool probe = strcmp(op, "probe") == 0;
+        const char *result = "error";
+        if (error == 0) result = "ok";
+        if (error == ENOENT) result = "missing";
+        if (error == EACCES || error == EPERM) result = "denied";
+        if (probe && (error == EINVAL || error == ENODATA || error == EOPNOTSUPP)) result = "ok";
+        n += (size_t)snprintf(expected + n, sizeof expected - n, "1 %s %s @/%s%s%s\n", op, result,
+                              name, error || existed[0] == '-' ? "" : " ",
+                              error || existed[0] == '-' ? "" : existed);
+        if (n >= sizeof expected) fail("too many calls");
+    }
+    fclose(f);
+    snprintf(expected + n, sizeof expected - n, "1 exit 0\n");
+    expect(expected);
+}
+
 static void test_no_files(void) {
     play("no-files", "1 start actor by 0: actor no-files @\n"
                      "1 probe ok @\n"
@@ -502,6 +537,37 @@ static void test_own_root(void) {
         const char *path = e->u.file.path;
         if (strcmp(path, "/inside") == 0 || strcmp(path, "/relative") == 0) {
             fail("%s is not a file of this system", path);
+        }
+    }
+}
+
+/* However it gets a view of its own, a path in there is not reported as one of ours. */
+static void test_own_view(void) {
+    static const char *const ways[] = {"unshare", "setns",      "clone", "mount",
+                                       "move_mount", "pivot_root", "chroot"};
+    char scenes[80];
+    strcpy(scenes, scene);
+    for (size_t i = 0; i < sizeof ways / sizeof *ways; i++) {
+        snprintf(scene, sizeof scene, "%.60s/%s", scenes, ways[i]);
+        char out_dir[256], in_dir[256];
+        in_scene(out_dir, sizeof out_dir, "out");
+        in_scene(in_dir, sizeof in_dir, "in");
+        check(mkdir(scene, 0755) == 0 && mkdir(out_dir, 0755) == 0 && mkdir(in_dir, 0755) == 0,
+              "mkdir");
+        run(NULL, COMMAND(actor, "own-view", scene, ways[i]));
+        show();
+        if (record.code == 77) skip("not allowed to mount");
+        expect_code(0, 0);
+        /* With only another root directory it is the same file, by another path. */
+        bool only_root = strcmp(ways[i], "chroot") == 0;
+        if (count_lines("write ok @/out/x new\n") != only_root ||
+            count_lines("gap dropped files actor\n") != !only_root) {
+            fail("%s:\n%s", ways[i], out);
+        }
+        /* From outside only the first one can be followed. */
+        if (only_root && !strstr(out, "write ok @/out/up/there old\n"
+                                      "2 write ok @/out/up/there\n")) {
+            fail("%s:\n%s", ways[i], out);
         }
     }
 }
@@ -1102,6 +1168,13 @@ static void test_ring(void) {
            "1 write ok @/after open new\n"
            "1 probe ok @/by ring\n"
            "1 exit 0\n");
+    /* One where the system looks for requests by itself. */
+    run(NULL, COMMAND(actor, "ring", scene, "polled"));
+    show();
+    if (record.code == 77) skip("io_uring needs a call for every request");
+    expect("1 start actor by 0: actor ring @ polled\n"
+           "1 gap trace files net actor\n"
+           "1 exit 0\n");
 }
 
 static const char untraced_events[] = "1 start actor by 0: actor files @\n"
@@ -1273,7 +1346,9 @@ static const struct {
     {"static", test_static},
     {"descriptors", test_descriptors},
     {"existed", test_existed},
+    {"every-call", test_every_call},
     {"no-files", test_no_files},
+    {"own-view", test_own_view},
     {"addresses", test_addresses},
     {"deep", test_deep},
     {"own-root", test_own_root},
