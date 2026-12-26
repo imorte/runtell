@@ -23,6 +23,57 @@ static const char *const forms[] = {
     "/work/ghp_" SECRET "/x",
     "ghp_" SECRET,
     "/work/bot123456:" SECRET "/sendMessage",
+    "/bin/mysql -p" SECRET " db", /* a command that was taken for the name of a program */
+    "/work/https:/host/?next=%3Ftoken%3D" SECRET,
+    "dckr_pat_" SECRET, "ATATT3" SECRET, "GOCSPX-" SECRET, "sntrys_" SECRET, "gsk_" SECRET,
+    "xai-" SECRET, "glrt-" SECRET, "tskey-" SECRET, "figd_" SECRET, "pul-" SECRET SECRET,
+};
+
+/* Given to `sh -c`, and to `ssh host`, which nobody but us knows to be a script. */
+static const char *const scripts[] = {
+    "mysql -p'" SECRET "' db",
+    "mysql -p\"a\\\" " SECRET "\" db",
+    "curl -ubob:'" SECRET "' h",
+    "curl --user='bob:" SECRET "' h",
+    "curl -sSfLubob:" SECRET " h",
+    "vault kv put x foo='" SECRET "'",
+    "kubectl create secret generic x --from-literal=foo='" SECRET "'",
+    "PASSWORD=\"a\\\" " SECRET "\" x",
+    "docker login -ubob -p" SECRET,
+    "echo " SECRET " | docker login --password-stdin",
+    "docker login --password-stdin <<< '" SECRET "'",
+    "echo 'machine h login u password " SECRET "' > ~/.netrc",
+    "zip -rP " SECRET " a.zip d",
+    "unzip -oP " SECRET " a.zip",
+    "x 'Server=h;Uid=bob;Pwd=" SECRET ";'",
+    "curl -d 'user[password]=" SECRET "' h",
+    "curl -d '{\"name\":\"DB_PASSWORD\",\"value\":\"" SECRET "\"}' h",
+    "curl 'https://h/?next=%3Ftoken%3D" SECRET "'",
+    "tailscale up --authkey " SECRET,
+    "pulumi config set --secret k " SECRET,
+    "mc alias set a http://u k " SECRET,
+    "htpasswd -b f u " SECRET,
+    "poetry publish -p " SECRET,
+    "# it's\nmysql -p'" SECRET "'",
+    "bash -c \"mysql -p'" SECRET "'\"",
+    "x \"$(mysql -p\"" SECRET "\")\"",
+};
+
+/* Programs that are started directly. */
+static const char *const commands[][8] = {
+    {"docker", "login", "-ubob", "-p" SECRET},
+    {"zip", "-rP", SECRET, "a.zip"},
+    {"unzip", "-oP", SECRET, "a.zip"},
+    {"curl", "-sSfLubob:" SECRET},
+    {"x", "Server=h;Uid=bob;Pwd=" SECRET ";"},
+    {"x", "user[password]=" SECRET},
+    {"tailscale", "up", "--authkey", SECRET},
+    {"pulumi", "config", "set", "--secret", "k", SECRET},
+    {"mc", "alias", "set", "a", "http://u", "k", SECRET},
+    {"htpasswd", "-b", "f", "u", SECRET},
+    {"poetry", "publish", "-p", SECRET},
+    {"x", "machine h login u password " SECRET},
+    {"mysql -p" SECRET " db"},
 };
 
 static void read_stream(FILE *f, rt_text *out) {
@@ -101,8 +152,7 @@ static void check_summary(const char *where, const char *form, const rt_record *
     }
 }
 
-static void test_form(const char *form) {
-    const char *const argv[] = {form, form, "x", form, NULL};
+static void test_events(const char *form, const char *const *argv) {
     rt_event events[64];
     rt_header header = {RT_FORMAT_VERSION, "t", "linux", "arm64", "now", form, argv};
     memset(events, 0, sizeof events);
@@ -149,6 +199,16 @@ static void test_form(const char *form) {
 }
 
 int main(void) {
-    for (size_t i = 0; i < sizeof forms / sizeof *forms; i++) test_form(forms[i]);
+    for (size_t i = 0; i < sizeof forms / sizeof *forms; i++) {
+        const char *const argv[] = {forms[i], forms[i], "x", forms[i], NULL};
+        test_events(forms[i], argv);
+    }
+    for (size_t i = 0; i < sizeof scripts / sizeof *scripts; i++) {
+        const char *const shell[] = {"sh", "-c", scripts[i], NULL};
+        const char *const remote[] = {"ssh", "host", scripts[i], NULL};
+        test_events("x", shell);
+        test_events("x", remote);
+    }
+    for (size_t i = 0; i < sizeof commands / sizeof *commands; i++) test_events("x", commands[i]);
     return failures ? 1 : 0;
 }

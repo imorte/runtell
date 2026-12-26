@@ -50,6 +50,8 @@ add_library(runtell_core STATIC
   src/core/programs.c
   src/core/record.c
   src/core/secret_names.c
+  src/core/secret_tokens.c
+  src/core/secret_tools.c
   src/core/secrets.c
   src/core/shell.c
   src/core/summary.c

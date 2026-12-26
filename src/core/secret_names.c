@@ -84,7 +84,8 @@ static bool has_strong_word(const char *s) {
     static const char *const strong[] = {
         "password",   "passwd",        "passphrase",    "passcode", "secret", "token",
         "credential", "apikey",        "accesskey",     "privatekey", "secretkey", "signingkey",
-        "encryptionkey", "authorization", "bearer", "cookie", "mnemonic",
+        "encryptionkey", "authorization", "bearer", "cookie", "mnemonic", "authkey", "masterkey",
+        "sharedkey", "sessionkey", "connectionstring",
     };
     if (strlen(s) < strlen("token")) return false; /* the shortest one */
     for (size_t i = 0; i < COUNT(strong); i++) {
@@ -101,7 +102,10 @@ static bool has_strong_word(const char *s) {
 static bool ends_in_weak_word(const words *w) {
     static const char *const weak[] = {"auth", "key", "pwd",   "jwt",       "pat", "otp",
                                        "sig",  "psk", "creds", "signature", "pw"};
-    static const char *const harmless_keys[] = {"public", "sort", "primary", "foreign", "cache"};
+    static const char *const harmless_keys[] = {"public", "sort",       "primary", "foreign",
+                                                "cache",  "partition",  "range",   "shard",
+                                                "unique", "clustering", "routing", "group",
+                                                "parameter"};
     if (ends_with(w->last, "pass")) {
         return !ends_with(w->last, "bypass") && !ends_with(w->last, "compass");
     }
@@ -114,7 +118,7 @@ static bool ends_in_weak_word(const words *w) {
 static bool is_about_a_secret(const words *w) {
     static const char *const first[] = {"no", "ask"};
     static const char *const last[] = {"file", "path", "dir",  "stdin",  "url",   "env",   "type",
-                                       "name", "ttl",  "helper", "count", "limit", "length"};
+                                       "name", "ttl",  "helper", "count", "limit", "length", "fd"};
     return one_of(w->list[0], first, COUNT(first)) || one_of(w->last, last, COUNT(last));
 }
 
@@ -135,8 +139,10 @@ rt_secrecy rt_name_secrecy(const char *p, const char *end) {
     words w;
     split_name(p, end, &w);
     if (!is_secret_name(&w)) return RT_HARMLESS;
-    /* PWD is the current directory, DB_PWD is not. */
-    if (w.count == 1 && strcmp(w.last, "pwd") == 0 && *p != '-') return RT_HARMLESS;
+    /* PWD is the current directory, but not in `Uid=me;Pwd=x`. */
+    if (w.count == 1 && strcmp(w.last, "pwd") == 0 && *p != '-') {
+        return strncmp(p, "Pwd", 3) == 0 ? RT_SECRET : RT_SECRET_IF_NO_PATH;
+    }
     if (w.count == 1 && strcmp(w.last, "key") == 0 && *p == '-') return RT_SECRET_IF_RANDOM;
     if (strcmp(w.last, "tokens") == 0) return RT_SECRET_IF_NO_NUMBER;
     return RT_SECRET;
@@ -155,6 +161,21 @@ bool rt_looks_random(const char *s, const char *end, size_t shortest) {
     return digit && letter && (upper || !slash);
 }
 
+/* `100`, `10k`, `1.5M`, `10_000` */
+static bool is_amount(const char *s, const char *end) {
+    if (s == end || !is_digit(*s)) return false;
+    while (s < end && (is_digit(*s) || *s == '.' || *s == ',' || *s == '_')) s++;
+    if (s < end && strchr("kKmMbB", *s)) s++;
+    return s == end;
+}
+
+static bool is_path(const char *s, const char *end) {
+    if (s == end || strchr("/\\~$`", *s)) return true;
+    if (*s == '.') return end - s == 1 || s[1] == '/' || s[1] == '.' || s[1] == '\\';
+    if (*s == '%') return end[-1] == '%';
+    return end - s > 1 && s[1] == ':' && is_alnum(*s);
+}
+
 bool rt_is_secret_value(rt_secrecy secrecy, const char *value, const char *end) {
     switch (secrecy) {
     case RT_HARMLESS:
@@ -164,23 +185,49 @@ bool rt_is_secret_value(rt_secrecy secrecy, const char *value, const char *end) 
     case RT_SECRET_IF_RANDOM:
         return rt_looks_random(value, end, 16);
     case RT_SECRET_IF_NO_NUMBER:
-        while (value < end && is_digit(*value)) value++;
-        return value < end;
+        return !is_amount(value, end);
+    case RT_SECRET_IF_NO_PATH:
+        return !is_path(value, end);
+    }
+    return true;
+}
+
+/* One of the words people write, perhaps with a comma behind it. */
+static bool is_plain_word(const char *s, const char *end) {
+    while (end > s && strchr(",.;:!?", end[-1])) end--;
+    if (s == end) return false;
+    for (; s < end; s++) {
+        if (is_digit(*s) || !is_alnum(*s)) return false;
     }
     return true;
 }
 
 bool rt_is_secret_header(const char *p, const char *name_end, const char *value, const char *end,
-                         bool alone) {
+                         bool alone, bool message) {
     words w;
     bool space = value > name_end + 1;
     split_name(p, name_end, &w);
     if (!is_secret_name(&w)) return false;
+    if (message && !alone && is_plain_word(value, end)) return false;
     if (is_password(&w) || ends_with(w.last, "authorization")) return true;
     if (w.count > 1) return space || has_strong_word(w.last) || ends_in_weak_word(&w);
     /* One general word. `Token: x` is a header, `token: fix the test` is a sentence. */
     if (ends_with(w.last, "cookie") && memchr(value, '=', (size_t)(end - value))) return true;
     return (alone && space) || rt_looks_random(value, end, 8);
+}
+
+bool rt_is_secret_input(const char *p, const char *end) {
+    words w;
+    split_name(p, end, &w);
+    if (w.count < 2 || (strcmp(w.last, "stdin") != 0 && strcmp(w.last, "fd") != 0)) return false;
+    w.last = w.list[--w.count - 1];
+    return has_strong_word(w.joined) || ends_in_weak_word(&w);
+}
+
+bool rt_is_name_of(const char *p, const char *end, const char *what) {
+    words w;
+    split_name(p, end, &w);
+    return w.count && strcmp(w.last, what) == 0;
 }
 
 bool rt_announces_secret(const char *p, const char *end, bool after_set, bool compound) {

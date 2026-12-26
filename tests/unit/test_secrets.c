@@ -53,6 +53,10 @@ static void test_options(void) {
     EXPECT("--author | me | --max-tokens | 5 | --tokenizer | t", "--author", "me", "--max-tokens",
            "5", "--tokenizer", "t");
     EXPECT("--public-key | k | --monkey | m", "--public-key", "k", "--monkey", "m");
+    EXPECT("--partition-key | id | --num-tokens | 10k | --max-tokens=1.5M", "--partition-key", "id",
+           "--num-tokens", "10k", "--max-tokens=1.5M");
+    EXPECT("tailscale | up | --authkey | *** | --authkey=***", "tailscale", "up", "--authkey", "a",
+           "--authkey=b");
 }
 
 /* These are not secrets, although their names could mean one. */
@@ -80,6 +84,33 @@ static void test_harmless(void) {
            "store");
     EXPECT("docker | run | --rm | token-service | node", "docker", "run", "--rm", "token-service",
            "node");
+    /* Words that are searched for, and files. */
+    EXPECT("grep | -r | password | .", "grep", "-r", "password", ".");
+    EXPECT("sudo | git | grep | password | src", "sudo", "git", "grep", "password", "src");
+    EXPECT("jq | -r | .password | f.json", "jq", "-r", ".password", "f.json");
+    EXPECT("jq | --arg | password | ***", "jq", "--arg", "password", "abc");
+    EXPECT("find | . | -name | password | -exec | mysql | password | ***", "find", ".", "-name",
+           "password", "-exec", "mysql", "password", "abc");
+    EXPECT("x | grep | password | ***", "x", "grep", "password", "abc"); /* not the program */
+    SAME("sk-learn-contrib-example-001.py");
+    SAME("sk-image-processing-pipeline.py");
+    /* Names of secrets, and the same option with a secret. */
+    EXPECT("aws | secretsmanager | get-secret-value | --secret-id | prod/db", "aws",
+           "secretsmanager", "get-secret-value", "--secret-id", "prod/db");
+    EXPECT("vault | write | --secret-id | ***", "vault", "write", "--secret-id", "abc");
+    EXPECT("docker | build | --secret | id=npm,src=.npmrc | .", "docker", "build", "--secret",
+           "id=npm,src=.npmrc", ".");
+    EXPECT("docker | x | --secret | ***", "docker", "x", "--secret", "abc");
+    EXPECT("security | find-identity | -p | codesigning", "security", "find-identity", "-p",
+           "codesigning");
+    EXPECT("make | -j4 | KEY=value | API_KEY=***", "make", "-j4", "KEY=value", "API_KEY=abc");
+    EXPECT("x | KEY=***", "x", "KEY=value");
+    /* Texts for people. */
+    EXPECT("git | commit | -am | Password: allow special characters", "git", "commit", "-am",
+           "Password: allow special characters");
+    EXPECT("git | commit | -m | Password: ***", "git", "commit", "-m", "Password: hunter2 for all");
+    EXPECT("git | commit | -m | Password: ***", "git", "commit", "-m", "Password: hunter");
+    EXPECT("x | -m | Password: ***", "x", "-m", "Password: allow special characters");
 }
 
 /* The name of the secret is an argument of its own. */
@@ -141,6 +172,42 @@ static void test_tools(void) {
     EXPECT("mysql | -p***", "mysql", "-pwith a space");
     EXPECT("sh | -c | docker login -p *** && mkdir -p x", "sh", "-c",
            "docker login -p pw && mkdir -p x");
+    EXPECT("docker | login | -ubob | -p*** | host", "docker", "login", "-ubob", "-ppw", "host");
+    EXPECT("poetry | publish | -p | *** | uv | publish | -t***", "poetry", "publish", "-p", "pw",
+           "uv", "publish", "-tpw");
+    EXPECT("poetry | run | -p | x", "poetry", "run", "-p", "x");
+    /* Short options in one argument. */
+    EXPECT("zip | -rP | *** | a.zip | -rP***", "zip", "-rP", "pw", "a.zip", "-rPpw");
+    EXPECT("unzip | -oP | *** | a.zip", "unzip", "-oP", "pw", "a.zip");
+    EXPECT("curl | -sSfLubob:*** | -ofubar:x | -sofu | a:b", "curl", "-sSfLubob:pw", "-ofubar:x",
+           "-sofu", "a:b");
+    EXPECT("ldapsearch | -xw | *** | -b | dc", "ldapsearch", "-xw", "pw", "-b", "dc");
+    EXPECT("rar | a | -hp*** | -p***", "rar", "a", "-hppw", "-ppw");
+    EXPECT("C:\\Program Files\\MySQL\\mysql.exe | -p***", "C:\\Program Files\\MySQL\\mysql.exe",
+           "-ppw");
+}
+
+/* The place says what is a secret, there is no option for it. */
+static void test_places(void) {
+    EXPECT("pulumi | config | set | --secret | k | ***", "pulumi", "config", "set", "--secret", "k",
+           "pw");
+    EXPECT("pulumi | config | set | k | *** | --secret", "pulumi", "config", "set", "k", "pw",
+           "--secret");
+    EXPECT("pulumi | config | set | --plaintext | k | v", "pulumi", "config", "set", "--plaintext",
+           "k", "v");
+    EXPECT("mc | alias | set | a | http://u | *** | ***", "mc", "alias", "set", "a", "http://u",
+           "k", "pw");
+    EXPECT("htpasswd | -b | f | u | ***", "htpasswd", "-b", "f", "u", "pw");
+    EXPECT("htpasswd | -bc | f | u | ***", "htpasswd", "-bc", "f", "u", "pw");
+    EXPECT("htpasswd | -nb | u | ***", "htpasswd", "-nb", "u", "pw");
+    EXPECT("htpasswd | f | u", "htpasswd", "f", "u");
+    EXPECT("net | user | bob | *** | /add", "net", "user", "bob", "pw", "/add");
+    EXPECT("rabbitmqctl | add_user | u | ***", "rabbitmqctl", "add_user", "u", "pw");
+    EXPECT("xfreerdp | /u:bob | /p:***", "xfreerdp", "/u:bob", "/p:pw");
+    EXPECT("[ | $TOKEN | = | *** | ]", "[", "$TOKEN", "=", "abc", "]");
+    EXPECT("x | machine h login u password ***", "x", "machine h login u password pw");
+    EXPECT("printf | machine h\\nlogin u\\npassword *** | x", "printf",
+           "machine h\\nlogin u\\npassword pw\\n", "x");
 }
 
 static void test_urls(void) {
@@ -192,11 +259,25 @@ static void test_assignments(void) {
     EXPECT("{\"password\": ***}", "{\"password\": \"a b\"}");
     EXPECT("{\\\"token\\\":***}", "{\\\"token\\\":\\\"a b\\\"}");
     EXPECT("a=1&password=***&b=2", "a=1&password=x&b=2");
+    EXPECT("Server=h;Uid=bob;Pwd=***", "Server=h;Uid=bob;Pwd=x;");
+    EXPECT("a;pwd=*** | pwd=/x | pwd=***", "a;pwd=/x", "pwd=/x", "pwd=x");
+    EXPECT("user[password]=*** | user%5Bpassword%5D=***", "user[password]=x",
+           "user%5Bpassword%5D=x");
+    EXPECT("x['password'] = ***", "x['password'] = 'a b'");
+    EXPECT("https://h/?next=%3Fa%3D1%26token%3D***%26b%3D2&c=3",
+           "https://h/?next=%3Fa%3D1%26token%3Dabc%26b%3D2&c=3");
+    EXPECT("a%253Ftoken%253D***", "a%253Ftoken%253Dabc");
+    /* The name and the value of a secret stand apart. */
+    EXPECT("{\"name\":\"DB_PASSWORD\",\"value\":***}", "{\"name\":\"DB_PASSWORD\",\"value\":\"x\"}");
+    EXPECT("{\"value\":***,\"name\":\"DB_PASSWORD\"}", "{\"value\":\"x\",\"name\":\"DB_PASSWORD\"}");
+    SAME("{\"name\":\"PORT\",\"value\":\"80\"}");
+    EXPECT("ParameterKey=DbPassword,ParameterValue=***", "ParameterKey=DbPassword,ParameterValue=x");
+    SAME("ParameterKey=Size,ParameterValue=3");
 }
 
 static void test_scripts(void) {
     EXPECT("sh | -c | PASSWORD=*** node x.js", "sh", "-c", "PASSWORD=abc node x.js");
-    EXPECT("sh | -c | PASSWORD=*** node x.js", "sh", "-c", "PASSWORD=\"a b\" node x.js");
+    EXPECT("sh | -c | PASSWORD=\"***\" node x.js", "sh", "-c", "PASSWORD=\"a b\" node x.js");
     EXPECT("sh | -c | PASSWORD=***; ls", "sh", "-c", "PASSWORD=abc; ls");
     EXPECT("sh | -c | PASSWORD= node x.js", "sh", "-c", "PASSWORD= node x.js");
     EXPECT("sh | -c | x --token *** --port 80", "sh", "-c", "x --token abc --port 80");
@@ -216,10 +297,61 @@ static void test_scripts(void) {
            "CREATE USER a IDENTIFIED BY 'a b'");
     EXPECT("mysql | -e | SELECT password FROM users ORDER BY 'a'", "mysql", "-e",
            "SELECT password FROM users ORDER BY 'a'");
+    EXPECT("ssh | host | x password *** && ls", "ssh", "host", "x password abc && ls");
+    EXPECT("ssh | host | git commit -m 'Password: allow spaces'", "ssh", "host",
+           "git commit -m 'Password: allow spaces'");
     /* The end of one text says nothing about the next argument. */
     EXPECT("git | commit | -m | add --token | --amend | x", "git", "commit", "-m", "add --token",
            "--amend", "x");
     SAME("Don't stop, it isn't over");
+    SAME("[ -f x ] && ls");
+}
+
+#define SCRIPT(expected, script)                                                                   \
+    do {                                                                                           \
+        EXPECT("sh | -c | " expected, "sh", "-c", script);                                         \
+        EXPECT("ssh | h | " expected, "ssh", "h", script);                                         \
+        EXPECT("x | $(true; " expected ")", "x", "$(true; " script ")");                          \
+    } while (0)
+
+/* What is quoted stays quoted. */
+static void test_quotes(void) {
+    SCRIPT("mysql -p'***' db", "mysql -p'a b' db");
+    SCRIPT("mysql -p\"***\" db", "mysql -p\"a \\\"b\" db");
+    SCRIPT("mysql -p'***' db", "mysql -p'it'\\''s b' db");
+    SCRIPT("mysql -p'***'\"***\" db", "mysql -p'a b'\"c d\" db");
+    SCRIPT("mysql -p*** db", "mysql -p$(cat 'a b') db");
+    SCRIPT("curl -ubob:'***' --user='bob:***' h", "curl -ubob:'a b' --user='bob:a b' h");
+    SCRIPT("vault kv put x foo='***'", "vault kv put x foo='a b'");
+    SCRIPT("x --from-literal=foo='***' y", "x --from-literal=foo='a b' y");
+    SCRIPT("x --token \"***\" y", "x --token \"a \\\"b\" y");
+    SCRIPT("x \"$(mysql -p\"***\" db)\" y", "x \"$(mysql -p\"a b\" db)\" y");
+    SCRIPT("x `mysql -p\"***\"` y", "x `mysql -p\"a b\"` y");
+    SCRIPT("bash -c \"mysql -p'***'\"", "bash -c \"mysql -p'a b'\"");
+    SCRIPT("eval 'mysql -p\"***\"'", "eval 'mysql -p\"a b\"'");
+    SCRIPT("mysql \\\n -p'***' \\\n db", "mysql \\\n -p'a b' \\\n db");
+    /* An apostrophe where it means nothing. */
+    SCRIPT("# it's\nmysql -p'***' # it's\n", "# it's\nmysql -p'a b' # it's\n");
+    SCRIPT("cat <<E\nit's\nE\nmysql -p'***'\n", "cat <<E\nit's\nE\nmysql -p'a b'\n");
+    /* Commands in a list. */
+    EXPECT("--entrypoint=[\"mysql\", \"-p***\"]", "--entrypoint=[\"mysql\", \"-pa b\"]");
+    EXPECT("[\"sh\",\"-c\",\"mysql -p'***'\"]", "[\"sh\",\"-c\",\"mysql -p'a b'\"]");
+    SAME("{\"type\":\"password\",\"name\":\"x\"}");
+}
+
+/* `echo x | tool`, if the tool reads a secret. */
+static void test_input(void) {
+    SCRIPT("echo *** | docker login --password-stdin", "echo 'a b' | docker login --password-stdin");
+    SCRIPT("echo *** |\n docker login --password-stdin", "echo pw |\n docker login --password-stdin");
+    SCRIPT("printf *** | tr a b | gh auth login --with-token",
+           "printf '%s' pw | tr a b | gh auth login --with-token");
+    SCRIPT("docker login --password-stdin <<< ***", "docker login --password-stdin <<< 'a b'");
+    SCRIPT("x --password-stdin <<E\n***E\n", "x --password-stdin <<E\npw\nE\n");
+    SCRIPT("echo -n *** | chpasswd", "echo -n u:pw | chpasswd");
+    SCRIPT("echo *** | gh secret set N", "echo pw | gh secret set N");
+    SCRIPT("echo *** | sudo -S ls", "echo pw | sudo -S ls");
+    SCRIPT("echo hi | tee f; docker login --password-stdin <f",
+           "echo hi | tee f; docker login --password-stdin <f");
 }
 
 static void test_known_tokens(void) {
@@ -229,7 +361,7 @@ static void test_known_tokens(void) {
     EXPECT("AKIA*** eyJ***", "AKIA0123456789ABCDEF eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc-_1");
     EXPECT("https://hooks.slack.com/services/***",
            "https://hooks.slack.com/services/T0/B0/abcdef0");
-    EXPECT("-----BEGIN PRIVATE KEY-----***", "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END");
+    EXPECT("-----BEGIN RSA PRIVATE KEY-----***", "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END");
     EXPECT("https://api.telegram.org/bot123456:***/sendMessage",
            "https://api.telegram.org/bot123456:AAE-x_y/sendMessage");
     EXPECT("123456789:***", "123456789:AAE0123456789abcdefghij0123456789ab");
@@ -237,6 +369,7 @@ static void test_known_tokens(void) {
     SAME("1234567:80");
     SAME("npm_config_cache=/tmp/a-very-long-directory-name-for-a-cache");
     SAME("sk-learn");
+    EXPECT("sk-***", "sk-proj-0123456789abcdefABCDEF");
     SAME("0123456789abcdef0123456789abcdef01234567"); /* a commit */
 }
 
@@ -293,6 +426,9 @@ static void test_speed(void) {
         "-u ",   "password ", "token: ", "token:",  "key=", "\"key\":", "{\"a\":", "-----BEGIN ",
         "eyJ",   "bot123:",  "123456:",  "@",       "a@",   "a:b@c ",  "PASSWORD '", "set ",
         "bearer ", "login ", "BY '",     "password  ", "?token=", "--password=", "hooks.slack.com/",
+        "\"$(",   "$(",     "`",        "<<a ",     "<<a\n",   "${a ",      "$'",     "\\'",
+        "# ",     "{\"",    "[\"",      "%3Fa%3D",  "\"value\":", "value=",   "x]=",    "sk-a1",
+        "echo a|", "-p'a' ", "\\.",     "\\\n",    "machine password ",      "Key=key,Value=",
     };
 #ifdef RT_ARENA_EXACT
     enum { SIZE = 40000 }; /* with sanitizers everything is ten times slower */
@@ -309,7 +445,7 @@ static void test_speed(void) {
         text[SIZE] = '\0';
         for (int kind = 0; kind < 3; kind++) {
             rt_mask_state state = {0};
-            state.next_is_script = kind == 1;
+            state.script = kind == 1 ? RT_SCRIPT_SHELL : RT_SCRIPT_NONE;
             rt_text_clear(&out);
             if (kind < 2) rt_mask_argument(&state, text, &out);
             else rt_mask_string(text, &out);
@@ -325,13 +461,14 @@ static void test_speed(void) {
 
 /* Nothing here has a right answer, but it must end and stay within the text. */
 static void test_garbage(void) {
-    static const char pieces[] = "\"'\\ =:/@&?-{}\npassword--tokenBearer-ulogin://";
+    static const char pieces[] = "\"'\\ =:/@&?-{}\npassword--tokenBearer-ulogin://$()`;|<<#[]%3D";
     unsigned long long seed = 20261225;
     for (int round = 0; round < 20000; round++) {
         char *argument = NULL;
         size_t length = (size_t)(seed >> 40) % 40;
         rt_mask_state state = {0};
         rt_text out = {0};
+        state.script = (rt_script)(round % 3);
         for (int i = 0; i < 3; i++) {
             argument = malloc(length + 1);
             if (!argument) abort();
@@ -357,7 +494,10 @@ int main(void) {
     test_urls();
     test_headers();
     test_assignments();
+    test_places();
     test_scripts();
+    test_quotes();
+    test_input();
     test_known_tokens();
     test_strings();
     test_speed();
