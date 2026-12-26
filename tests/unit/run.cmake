@@ -160,6 +160,22 @@ run(0 show x.rec)
 expect_out("\nINCOMPLETE: .* How the command ended is unknown")
 expect_out("\n  wrote    ~/written\r?\n")
 
+# $TMP is one directory: TMPDIR, or /tmp without it.
+if(NOT WIN32)
+  set(ENV{FAKE_TEMPORARY} 1)
+  run(0 --all ${COMMAND} exit 0)
+  expect_err("\n  wrote    /tmp/fake\n")
+  expect_err("\n  wrote    \\$TMP/fake\n")
+  unset(ENV{TMPDIR})
+  run(0 --all ${COMMAND} exit 0)
+  expect_err("\n  wrote    \\$TMP/fake\n")
+  if(err MATCHES " /tmp/fake")
+    fail("/tmp has two names")
+  endif()
+  set(ENV{TMPDIR} ${DIRECTORY}/tmp)
+  unset(ENV{FAKE_TEMPORARY})
+endif()
+
 # Passwords are not even in error messages.
 if(WIN32)
   run(126 https://user:S3CRET@localhost/x) # not even a file name

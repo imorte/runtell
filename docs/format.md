@@ -91,7 +91,7 @@ be compared:
 | --- | --- |
 | `~` | Home directory |
 | `$PROJECT` | Directory the command ran in |
-| `$TMP` | Temporary directory |
+| `$TMP` | Temporary directory: `TMPDIR` if it is set, otherwise `/tmp`; on Windows `%TEMP%` |
 
 The same names replace these directories inside `argv`. `.` and `..` are resolved without
 looking at the disk, so a path through a symlink followed by `..` can come out wrong.

@@ -401,20 +401,15 @@ static void check_header(void) {
     }
 }
 
-/*
- * $TMP may stand for /tmp as well as for the directory in TMPDIR, and the build with the
- * probes may be there.
- */
-static bool find_probe_in_tmp(const char *rest, place *out) {
-    static const char *const directories[] = {"/tmp/", "/private/tmp/"};
-    for (size_t i = 0; i < sizeof directories / sizeof *directories; i++) {
-        size_t size = strlen(directories[i]) + strlen(rest) + 1;
-        char *path = allocate(size, 1);
-        snprintf(path, size, "%s%s", directories[i], rest);
-        *out = find_root(path);
-        if (out->root == ROOT_BIN) return true;
-    }
-    return false;
+/* On macOS records have /tmp and /var, but the build has its real path in /private. */
+static place find_clean_root(const char *path) {
+    place p = find_root(path);
+    if (p.root != ROOT_OTHER || strcmp(clean_os, "macos") != 0) return p;
+    size_t size = strlen("/private") + strlen(path) + 1;
+    char *real = allocate(size, 1);
+    snprintf(real, size, "/private%s", path);
+    place q = find_root(real);
+    return q.root == ROOT_BIN ? q : p;
 }
 
 /* Turns a path of the record into a place and complains if its form is wrong. */
@@ -433,8 +428,8 @@ static place read_path(const char *path, bool *is_forbidden_out) {
                     problem("unclean path:");
                     printf("%s\n", path);
                 }
-                place p = {names[i].root, resolved + 1}, probe;
-                return p.root == ROOT_TMP && find_probe_in_tmp(p.rest, &probe) ? probe : p;
+                place p = {names[i].root, resolved + 1};
+                return p;
             }
         }
     } else {
@@ -447,7 +442,7 @@ static place read_path(const char *path, bool *is_forbidden_out) {
         return p;
     }
     const char *resolved = resolve(path);
-    place p = find_root(resolved);
+    place p = clean_os ? find_clean_root(resolved) : find_root(resolved);
     if (is_forbidden(resolved)) *is_forbidden_out = true;
     if (clean_os && p.root < ROOT_BIN) {
         problem("path not shortened:");

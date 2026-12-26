@@ -1,7 +1,8 @@
 /*
  * Stands in for the real observers in tests of the command line. It runs the command,
  * reports a few made-up events, and checks what it is given. With FAKE_OUT_OF_MEMORY in
- * the environment it pretends that there was no memory for the last event.
+ * the environment it pretends that there was no memory for the last event, with
+ * FAKE_TEMPORARY it reports a file in /tmp and one in TMPDIR.
  */
 #include "clean.h"
 
@@ -112,6 +113,14 @@ static void report(const rt_run_options *o, const rt_run_result *result, rt_sink
 #ifndef _WIN32
     snprintf(path, sizeof path, "%s/written", home ? home : "");
     sink.event(sink.context, &e);
+    if (getenv("FAKE_TEMPORARY")) { /* the same name in both temporary directories */
+        const char *temporary = getenv("TMPDIR");
+        e.u.file.path = "/tmp/fake";
+        sink.event(sink.context, &e);
+        e.u.file.path = path;
+        snprintf(path, sizeof path, "%s/fake", temporary ? temporary : "/tmp");
+        sink.event(sink.context, &e);
+    }
 #else
     (void)home;
     snprintf(path, sizeof path, "%s\\written", getenv("USERPROFILE"));

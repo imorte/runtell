@@ -73,8 +73,9 @@ void rt_find_places(rt_paths *paths) {
     add_place(paths, RT_PLACE_PROJECT, ".");
     add_place(paths, RT_PLACE_PROJECT, logical_directory());
     add_place(paths, RT_PLACE_HOME, home);
-    add_place(paths, RT_PLACE_TMP, getenv("TMPDIR"));
-    add_place(paths, RT_PLACE_TMP, "/tmp");
+    /* One directory only: two files must not get the same name in the record. */
+    const char *temporary = getenv("TMPDIR");
+    add_place(paths, RT_PLACE_TMP, temporary && temporary[0] == '/' ? temporary : "/tmp");
 }
 
 static char *program_path(void) {
