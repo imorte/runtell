@@ -1,8 +1,9 @@
 # Watching a command on macOS
 
 Works without special rights and with System Integrity Protection on. Built for macOS 11
-and newer on Apple silicon and Intel; so far tested on Apple silicon with macOS 26 and 27,
-Intel programs only under Rosetta.
+and newer on Apple silicon and Intel, whatever version it is built on, unless the builder
+sets another deployment target. So far tested on Apple silicon with macOS 26 and 27, Intel
+programs only under Rosetta.
 
 ## How it works
 
@@ -15,13 +16,23 @@ Events go to memory-mapped files in the session directory, see `../common/segmen
 When the command has ended, Runtell reads them, sorts them and works out which reports
 belong together: a start, for one, is reported by the parent and by the new program.
 
-macOS does not load libraries into its own programs. The ones that matter are shells,
-because they start other programs, and `env`. When one of them is needed for the first
-time in a run, Runtell copies it into the session directory, gives the copy an ad hoc
-signature and tries it out. The copy is the same program without the protection; it gets
-exactly the arguments and the `argv[0]` that the original would have got, and events name
-the original. If anything about this fails, the original runs and a gap says so. The same
-happens if Runtell does not answer because it was stopped or killed.
+macOS does not load libraries into its own programs. The ones that matter most are shells,
+because they start other programs, `env`, and the tools that scripts use to change files:
+`cat`, `chmod`, `cp`, `install`, `ln`, `ls`, `mkdir`, `mktemp`, `mv`, `rm`, `rmdir`, `tee`
+and `touch`. When one of them is needed for the first time in a run, Runtell copies it into
+the session directory, gives the copy an ad hoc signature and tries it out. The copy is the
+same program without the protection; it gets exactly the arguments and the `argv[0]` that
+the original would have got, and events name the original. If anything about this fails, the
+original runs and a gap says so. The same happens if Runtell does not answer because it was
+stopped or killed.
+
+macOS examines every new program, which takes a moment, but it examines several at the same
+time. So when a script needs the first file tool, Runtell tries all of them and waits for
+that one only. What is still being tried when the command ends is stopped.
+
+A tool gets onto this list only after its copy was compared with the original and did the
+same. Tools with special rights are never copied. `make`, `git`, `python3` and `clang` in
+`/usr/bin` only look for the real program, so a copy of them would not help.
 
 | File | What it does |
 | --- | --- |
@@ -41,11 +52,19 @@ happens if Runtell does not answer because it was stopped or killed.
   stay. For a script the path is the script, not the interpreter.
 - A fork that does nothing but start another program is not reported by itself. Any other
   fork is a process with the path and the arguments of its parent.
-- Opening for reading and writing is a `write` and a `read`. Changing a file by its path
-  (`chmod`, `chown`, `utimes`, extended attributes) is `write`, and so is a new link or
-  clone.
-- `chdir` is reported only if it fails. A failed attempt to start a program is a `probe`.
-- Changes through a descriptor that is already open are not reported again.
+- Opening for reading and writing is a `write` and a `read`. Changing what is known about a
+  file (`chmod`, `chown`, `utimes`, extended attributes) is `write`, and so is a new link,
+  clone, pipe or socket with a name.
+- A file that was opened for writing is not reported again when it is changed through the
+  same descriptor. One that is only open for reading is, if its permissions, owner, times or
+  attributes change.
+- Whether a file was there before is looked up just before a call that may create or replace
+  it. A link that leads nowhere counts as no file when it is opened, because the file it
+  leads to is new.
+- Files that `posix_spawn` opens for a new program belong to that program, or to the one that
+  tried to start it.
+- `chdir` is reported only if it fails. A failed attempt to start a program is a `probe`, a
+  failed `dlopen` a `load`.
 - Libraries of macOS itself come out of a shared cache, not out of files, and are left out.
 
 ## Processes that outlive the command
@@ -61,7 +80,7 @@ and returns. They keep running, without being recorded.
 | `arch` | A program for an architecture that the library was not built for |
 | `static` | A program that does not use dyld |
 | `inject` | The library should have loaded but did not report, for example because a sandbox keeps the program away from the session directory |
-| `dropped` | An event could not be written or read, for one because `ulimit -f` does not allow files of 1 MB; the program is in a directory whose path is longer than 1024 bytes; it used a rare call through `syscall()` |
+| `dropped` | An event could not be written or read, for one because `ulimit -f` does not allow files of 1 MB; the program is in a directory whose path is longer than 1024 bytes; it used a rare call through `syscall()`; it was in the middle of a call that changes files when it ended; it could not load a library whose name starts with `@`; it was killed and nobody was there to see it |
 | `running` | The process outlived the command |
 
 ## Limits
@@ -69,8 +88,8 @@ and returns. They keep running, without being recorded.
 - A system call that a program makes with its own machine code, not through libc, is
   missed **without a gap**. Apple does not support this and hardly anything does it; Go
   has used libc since 1.12.
-- Programs of macOS such as `cat`, `make` or `xargs` are reported, but neither their files
-  nor what they start. A gap says so every time.
+- Other programs of macOS such as `make`, `xargs`, `find`, `sed` or `curl` are reported, but
+  neither their files nor what they start. A gap says so every time.
 - `zsh` belongs to them on systems where it takes part in the policy for scripts. Before
   it runs a file without `#!`, it asks macOS for permission, and macOS refuses that to a
   copy. So the original runs. `sh`, `bash`, `dash`, `ksh`, `csh` and `tcsh` do not ask.
@@ -82,15 +101,20 @@ and returns. They keep running, without being recorded.
 
 ## What is different for the command
 
-- **Time.** The first use of each shell in a run takes about 0.1 seconds longer, because
-  macOS examines the new copy. After that, a start costs a few milliseconds.
+- **Time.** The first use of each shell in a run takes about 0.05 seconds longer, because
+  macOS examines the new copy, and so does the first use of a file tool. A script with ten
+  different ones takes about 0.1 seconds longer. If a Mac has never seen the copy of a tool
+  before, it needs about 0.1 seconds more, once. After that, every start costs about 3
+  milliseconds: a `configure` script of 7.5 seconds that starts file tools 480 times takes 1
+  to 2 seconds longer.
 - **Visible traces.** Our variables are taken out of the environment before the program
   begins, but `ps -E` still shows them, and tools that look up the file of a running shell,
   like `lsof`, find the copy.
-- **Identity.** A copied shell is not a part of macOS any more. Whatever asks for that,
-  as the policy for scripts does, gets a different answer. A tool that is known to ask is
-  not copied.
-- There is one more process in the group of the command, see below.
+- **Identity.** A copy is not a part of macOS any more. Whatever asks for that, as the
+  policy for scripts does, gets a different answer. A tool that is known to ask is not
+  copied. Not compared so far: folders that macOS guards with a question, such as Documents.
+- There is one more process in the group of the command, see below, and for a moment one for
+  each tool that is tried.
 
 ## Signals
 
