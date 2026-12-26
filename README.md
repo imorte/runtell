@@ -104,6 +104,10 @@ So far it has been tested on macOS 26 and 27 with Apple Silicon, on Debian and U
 on Windows Server 2025, but not yet on Windows 10 or 11, in WSL or on Macs with Intel
 processors.
 
+Commands take longer under Runtell. `npm run` takes about one and a half times as long, and most
+short commands a few hundredths of a second more. It is worst for builds that open files
+hundreds of thousands of times: on Linux those take two to five times as long.
+
 Runtell sees that a file was opened, not what was done with it afterwards. A file that was
 opened for reading and writing, as databases do, is listed as "maybe changed".
 
