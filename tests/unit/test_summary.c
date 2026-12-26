@@ -105,19 +105,22 @@ static void test_record(const char *name, const rt_text *record) {
     rt_text_free(&got);
 }
 
+static size_t random_below(size_t limit) {
+    static unsigned long long seed = 20261225;
+    seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (size_t)(seed >> 33) % limit;
+}
+
 /* Changes bytes at random; the summary must cope with whatever can still be read. */
 static void test_damaged(const char *name, const rt_text *record) {
     static const char interesting[] = "\"\\{}[]:,u0-e\n/~$.\x1b\xff";
-    static unsigned long long seed = 20261225;
     char *copy = malloc(record->length);
     if (!copy) abort();
     for (int round = 0; round < 600; round++) {
         rt_text got = {0};
         memcpy(copy, record->data, record->length);
         for (int i = 0; i < 1 + round % 3; i++) {
-            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
-            size_t at = (size_t)(seed >> 33) % record->length;
-            copy[at] = interesting[(size_t)(seed >> 20) % (sizeof interesting - 1)];
+            copy[random_below(record->length)] = interesting[random_below(sizeof interesting - 1)];
         }
         summarize(copy, record->length, round % 2 == 0, &got);
         check_safe(name, &got);
@@ -126,11 +129,66 @@ static void test_damaged(const char *name, const rt_text *record) {
     free(copy);
 }
 
+/* Replaces what is between `"<key>":"` and the next quote. */
+static void put_with_value(rt_text *out, const char *line, size_t length, const char *key,
+                           const char *value) {
+    rt_text start = {0};
+    rt_text_format(&start, "\"%s\":\"", key);
+    const char *end = line + length;
+    const char *found = strstr(line, rt_text_string(&start));
+    if (found && found < end) {
+        const char *after = found + start.length;
+        const char *quote = memchr(after, '"', (size_t)(end - after));
+        rt_text_add(out, line, (size_t)(after - line));
+        rt_text_put(out, value);
+        line = quote ? quote : end;
+    }
+    rt_text_add(out, line, (size_t)(end - line));
+    rt_text_free(&start);
+}
+
+/*
+ * Records that are whole but make no sense: lines are missing, doubled or in another place,
+ * and names are not paths. A random byte hardly ever leads there.
+ */
+static void test_scrambled(const char *name, const rt_text *record) {
+    static const char *const names[] = {"", "/", "a", "b", "c.d", "~", "$PROJECT", ".env", "//x",
+                                        "$TMP/", "x/../y", "/dev/", "e", "f", "g", "h", "i", "j"};
+    size_t count = 0;
+    const char **lines = calloc(record->length, sizeof *lines);
+    if (!lines) abort();
+    for (const char *p = record->data; *p; p = strchr(p, '\n') + 1) lines[count++] = p;
+    for (int round = 0; round < 200; round++) {
+        rt_text scrambled = {0}, got = {0};
+        const char *first = strchr(lines[0], '\n') + 1;
+        size_t odd = 1 + random_below(6); /* one line in so many gets another name */
+        rt_text_add(&scrambled, lines[0], (size_t)(first - lines[0]));
+        for (size_t i = 1; i < count * 2; i++) {
+            const char *line = lines[random_below(3) ? 1 + i / 2 % (count - 1)
+                                                     : 1 + random_below(count - 1)];
+            size_t length = (size_t)(strchr(line, '\n') + 1 - line);
+            if (strncmp(line, "{\"type\":\"end\"", 13) == 0) continue;
+            const char *value = names[random_below(sizeof names / sizeof *names)];
+            if (random_below(odd) == 0) {
+                put_with_value(&scrambled, line, length, random_below(4) ? "path" : "to", value);
+            } else {
+                rt_text_add(&scrambled, line, length);
+            }
+        }
+        summarize(scrambled.data, scrambled.length, round % 4 == 0, &got);
+        check_safe(name, &got);
+        rt_text_free(&got);
+        rt_text_free(&scrambled);
+    }
+    free(lines);
+}
+
 static void test_file(const char *directory, const char *name) {
     rt_text record = {0};
     if (read_file(directory, name, ".rec", &record)) {
         test_record(name, &record);
         test_damaged(name, &record);
+        test_scrambled(name, &record);
     } else {
         failures++;
     }

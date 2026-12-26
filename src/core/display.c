@@ -173,6 +173,7 @@ static size_t parts(const entry *e, size_t available) {
 }
 
 static int place_rank(const char *path) {
+    if (!path) return 4;
     if (strncmp(path, "$PROJECT", 8) == 0) return 0;
     if (path[0] == '~') return 1;
     if (strncmp(path, "$TMP", 4) == 0) return 2;
@@ -180,7 +181,7 @@ static int place_rank(const char *path) {
 }
 
 typedef struct shown_line {
-    char *path;
+    char *path;   /* NULL if the files have nothing in common */
     size_t files; /* 0 for a single file */
     bool rest;
     bool directory;
@@ -189,7 +190,7 @@ typedef struct shown_line {
 static int by_place(const void *a, const void *b) {
     const shown_line *x = a, *y = b;
     int rank = place_rank(x->path) - place_rank(y->path);
-    if (rank) return rank;
+    if (rank || !x->path) return rank;
     int order = strcmp(x->path, y->path);
     return order ? order : (int)x->rest - (int)y->rest;
 }
@@ -197,6 +198,11 @@ static int by_place(const void *a, const void *b) {
 static void show_line(rt_text *out, const char *prefix, const char *one, const char *many,
                       const shown_line *line) {
     rt_text_put(out, prefix);
+    if (!line->path) {
+        rt_show_count(out, line->files, one, many);
+        rt_text_put(out, " in different places\n");
+        return;
+    }
     rt_show_path(out, line->path, line->directory);
     if (line->files) {
         rt_text_put(out, " (");
@@ -276,12 +282,7 @@ void rt_show_files(rt_text *out, rt_tree *files, const char *prefix, const char 
         shown[i].path = path.data; /* NULL only for the top */
         if (path.failed) out->failed = true;
     }
-    if (count == 1 && !shown[0].path) {
-        /* Not even the top fits. */
-        rt_text_put(out, prefix);
-        rt_show_count(out, shown[0].files, one, many);
-        rt_text_put(out, " in different places\n");
-    } else if (!out->failed) {
+    if (!out->failed) {
         qsort(shown, count, sizeof *shown, by_place);
         for (size_t i = 0; i < count; i++) show_line(out, prefix, one, many, &shown[i]);
     }
