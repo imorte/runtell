@@ -718,6 +718,20 @@ static void test_waiting(void) {
 
 /* ---- Programs that end while they start others ---- */
 
+/* They can also end while they write to the new process. It must run with what is there. */
+static void test_unfinished(void) {
+    const wchar_t *probes[] = {probe64, probe32};
+    for (int i = 0; i < 2; i++) {
+        if (GetFileAttributesW(probes[i]) == INVALID_FILE_ATTRIBUTES) continue;
+        int before = failures;
+        outcome o = RUN(probes[i], L"spawn-unfinished");
+        CHECK(o.tool_code == 0 && o.record.code == 0);
+        CHECK(strcmp(o.output, "unfinished, ended with 5\r\n") == 0);
+        if (failures != before) dump(&o, 100);
+        release(&o);
+    }
+}
+
 /* How often somebody has to let go of a process before it runs. */
 static int suspended(HANDLE all, DWORD pid) {
     THREADENTRY32 entry;
@@ -1956,6 +1970,7 @@ int wmain(int argc, wchar_t **argv) {
         {L"split", test_split},
         {L"threads", test_threads},
         {L"typed", test_typed},
+        {L"unfinished", test_unfinished},
         {L"waiting", test_waiting},
         {L"watching", test_watching},
         {L"wow64", test_wow64},

@@ -360,6 +360,50 @@ static void *make_parameters(UNICODE_STRING *name, wchar_t *line) {
 }
 
 /*
+ * A child in which the last thing that Runtell writes into it is missing, as if this program
+ * had been ended just then: the undo information of Detours, all but its headers.
+ */
+static int spawn_unfinished(wchar_t *self) {
+    static const GUID undo = {
+        0xbda26f34, 0xbc82, 0x4829, {0x9e, 0x64, 0x74, 0x2c, 0x04, 0xc8, 0x4f, 0xa0}};
+    static BYTE data[1 << 16], zeros[1 << 16];
+    const SIZE_T before = 2 * sizeof(DWORD); /* the length and a reserved field */
+    STARTUPINFOW startup = {sizeof startup};
+    PROCESS_INFORMATION info;
+    MEMORY_BASIC_INFORMATION region;
+    wchar_t line[1000];
+    DWORD code = 0;
+    swprintf(line, 1000, L"\"%ls\" exit 5", self);
+    if (!CreateProcessW(NULL, line, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &startup,
+                        &info)) {
+        return 1;
+    }
+    for (BYTE *at = NULL; VirtualQueryEx(info.hProcess, at, &region, sizeof region);
+         at = (BYTE *)region.BaseAddress + region.RegionSize) {
+        const SIZE_T size = region.RegionSize;
+        if (region.State != MEM_COMMIT || region.Type != MEM_PRIVATE || size > sizeof data ||
+            !ReadProcessMemory(info.hProcess, region.BaseAddress, data, size, NULL)) {
+            continue;
+        }
+        for (SIZE_T i = before; i + sizeof undo <= size; i++) {
+            if (memcmp(data + i, &undo, sizeof undo) != 0) continue;
+            WriteProcessMemory(info.hProcess, (BYTE *)region.BaseAddress + i - before, zeros,
+                               size - i + before, NULL);
+            printf("unfinished, ");
+        }
+    }
+    ResumeThread(info.hThread);
+    if (WaitForSingleObject(info.hProcess, 60000) != WAIT_OBJECT_0) {
+        printf("never ends\n");
+        TerminateProcess(info.hProcess, 1);
+        return 1;
+    }
+    GetExitCodeProcess(info.hProcess, &code);
+    printf("ended with %lu\n", code);
+    return 0;
+}
+
+/*
  * The program asks only for the right to wait for the first thread. That must be enough to
  * let the process run, and it must not get more than that. Only works in a 64-bit program.
  */
@@ -723,6 +767,7 @@ int wmain(int argc, wchar_t **argv) {
     if (wcscmp(action, L"spawn-token") == 0) return spawn_token(argv[0]);
     if (wcscmp(action, L"spawn-limited") == 0) return spawn_limited(argv[0]);
     if (wcscmp(action, L"spawn-native") == 0) return spawn_native(argv[0]);
+    if (wcscmp(action, L"spawn-unfinished") == 0) return spawn_unfinished(argv[0]);
     if (wcscmp(action, L"spawn-waiting") == 0) return spawn_waiting(argv[0]);
     if (wcscmp(action, L"spawn-signed") == 0) return spawn_signed();
     if (wcscmp(action, L"policy") == 0 && argc > 4) {

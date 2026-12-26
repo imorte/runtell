@@ -826,6 +826,10 @@ PVOID WINAPI DetourFindPayload(_In_opt_ HMODULE hModule,
                 return (PBYTE)(pSection + 1);
             }
 
+            // Runtell: whoever was writing this has ended before it was complete.
+            if (pSection->cbBytes < sizeof(*pSection)) {
+                break;
+            }
             pbData = (PBYTE)pSection + pSection->cbBytes;
         }
         SetLastError(ERROR_INVALID_HANDLE);
