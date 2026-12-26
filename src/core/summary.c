@@ -231,7 +231,7 @@ static void show_title(summary *s) {
     const rt_record *r = s->record;
     const rt_event *first = NULL;
     uint64_t end = 0;
-    size_t processes = s->programs.count - s->programs.unseen;
+    size_t processes = s->programs.count - s->programs.unseen - s->programs.took_over;
     for (size_t i = 0; i < r->count; i++) {
         if (r->events[i].time_us > end) end = r->events[i].time_us;
     }

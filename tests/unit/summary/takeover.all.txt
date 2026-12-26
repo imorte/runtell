@@ -1,0 +1,13 @@
+runtell: bash -c "mkdir z; cp a z; rm -r z"
+recorded 2026-12-25T09:00:00Z on linux arm64 with Runtell 0.1.1
+exit code 1 after 13 ms, 5 processes
+Changed
+  nothing
+Programs started
+  bash -c "mkdir z; cp a z; rm -r z"  [/usr/bin/bash]  -> exit code 1
+    mkdir z  [/usr/bin/mkdir]
+    bash -c "mkdir z; cp a z; rm -r z"  [/usr/bin/bash]
+      cat a  [/usr/bin/cat]
+      cp a z  [/usr/bin/cp]
+    env rm -r z  [/usr/bin/env]  then  rm -r z  [/usr/bin/rm]  -> exit code 1
+      helper  [/usr/bin/helper]

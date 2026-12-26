@@ -17,12 +17,19 @@ typedef struct rt_program {
     struct rt_program *previous;
 } rt_program;
 
+/*
+ * A program that starts others and then replaces itself, as shells do with the last command
+ * of a script, stays the parent of what it has started. The program that takes over has an
+ * rt_process of its own, as if it was one more child.
+ */
 typedef struct rt_process {
     size_t parent; /* index, or RT_NO_PROCESS */
     size_t depth;  /* how many parents it has, but no more than a small limit */
     rt_program *first; /* NULL if the start was not seen */
     rt_program *last;
     const rt_event *exit; /* NULL if it was not seen */
+    bool has_children;
+    bool took_over; /* the same process as its parent */
 } rt_process;
 
 #define RT_NO_PROCESS ((size_t)-1)
@@ -33,7 +40,8 @@ typedef struct rt_programs {
     rt_process *list; /* in order of appearance */
     size_t count;
     size_t capacity;
-    size_t unseen; /* processes with events but without a start */
+    size_t unseen;    /* processes with events but without a start */
+    size_t took_over; /* in the list, but not processes of their own */
 } rt_programs;
 
 /* Free it even if this fails. */

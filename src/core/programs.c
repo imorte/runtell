@@ -11,10 +11,7 @@
 
 /* ---- Collecting ---- */
 
-static rt_process *process_of(rt_programs *p, uint64_t number) {
-    size_t *index = rt_map_add(&p->by_number, number, p->count);
-    if (!index) return NULL;
-    if (*index < p->count) return &p->list[*index];
+static rt_process *new_process(rt_programs *p) {
     if (p->count == p->capacity) {
         size_t bigger = p->capacity ? p->capacity * 2 : 64;
         rt_process *list = realloc(p->list, bigger * sizeof *list);
@@ -28,17 +25,38 @@ static rt_process *process_of(rt_programs *p, uint64_t number) {
     return process;
 }
 
+static rt_process *process_of(rt_programs *p, uint64_t number) {
+    size_t *index = rt_map_add(&p->by_number, number, p->count);
+    if (!index) return NULL;
+    return *index < p->count ? &p->list[*index] : new_process(p);
+}
+
+static void set_parent(rt_programs *p, rt_process *process, size_t parent) {
+    p->list[parent].has_children = true;
+    if (p->list[parent].depth == MAX_DEPTH) parent = p->list[parent].parent;
+    process->parent = parent;
+    process->depth = p->list[parent].depth + 1;
+}
+
 /*
  * A parent must have appeared before its child. Real ones have, and in a broken record
  * this keeps processes from being their own ancestors.
  */
-static void set_parent(rt_programs *p, rt_process *process, uint64_t number) {
+static void find_parent(rt_programs *p, rt_process *process, uint64_t number) {
     const size_t *parent = number ? rt_map_find(&p->by_number, number) : NULL;
-    size_t own = (size_t)(process - p->list);
-    if (!parent || *parent >= own) return;
-    process->parent = *parent;
-    if (p->list[*parent].depth == MAX_DEPTH) process->parent = p->list[*parent].parent;
-    process->depth = p->list[process->parent].depth + 1;
+    if (parent && *parent < (size_t)(process - p->list)) set_parent(p, process, *parent);
+}
+
+/* The new program of a process whose old one stays in the tree. */
+static rt_process *take_over(rt_programs *p, uint64_t number) {
+    size_t *index = rt_map_find(&p->by_number, number);
+    rt_process *process = new_process(p);
+    if (!index || !process) return NULL;
+    set_parent(p, process, *index);
+    process->took_over = true;
+    p->took_over++;
+    *index = p->count - 1;
+    return process;
 }
 
 static bool same_arguments(const rt_event *a, const rt_event *b) {
@@ -72,7 +90,9 @@ static bool add_program(rt_programs *p, rt_process *process, const rt_event *e) 
     if (process->first && is_copy(p, process)) process->first = process->last = NULL;
     program->event = e;
     program->next = NULL;
-    program->previous = process->last;
+    program->previous = process->last           ? process->last
+                        : process->took_over ? p->list[process->parent].last
+                                             : NULL;
     if (process->last) process->last->next = program;
     else process->first = program;
     process->last = program;
@@ -87,8 +107,17 @@ rt_status rt_programs_collect(rt_programs *p, const rt_record *record, rt_error 
         if (!process) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
         if (e->type == RT_EVENT_EXIT) process->exit = e;
         if (e->type != RT_EVENT_PROCESS) continue;
-        if (!process->first) set_parent(p, process, e->u.process.parent);
-        if (!add_program(p, process, e)) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+        if (!process->first) {
+            find_parent(p, process, e->u.process.parent);
+        } else if (process->has_children && process->depth < MAX_DEPTH) {
+            process = take_over(p, e->proc);
+        }
+        if (!process || !add_program(p, process, e)) {
+            return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
+        }
+    }
+    for (size_t i = p->count; i-- > 0;) {
+        if (p->list[i].took_over) p->list[p->list[i].parent].exit = p->list[i].exit;
     }
     /* Children of a process nobody saw starting have no known parent. */
     for (size_t i = 0; i < p->count; i++) {
@@ -189,6 +218,7 @@ typedef struct group {
     const rt_process *process; /* the first one */
     const char *name;
     size_t count;
+    size_t took_over; /* how many of them are not processes of their own */
     bool failed;
     bool identical; /* the arguments are the same, too */
     struct group *children;
@@ -260,6 +290,7 @@ static group *make_groups(grouping *g, member *members, size_t count, size_t dep
         for (end = i; end < count && by_kind(&members[i], &members[end]) == 0; end++) {
             size_t index = members[end].index;
             made->count++;
+            made->took_over += g->programs->list[index].took_over;
             made->identical = made->identical &&
                               same_arguments(made->process->last->event,
                                              g->programs->list[index].last->event);
@@ -304,7 +335,7 @@ typedef struct leftover {
 static void show_groups(rt_text *out, const group *first, leftover *rest) {
     for (const group *it = first; it; it = it->next) {
         if (!it->shown) {
-            rest->count += it->count;
+            rest->count += it->count - it->took_over;
             rest->failed += it->failed ? it->count : 0;
         } else {
             rt_text_format(out, "  %*s", (int)(2 * it->depth), "");

@@ -1,0 +1,15 @@
+{"type":"header","format":1,"tool":"0.1.1","os":"linux","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["bash","-c","mkdir z; cp a z; rm -r z"]}
+{"type":"process","proc":1,"t":1000,"parent":0,"path":"/usr/bin/bash","argv":["bash","-c","mkdir z; cp a z; rm -r z"]}
+{"type":"process","proc":2,"t":2000,"parent":1,"path":"/usr/bin/mkdir","argv":["mkdir","z"]}
+{"type":"exit","proc":2,"t":3000,"code":0}
+{"type":"process","proc":3,"t":4000,"parent":1,"path":"/usr/bin/bash","argv":["bash","-c","mkdir z; cp a z; rm -r z"]}
+{"type":"process","proc":4,"t":5000,"parent":3,"path":"/usr/bin/cat","argv":["cat","a"]}
+{"type":"exit","proc":4,"t":6000,"code":0}
+{"type":"process","proc":3,"t":7000,"parent":1,"path":"/usr/bin/cp","argv":["cp","a","z"]}
+{"type":"exit","proc":3,"t":8000,"code":0}
+{"type":"process","proc":1,"t":9000,"parent":0,"path":"/usr/bin/env","argv":["env","rm","-r","z"]}
+{"type":"process","proc":1,"t":10000,"parent":0,"path":"/usr/bin/rm","argv":["rm","-r","z"]}
+{"type":"process","proc":5,"t":11000,"parent":1,"path":"/usr/bin/helper","argv":["helper"]}
+{"type":"exit","proc":5,"t":12000,"code":0}
+{"type":"exit","proc":1,"t":13000,"code":1}
+{"type":"end","events":13,"code":1}
