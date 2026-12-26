@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define RT_TREE_MAX_DEPTH 256
 
@@ -24,14 +25,14 @@ typedef struct rt_node {
     struct rt_node *previous;
     struct rt_node *bucket; /* next in the hash table */
     const char *name;
-    size_t name_length;
-    size_t id;
-    size_t height;       /* no child is more levels below than this */
-    size_t children;
-    size_t leaves;       /* see rt_tree_count */
-    unsigned flags;      /* for the user of the tree, starts as 0 */
+    const char *origin;  /* for the user of the tree, starts as NULL */
+    unsigned flags;      /* the same, starts as 0 */
     unsigned state;      /* the same */
-    const char *origin;  /* the same, starts as NULL */
+    uint32_t name_length; /* small numbers: there can be millions of nodes */
+    uint32_t id;
+    uint32_t height;     /* no child is more levels below than this */
+    uint32_t children;
+    uint32_t leaves;     /* see rt_tree_count */
 } rt_node;
 
 typedef struct rt_tree {
@@ -40,7 +41,7 @@ typedef struct rt_tree {
     rt_node **buckets;
     size_t bucket_count;
     size_t count;
-    size_t next_id;
+    uint32_t next_id;
     bool failed; /* out of memory */
 } rt_tree;
 

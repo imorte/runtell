@@ -1,5 +1,6 @@
 #include "json.h"
 
+#include "map.h"
 #include "utf8.h"
 
 #include <string.h>
@@ -48,6 +49,7 @@ typedef struct parser {
     const char *p;
     const char *end;
     rt_arena *arena;
+    const char **short_strings; /* see rt_json_object */
     const char *problem; /* first problem found, or NULL */
 } parser;
 
@@ -125,13 +127,27 @@ static bool read_unicode_escape(parser *j, char **w) {
     return true;
 }
 
+/* A short string without escapes, if it was read before. Its place is `*slot`. */
+static const char *find_short(const parser *j, size_t length, const char ***slot) {
+    if (length >= RT_JSON_SHORT || memchr(j->p, '\\', length)) return NULL;
+    *slot = &j->short_strings[rt_hash(0, j->p, length) % 64];
+    const char *old = **slot;
+    return old && strlen(old) == length && memcmp(old, j->p, length) == 0 ? old : NULL;
+}
+
 static bool read_string(parser *j, const char **out) {
+    const char **slot = NULL;
     if (!take(j, '"')) return fail(j, "expected a string");
 
     /* Decoding never makes a string longer, so the raw length is enough. */
     size_t raw = 0, left = (size_t)(j->end - j->p);
     while (raw < left && j->p[raw] != '"') raw += (j->p[raw] == '\\') ? 2 : 1;
     if (raw >= left) return fail(j, "string is not closed");
+    *out = find_short(j, raw, &slot);
+    if (*out) {
+        j->p += raw + 1;
+        return true;
+    }
     char *result = rt_arena_alloc(j->arena, raw + 1);
     if (!result) return fail(j, rt_json_no_memory);
 
@@ -166,6 +182,7 @@ static bool read_string(parser *j, const char **out) {
     j->p++;
     *w = '\0';
     *out = result;
+    if (slot) *slot = result;
     return true;
 }
 
@@ -290,7 +307,7 @@ static bool read_value(parser *j, int depth, rt_json_value *out) {
 }
 
 const char *rt_json_parse(const char *text, size_t length, rt_arena *arena, rt_json_object *out) {
-    parser j = {text, text + length, arena, NULL};
+    parser j = {text, text + length, arena, out->short_strings, NULL};
     out->count = 0;
     if (!take(&j, '{')) return "expected an object";
     bool more = !take(&j, '}');

@@ -1,5 +1,7 @@
 #include "tree.h"
 
+#include "map.h"
+
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,9 +18,7 @@ void rt_tree_free(rt_tree *tree) {
 }
 
 static size_t hash(const rt_node *parent, const char *name, size_t length) {
-    uint64_t h = 14695981039346656037u ^ (uint64_t)parent->id * 0x9E3779B97F4A7C15u;
-    for (size_t i = 0; i < length; i++) h = (h ^ (unsigned char)name[i]) * 1099511628211u;
-    return (size_t)(h ^ h >> 29);
+    return (size_t)rt_hash(parent->id, name, length);
 }
 
 static rt_node **bucket_of(const rt_tree *tree, const rt_node *node) {
@@ -70,7 +70,7 @@ static void attach(rt_tree *tree, rt_node *parent, rt_node *node) {
     rt_node **bucket = bucket_of(tree, node);
     node->bucket = *bucket;
     *bucket = node;
-    size_t height = node->height + 1;
+    uint32_t height = node->height + 1;
     for (rt_node *n = parent; n && n->height < height; n = n->parent) n->height = height++;
 }
 
@@ -86,20 +86,20 @@ static void detach(rt_tree *tree, rt_node *node) {
 }
 
 static rt_node *new_child(rt_tree *tree, rt_node *parent, const char *name, size_t length) {
-    if (tree->failed || (tree->count >= tree->bucket_count && !grow(tree))) {
+    if (tree->failed || length > UINT32_MAX || tree->next_id == UINT32_MAX ||
+        (tree->count >= tree->bucket_count && !grow(tree))) {
         tree->failed = true;
         return NULL;
     }
-    rt_node *node = rt_arena_alloc(&tree->arena, sizeof *node);
-    char *copy = rt_arena_alloc(&tree->arena, length);
-    if (!node || !copy) {
+    rt_node *node = rt_arena_alloc(&tree->arena, sizeof *node + length); /* and its name */
+    if (!node) {
         tree->failed = true;
         return NULL;
     }
-    memcpy(copy, name, length);
     memset(node, 0, sizeof *node);
-    node->name = copy;
-    node->name_length = length;
+    memcpy(node + 1, name, length);
+    node->name = (const char *)(node + 1);
+    node->name_length = (uint32_t)length;
     node->id = tree->next_id++;
     tree->count++;
     attach(tree, parent, node);
@@ -190,7 +190,7 @@ void rt_tree_walk(rt_tree *tree, void (*visit)(void *context, rt_node *node, con
     rt_text_free(&w.path);
 }
 
-static size_t count_leaves(rt_node *node, unsigned flags) {
+static uint32_t count_leaves(rt_node *node, unsigned flags) {
     node->leaves = node->flags & flags ? 1 : 0;
     for (rt_node *child = node->first_child; child; child = child->next) {
         node->leaves += count_leaves(child, flags);

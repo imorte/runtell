@@ -2,6 +2,8 @@
 #include "check.h"
 #include "clean.h"
 
+#include <time.h>
+
 static const char *const no_argv[] = {"x", NULL};
 
 static rt_event event(rt_event_type type, uint64_t proc) {
@@ -119,6 +121,19 @@ static void test_many_processes(void) {
     rt_record_free(&r);
 }
 
+/* These numbers all had the same place in the table when its hash was a fixed one. */
+static void test_chosen_numbers(void) {
+    rt_map map = {NULL, 0, 0};
+    clock_t begin = clock();
+    for (uint64_t i = 1; i <= 200000; i++) {
+        uint64_t key = (i << 44) * 0xF1DE83E19937733Du;
+        CHECK(rt_map_add(&map, key ^ key >> 32, (size_t)i) != NULL);
+    }
+    CHECK(map.count == 200000);
+    CHECK(clock() - begin < 5 * CLOCKS_PER_SEC); /* it was a minute */
+    rt_map_free(&map);
+}
+
 static void test_contents(void) {
     static const char *const argv[] = {"curl", "--token", "abc", "-o/home/me/app/x", NULL};
     rt_cleaner c;
@@ -204,6 +219,7 @@ static void test_out_of_memory(void) {
 int main(void) {
     test_numbers();
     test_many_processes();
+    test_chosen_numbers();
     test_contents();
     test_own_files();
     test_out_of_memory();

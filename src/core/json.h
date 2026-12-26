@@ -32,8 +32,11 @@ typedef struct rt_json_value {
 } rt_json_value;
 
 #define RT_JSON_MAX_FIELDS 32
+#define RT_JSON_SHORT 16 /* length of a short string with its final zero */
 
+/* Zero it before the first line, and use the same one for all lines of a record. */
 typedef struct rt_json_object {
+    const char *short_strings[64]; /* the same few keys and names are in every line */
     size_t count;
     struct {
         const char *key;

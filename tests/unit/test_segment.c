@@ -313,6 +313,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     dir = argv[1];
+    discard("1.ev"); /* a run that waited for ever has left it */
     test_all_types();
     test_full();
     test_damage();

@@ -14,14 +14,8 @@ typedef struct rt_string_set {
     size_t capacity;
 } rt_string_set;
 
-static size_t hash_string(const char *s) {
-    uint64_t h = 14695981039346656037u;
-    for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211u;
-    return (size_t)(h ^ h >> 29);
-}
-
 static const char **find_string(const char **slots, size_t capacity, const char *s) {
-    size_t i = hash_string(s) & (capacity - 1);
+    size_t i = (size_t)rt_hash(0, s, strlen(s)) & (capacity - 1);
     while (slots[i] && strcmp(slots[i], s) != 0) i = (i + 1) & (capacity - 1);
     return &slots[i];
 }
