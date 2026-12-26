@@ -43,6 +43,13 @@ jobs:
         run: |
           python=$(command -v python3 || command -v python)
           "$python" .github/test.py build -C RelWithDebInfo --output-on-failure --parallel 4
+      - name: Install and run as in the README
+        shell: bash
+        run: |
+          cmake --install build --config RelWithDebInfo --prefix "$RUNNER_TEMP/installed"
+          cd "$RUNNER_TEMP"
+          installed/bin/runtell cmake -E touch made.txt 2>&1 | tee said.txt
+          grep -q '^  wrote .*made\.txt' said.txt
       # macOS runners are scarce, so both builds share one job.
       - name: Build and test with sanitizers
         if: matrix.sanitize

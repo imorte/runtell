@@ -2,13 +2,17 @@
 
 ## Build and test
 
-You need CMake 3.20 or newer and a C11 compiler.
+You need CMake 3.20 or newer and a C11 compiler. The [README](README.md#build-and-install) says how
+to get them on each system.
 
 ```sh
 cmake -B build -DRUNTELL_WERROR=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+On Windows, add `--config RelWithDebInfo` to the second command and `-C RelWithDebInfo` to the
+third.
 
 Before sending a change, run the tests with sanitizers too (not available with MSVC):
 

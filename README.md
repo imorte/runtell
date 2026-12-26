@@ -187,29 +187,87 @@ opened for reading and writing, as databases do, is listed under "Opened for wri
 Runtell is not a sandbox and does not protect you from malware: it forbids nothing, and
 a program that wants to hide can.
 
-## Install
+## Build and install
 
-There are no packages yet. You need CMake 3.20 or newer and a C compiler, on Windows
-Visual Studio 2022 or newer.
+There are no packages yet, so you build Runtell yourself. It needs CMake 3.20 or newer and a C
+compiler, and no other libraries.
+
+### macOS
+
+macOS 11 or newer, Apple Silicon or Intel. The first two commands install the compiler, Git and
+CMake, skip what you have:
+
+```sh
+xcode-select --install
+brew install cmake
+
+git clone https://github.com/imorte/runtell.git
+cd runtell
+cmake -B build
+cmake --build build
+cmake --install build --prefix ~/.local
+~/.local/bin/runtell --help
+```
+
+### Linux
+
+x64 or arm64. Install the compiler, Git and CMake first:
+
+| Distribution | Command |
+| --- | --- |
+| Debian, Ubuntu | `sudo apt install git cmake build-essential` |
+| Fedora | `sudo dnf install git cmake gcc make` |
+| Alpine | `sudo apk add git cmake build-base linux-headers` |
 
 ```sh
 git clone https://github.com/imorte/runtell.git
 cd runtell
 cmake -B build
-cmake --build build --config Release
-cmake --install build --config Release --prefix ~/.local
+cmake --build build
+cmake --install build --prefix ~/.local
 ~/.local/bin/runtell --help
 ```
 
-To run it as `runtell`, `~/.local/bin` must be in your `PATH`. If it is not, add this line
-to `~/.zshrc` or `~/.bashrc` and open a new terminal:
+### Windows
+
+x64. Install [Git](https://git-scm.com/downloads/win) and
+[Visual Studio](https://visualstudio.microsoft.com/downloads/) 2022 or newer with the workload
+"Desktop development with C++", which includes CMake. The Build Tools for Visual Studio with the
+same workload are enough. Then open "Developer PowerShell for VS" from the Start menu:
+
+```powershell
+git clone https://github.com/imorte/runtell.git
+cd runtell
+cmake -B build
+cmake --build build --config Release
+cmake --install build --config Release --prefix "$HOME\runtell"
+& "$HOME\runtell\bin\runtell.exe" --help
+```
+
+The first command of CMake should print "Building for: Visual Studio". With another generator, such
+as Ninja, Runtell cannot see what 32-bit programs do.
+
+### Run it as `runtell`
+
+The directory with the program must be in your `PATH`. On macOS and Linux, add this line to
+`~/.zshrc` or `~/.bashrc`:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-To try it without installing, use `build/bin/runtell`. The program needs the files in
-`lib/runtell` next to its `bin` directory, so do not copy it on its own.
+On Windows, run this once:
+
+```powershell
+$path = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", "$path;$HOME\runtell\bin", "User")
+```
+
+Then open a new terminal.
+
+To try Runtell without installing it, use `build/bin/runtell`. The program needs the files in
+`lib/runtell` next to its `bin` directory, so do not copy it on its own. To remove it, delete
+`bin/runtell` and `lib/runtell` where you have installed it.
 
 ## More
 
