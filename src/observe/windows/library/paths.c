@@ -233,6 +233,26 @@ static bool name_of_handle(rt_paths *p, HANDLE file) {
     return rt_path_append(p, name->Buffer, name->Length / sizeof(wchar_t));
 }
 
+/*
+ * Another thread can be waiting for a change in this directory through the same handle. As
+ * long as it does, whoever asks the handle for its name waits too. But the directory can be
+ * opened a second time, and nobody else uses that handle.
+ */
+static bool name_of_directory(rt_paths *p, HANDLE directory) {
+    UNICODE_STRING same = {0, 0, NULL};
+    OBJECT_ATTRIBUTES attributes;
+    IO_STATUS_BLOCK io;
+    HANDLE again;
+    InitializeObjectAttributes(&attributes, &same, 0, directory, NULL);
+    if (!NT_SUCCESS(rt_nt.open_file(&again, FILE_READ_ATTRIBUTES, &attributes, &io,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0))) {
+        return false;
+    }
+    bool ok = name_of_handle(p, again);
+    rt_nt.close(again);
+    return ok;
+}
+
 bool rt_path_append(rt_paths *p, const wchar_t *name, size_t count) {
     bool separate =
         p->length > 0 && count > 0 && p->wide[p->length - 1] != L'\\' && name[0] != L':';
@@ -251,7 +271,17 @@ bool rt_path_of_handle(rt_paths *p, HANDLE file) {
 bool rt_path_of_name(rt_paths *p, const OBJECT_ATTRIBUTES *name) {
     p->length = 0;
     p->redirected = false;
-    if (!name || (name->RootDirectory && !name_of_handle(p, name->RootDirectory))) return false;
+    if (!name) return false;
+    if (name->RootDirectory) {
+        /*
+         * No name at all means the same file again, or the other end of a pipe, which must
+         * not be opened a second time. With a backslash in front it is something of the
+         * console.
+         */
+        const UNICODE_STRING *relative = name->ObjectName;
+        if (!relative || !relative->Length || relative->Buffer[0] == L'\\') return false;
+        if (!name_of_directory(p, name->RootDirectory)) return false;
+    }
     if (name->ObjectName && !rt_path_append(p, name->ObjectName->Buffer,
                                             name->ObjectName->Length / sizeof(wchar_t))) {
         return false;

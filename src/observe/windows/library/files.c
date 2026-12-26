@@ -191,8 +191,11 @@ static void opened(const OBJECT_ATTRIBUTES *name, const opening *o) {
     rt_paths *p = rt_paths_take();
     if (!p) return;
     __try {
-        bool by_id = (o->options & FILE_OPEN_BY_FILE_ID) != 0; /* then the name is a number */
-        bool known = by_id ? ok && rt_path_of_handle(p, o->file) : rt_path_of_name(p, name);
+        /* The name can be a number, or missing: then it is the same file as RootDirectory. */
+        bool nameless = o->options & FILE_OPEN_BY_FILE_ID ||
+                        (name && name->RootDirectory &&
+                         (!name->ObjectName || !name->ObjectName->Length));
+        bool known = nameless ? ok && rt_path_of_handle(p, o->file) : rt_path_of_name(p, name);
         if (known && ok && p->redirected) known = rt_path_of_handle(p, o->file);
         if (known) {
             bool directory = (o->options & FILE_DIRECTORY_FILE) != 0;

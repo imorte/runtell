@@ -7,8 +7,7 @@ target_sources(observe PRIVATE ${PROJECT_SOURCE_DIR}/src/cli/runtell.manifest)
 
 set(tests
   arguments control crash damaged disk files killed leave libraries lookup names processes real
-  relative services shell signed split
-  threads)
+  relative services shell signed split threads watching)
 
 # The program that is observed, for this architecture and for the other one.
 set(PROBE_DIR ${CMAKE_CURRENT_BINARY_DIR}/bin)

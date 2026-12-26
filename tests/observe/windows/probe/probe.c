@@ -151,7 +151,57 @@ static int relative(void) {
     NTSTATUS status = open(&file, GENERIC_READ | SYNCHRONIZE, &attributes, &io, FILE_SHARE_READ,
                            FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE);
     printf("%08lx\n", (unsigned long)status);
+    name.Buffer = (wchar_t *)L"six.txt";
+    printf("%08lx\n", (unsigned long)open(&file, GENERIC_READ | SYNCHRONIZE, &attributes, &io,
+                                          FILE_SHARE_READ, FILE_SYNCHRONOUS_IO_NONALERT));
     return status >= 0 ? 0 : 1;
+}
+
+/* One thread waits for a change in a directory, another one uses the same handle. */
+static HANDLE watched;
+
+static unsigned __stdcall watch(void *unused) {
+    static DWORD buffer[1000];
+    DWORD n;
+    (void)unused;
+    ReadDirectoryChangesW(watched, buffer, sizeof buffer, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME, &n,
+                          NULL, NULL);
+    return 0;
+}
+
+static unsigned __stdcall open_in_watched(void *result) {
+    typedef NTSTATUS(NTAPI * open_function)(HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *,
+                                            IO_STATUS_BLOCK *, ULONG, ULONG);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    open_function open = ntdll ? (open_function)(void *)GetProcAddress(ntdll, "NtOpenFile") : NULL;
+    static const wchar_t *const names[] = {L"one.txt", L"six.txt"};
+    NTSTATUS *status = result;
+    for (int i = 0; open && i < 2; i++) {
+        OBJECT_ATTRIBUTES attributes;
+        IO_STATUS_BLOCK io;
+        UNICODE_STRING name;
+        HANDLE file;
+        RtlInitUnicodeString(&name, names[i]);
+        InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, watched, NULL);
+        status[i] = open(&file, GENERIC_READ | SYNCHRONIZE, &attributes, &io, FILE_SHARE_READ,
+                         FILE_SYNCHRONOUS_IO_NONALERT);
+    }
+    return 0;
+}
+
+static int watching(void) {
+    static NTSTATUS status[2];
+    watched = open_file(L"list", FILE_LIST_DIRECTORY, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    HANDLE waiting = (HANDLE)_beginthreadex(NULL, 0, watch, NULL, 0, NULL);
+    Sleep(300); /* there is no way to see that it waits */
+    HANDLE opening = (HANDLE)_beginthreadex(NULL, 0, open_in_watched, status, 0, NULL);
+    DWORD opened = WaitForSingleObject(opening, 5000);
+    printf("%s %08lx %08lx\n", opened == WAIT_OBJECT_0 ? "opened" : "hangs",
+           (unsigned long)status[0], (unsigned long)status[1]);
+    printf("%s\n", WaitForSingleObject(waiting, 0) == WAIT_TIMEOUT ? "still waiting" : "too early");
+    create(L"list\\change.txt", "x");
+    WaitForSingleObject(opening, 5000);
+    return 0;
 }
 
 /* ---- processes ---- */
@@ -494,6 +544,7 @@ int wmain(int argc, wchar_t **argv) {
     if (wcscmp(action, L"libraries") == 0) return libraries();
     if (wcscmp(action, L"names") == 0) return names();
     if (wcscmp(action, L"relative") == 0) return relative();
+    if (wcscmp(action, L"watching") == 0) return watching();
     if (wcscmp(action, L"spawn") == 0) return spawn();
     if (wcscmp(action, L"spawn-all") == 0) return spawn_all(argv[0]);
     if (wcscmp(action, L"spawn-token") == 0) return spawn_token(argv[0]);

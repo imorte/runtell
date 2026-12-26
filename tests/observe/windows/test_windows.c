@@ -513,7 +513,36 @@ static void test_relative(void) {
     outcome o = RUN(probe64, L"relative");
     int before = failures;
     CHECK(o.tool_code == 0 && o.record.code == 0);
-    check_files(&o, "probe ok list\nread ok list\\one.txt\n");
+    check_files(&o, "probe ok list\nread ok list\\one.txt\nread missing list\\six.txt\n");
+    if (failures != before) dump(&o, 100);
+    release(&o);
+}
+
+/* Runs an action of the probe without Runtell and with it. The output must be the same. */
+static outcome compare_action(const wchar_t *action) {
+    static wchar_t line[1000];
+    prepare_files();
+    swprintf(line, 1000, L"\"%ls\" %ls", probe64, action);
+    DWORD code = run_line(line, L"plain.txt", NULL, NULL);
+    char *plain = load(join(base, L"plain.txt"));
+    prepare_files();
+    outcome o = RUN(probe64, action);
+    CHECK(o.tool_code == 0 && o.record.code == code && o.left == 0);
+    if (strcmp(o.output, plain) != 0) {
+        printf("%ls\n--- without Runtell\n%s--- with it\n%s---\n", action, plain, o.output);
+        failures++;
+    }
+    free(plain);
+    return o;
+}
+
+/* Asking the directory for its name would wait for as long as the other thread does. */
+static void test_watching(void) {
+    int before = failures;
+    outcome o = compare_action(L"watching");
+    CHECK(strncmp(o.output, "opened 00000000 c0000034\r\nstill waiting\r\n", 41) == 0);
+    check_files(&o, "read ok list\\one.txt\nread missing list\\six.txt\n"
+                    "write ok list\\change.txt\n");
     if (failures != before) dump(&o, 100);
     release(&o);
 }
@@ -1470,6 +1499,7 @@ int wmain(int argc, wchar_t **argv) {
         {L"signed", test_signed},
         {L"split", test_split},
         {L"threads", test_threads},
+        {L"watching", test_watching},
         {L"wow64", test_wow64},
     };
     if (argc != 6) {
