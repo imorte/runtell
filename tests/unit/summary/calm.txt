@@ -1,0 +1,11 @@
+runtell: npm run version
+exit code 0 after 10 ms, 2 processes
+Changed
+  nothing
+Configuration read
+  ./package.json
+Programs started
+  node /opt/npm run version  (via env)
+    date
+Left out (--all shows everything)
+  1 system file, 2 harmless programs not watched

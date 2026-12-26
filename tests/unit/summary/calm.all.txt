@@ -1,0 +1,16 @@
+runtell: npm run version
+recorded 2026-12-25T09:00:00Z on macos arm64 with Runtell 0.1.1
+exit code 0 after 10 ms, 2 processes
+Changed
+  nothing
+Configuration read
+  ./package.json
+Programs started
+  env node /opt/npm run version  [/usr/bin/env]  then  node /opt/npm run version  [/opt/node/bin/node]
+    date  [/bin/date]
+Other files read
+  ~/.CFUserTextEncoding
+Not seen
+  The system does not allow watching:
+    /usr/bin/env: its files
+    /bin/date: its files, programs it started

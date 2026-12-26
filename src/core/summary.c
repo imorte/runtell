@@ -5,9 +5,11 @@
 #include "display.h"
 #include "map.h"
 #include "programs.h"
+#include "secrets.h"
 #include "text.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Files that are shown as one list. */
@@ -44,7 +46,7 @@ static const size_t list_lines[LIST_COUNT] = {
 #define MISSING_LINES 10 /* for LIST_MISSING if the command has failed: here is why */
 #define PROGRAM_LINES 9
 #define RENAME_LINES 4
-#define GAP_LINES 4
+#define GAP_COLUMNS 100
 
 typedef struct summary {
     const rt_record *record;
@@ -56,7 +58,7 @@ typedef struct summary {
     rt_map known_names; /* hashes of file names, with FOUND and WANTED_HERE */
     rt_text renamed;
     size_t renames;
-    unsigned lost; /* everything the gaps say is missing */
+    bool blind;    /* something could be missing in the lists */
     bool failed;   /* the command, as far as we know */
 
     /* What was counted instead of shown. */
@@ -68,6 +70,7 @@ typedef struct summary {
     size_t asked;
     size_t listed;
     size_t checked;
+    size_t harmless; /* programs that could not be watched, but do nothing with files */
 } summary;
 
 /* ---- Sorting files into lists ---- */
@@ -351,8 +354,7 @@ static void show_changes(summary *s) {
         rt_text_putc(&s->out, '\n');
     }
     if (nothing) {
-        bool blind = !s->record->complete || s->record->skipped ||
-                     (s->lost & (RT_LOST_FILES | RT_LOST_CHILDREN));
+        bool blind = s->blind || !s->record->complete || s->record->skipped;
         rt_text_put(&s->out, blind                        ? "  nothing that could be seen\n"
                              : is_empty(s, LIST_OPENED) ? "  nothing\n"
                                                         : "  nothing for certain\n");
@@ -399,6 +401,9 @@ static void show_failures(summary *s) {
 
 /* ---- What could not be seen ---- */
 
+/* What this version shows. That something else is missing would only be confusing. */
+#define LOST_SHOWN ((unsigned)(RT_LOST_FILES | RT_LOST_CHILDREN))
+
 /* Followed by the programs concerned. */
 static const char *const gap_reasons[] = {
     [RT_GAP_PROTECTED] = "The system does not allow watching",
@@ -411,81 +416,187 @@ static const char *const gap_reasons[] = {
     [RT_GAP_RUNNING] = "Still running, so what it does from now on is unknown",
 };
 
-static void show_lost(rt_text *out, unsigned lost) {
-    static const struct {
-        rt_lost bit;
-        const char *name;
-    } names[] = {{RT_LOST_FILES, "files"},
-                 {RT_LOST_NET, "network"},
-                 {RT_LOST_ENV, "environment variables"},
-                 {RT_LOST_CHILDREN, "programs it started"}};
-    const char *before = ": ";
-    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
-        if (!(lost & names[i].bit)) continue;
-        rt_text_put(out, before);
-        rt_text_put(out, names[i].name);
-        before = ", ";
-    }
-}
-
+/* Programs with gaps: in `flags` of a node is what was lost, in `state` how often. */
 typedef struct gap_list {
-    summary *summary;
-    size_t shown;
-    size_t more;
-    unsigned more_lost;
+    rt_tree tree;
+    rt_node **sorted; /* most frequent first */
+    size_t count;
 } gap_list;
 
-static void show_gap(void *context, rt_node *node, const char *path) {
-    gap_list *list = context;
-    rt_text *out = &list->summary->out;
-    if (!node->flags) return;
-    if (list->shown == GAP_LINES && !list->summary->options->all) {
-        list->more++;
-        list->more_lost |= node->flags;
-        return;
-    }
-    list->shown++;
-    rt_text_put(out, "    ");
-    rt_show_path(out, path, false);
-    if (node->state > 1) rt_text_format(out, " (x%u)", node->state);
-    show_lost(out, node->flags);
-    rt_text_putc(out, '\n');
+static void add_gap(gap_list *list, const char *name, unsigned lost) {
+    rt_node *node = rt_tree_add(&list->tree, name);
+    if (!node) return;
+    list->count += !node->flags;
+    node->flags |= lost;
+    node->state++;
 }
 
-/* The programs with this gap: `flags` is what was lost, `state` how often. */
-static void show_gaps_of(summary *s, rt_gap_reason reason) {
-    rt_tree programs;
-    gap_list list = {s, 0, 0, 0};
-    rt_tree_init(&programs);
+static void collect_gap(void *context, rt_node *node, const char *path) {
+    gap_list *list = context;
+    (void)path;
+    if (node->flags) list->sorted[list->count++] = node;
+}
+
+static int by_state(const void *a, const void *b) {
+    const rt_node *x = *(rt_node *const *)a, *y = *(rt_node *const *)b;
+    if (x->state != y->state) return x->state > y->state ? -1 : 1;
+    return x->id < y->id ? -1 : x->id > y->id;
+}
+
+static bool sort_gaps(summary *s, gap_list *list) {
+    if (list->count) list->sorted = calloc(list->count, sizeof *list->sorted);
+    if (list->tree.failed || (list->count && !list->sorted)) {
+        s->out.failed = true;
+        return false;
+    }
+    list->count = 0;
+    rt_tree_walk(&list->tree, collect_gap, list);
+    if (list->count) qsort(list->sorted, list->count, sizeof *list->sorted, by_state);
+    return list->count > 0;
+}
+
+static void free_gaps(gap_list *list) {
+    rt_tree_free(&list->tree);
+    free(list->sorted);
+}
+
+static const char *name_of_gap(const summary *s, const rt_event *e) {
+    const char *what = e->u.gap.what;
+    if (!what) what = rt_programs_path(&s->programs, e->proc);
+    return what ? what : "an unknown program";
+}
+
+/*
+ * Whether something could be missing in the lists. Programs such as `date` do nothing that
+ * would be in them, and `env` only starts another program.
+ */
+static bool hides_something(const summary *s, const rt_event *e) {
+    static const char *const harmless[] = {
+        "arch",   "basename", "clear",   "date",  "dirname", "echo",    "expr",     "false",
+        "getconf", "groups",  "hostname", "id",   "locale",  "logname", "printenv", "printf",
+        "pwd",    "seq",      "sleep",   "sw_vers", "sysctl", "tput",   "true",     "tty",
+        "uname",  "uptime",   "vm_stat", "whoami", "yes",
+    };
+    const char *path = name_of_gap(s, e);
+    if (rt_classify(path) != RT_CLASS_SYSTEM) return true;
+    const char *name = rt_base_name(path);
+    if (strcmp(name, "env") == 0) return (e->u.gap.lost & RT_LOST_CHILDREN) != 0;
+    for (size_t i = 0; i < sizeof harmless / sizeof *harmless; i++) {
+        if (strcmp(name, harmless[i]) == 0) return false;
+    }
+    return true;
+}
+
+static void show_gap_name(summary *s, const rt_node *node) {
+    rt_text name = {0};
+    rt_tree_path(node, &name);
+    rt_show_path(&s->out, rt_text_string(&name), false);
+    if (name.failed) s->out.failed = true;
+    rt_text_free(&name);
+}
+
+/* A warning at the top, without which the lists below look complete. */
+static void show_warning(summary *s) {
+    gap_list list;
+    rt_text masked = {0};
+    memset(&list, 0, sizeof list);
+    rt_tree_init(&list.tree);
+    for (size_t i = 0; i < s->record->count; i++) {
+        const rt_event *e = &s->record->events[i];
+        if (e->type != RT_EVENT_GAP || !(e->u.gap.lost & LOST_SHOWN)) continue;
+        bool running = e->u.gap.reason == RT_GAP_RUNNING;
+        if (!running && !hides_something(s, e)) {
+            s->harmless++;
+            continue;
+        }
+        s->blind = true;
+        if (running) continue; /* until the command ended it was seen like all others */
+        /* The whole path, because without what is before it `user:x` looks harmless. */
+        rt_text_clear(&masked);
+        rt_mask_string(name_of_gap(s, e), &masked);
+        add_gap(&list, rt_base_name(rt_text_string(&masked)), e->u.gap.lost);
+    }
+    if (masked.failed) s->out.failed = true;
+    rt_text_free(&masked);
+    if (sort_gaps(s, &list)) {
+        size_t shown = list.count > 4 ? 3 : list.count;
+        rt_text_put(&s->out, "Incomplete: Runtell could not see everything that ");
+        for (size_t i = 0; i < shown; i++) {
+            rt_text_put(&s->out, i == 0 ? "" : i + 1 == list.count ? " and " : ", ");
+            show_gap_name(s, list.sorted[i]);
+        }
+        if (shown < list.count) {
+            rt_text_put(&s->out, " and ");
+            rt_show_count(&s->out, list.count - shown, "more program", NULL);
+        }
+        rt_text_put(&s->out, " did\n");
+    }
+    free_gaps(&list);
+}
+
+static const char *name_of_lost(unsigned lost) {
+    return lost == RT_LOST_FILES      ? "its files"
+           : lost == RT_LOST_CHILDREN ? "programs it started"
+                                      : "its files, programs it started";
+}
+
+/* What is missing is only worth telling if it is not everything. */
+static void show_gap(summary *s, const rt_node *node) {
+    rt_text *out = &s->out;
+    show_gap_name(s, node);
+    if (s->options->all) {
+        if (node->state > 1) rt_text_format(out, " (x%u)", node->state);
+        rt_text_format(out, ": %s", name_of_lost(node->flags));
+    } else if (node->flags != LOST_SHOWN) {
+        rt_text_put(out, " (");
+        if (node->state > 1) rt_text_format(out, "x%u, ", node->state);
+        rt_text_format(out, "%s)", name_of_lost(node->flags));
+    } else if (node->state > 1) {
+        rt_text_format(out, " (x%u)", node->state);
+    }
+}
+
+static void show_gaps_of(summary *s, rt_gap_reason reason, bool *first) {
+    gap_list list;
+    memset(&list, 0, sizeof list);
+    rt_tree_init(&list.tree);
     for (size_t i = 0; i < s->record->count; i++) {
         const rt_event *e = &s->record->events[i];
         if (e->type != RT_EVENT_GAP || e->u.gap.reason != reason) continue;
-        const char *what = e->u.gap.what;
-        if (!what) what = rt_programs_path(&s->programs, e->proc);
-        rt_node *node = rt_tree_add(&programs, what ? what : "(unknown program)");
-        if (!node) break;
-        node->flags |= e->u.gap.lost;
-        node->state++;
+        if (!(e->u.gap.lost & LOST_SHOWN)) continue;
+        if (s->options->all || reason == RT_GAP_RUNNING || hides_something(s, e)) {
+            add_gap(&list, name_of_gap(s, e), e->u.gap.lost & LOST_SHOWN);
+        }
     }
-    if (programs.top.first_child) {
-        rt_text_format(&s->out, "  %s:\n", gap_reasons[reason]);
-        rt_tree_walk(&programs, show_gap, &list);
-    }
-    if (list.more) {
-        rt_text_put(&s->out, "    and ");
-        rt_show_count(&s->out, list.more, "more program", NULL);
-        show_lost(&s->out, list.more_lost);
+    if (sort_gaps(s, &list)) {
+        if (*first) heading(s, "Not seen");
+        *first = false;
+        size_t start = s->out.length;
+        rt_text_format(&s->out, "  %s:", gap_reasons[reason]);
+        for (size_t i = 0; i < list.count; i++) {
+            if (s->options->all) {
+                rt_text_put(&s->out, "\n    ");
+            } else if (i && s->out.length - start > GAP_COLUMNS) {
+                rt_text_put(&s->out, " and ");
+                rt_show_count(&s->out, list.count - i, "more program", NULL);
+                break;
+            } else {
+                rt_text_put(&s->out, i ? ", " : " ");
+            }
+            show_gap(s, list.sorted[i]);
+        }
         rt_text_putc(&s->out, '\n');
     }
-    if (programs.failed) s->out.failed = true;
-    rt_tree_free(&programs);
+    free_gaps(&list);
 }
 
 static void show_gaps(summary *s) {
-    if (!s->lost && !s->programs.unseen) return;
-    heading(s, "Not seen");
-    for (int i = RT_GAP_PROTECTED; i <= RT_GAP_RUNNING; i++) show_gaps_of(s, (rt_gap_reason)i);
+    bool first = true;
+    for (int i = RT_GAP_PROTECTED; i <= RT_GAP_RUNNING; i++) {
+        show_gaps_of(s, (rt_gap_reason)i, &first);
+    }
     if (s->programs.unseen) {
+        if (first) heading(s, "Not seen");
         rt_text_put(&s->out, "  How ");
         rt_show_count(&s->out, s->programs.unseen, "process", "processes");
         rt_text_put(&s->out, " started\n");
@@ -510,7 +621,7 @@ static void show_rest(summary *s) {
     }
     if (!s->options->all &&
         (s->system_files || s->cache_read || s->cache_written || s->not_found || s->listed ||
-         s->checked)) {
+         s->checked || s->harmless)) {
         heading(s, "Left out (--all shows everything)");
         add_rest(s, &first, s->system_files, "system file", NULL);
         add_rest(s, &first, s->cache_written, "cache file changed", "cache files changed");
@@ -519,6 +630,8 @@ static void show_rest(summary *s) {
                  "places where nothing was found");
         add_rest(s, &first, s->listed, "directory listed", "directories listed");
         add_rest(s, &first, s->checked, "file only checked", "files only checked");
+        add_rest(s, &first, s->harmless, "harmless program not watched",
+                 "harmless programs not watched");
         rt_text_putc(&s->out, '\n');
     }
     if (net + env) {
@@ -540,9 +653,6 @@ static bool has_failed(const summary *s) {
 
 static void compose(summary *s) {
     s->failed = has_failed(s);
-    for (size_t i = 0; i < s->record->count; i++) {
-        if (s->record->events[i].type == RT_EVENT_GAP) s->lost |= s->record->events[i].u.gap.lost;
-    }
     rt_tree_walk(&s->activity.used, remember_name, s);
     rt_tree_walk(&s->activity.changes, sort_change, s);
     rt_tree_walk(&s->activity.used, sort_used, s);
@@ -550,6 +660,7 @@ static void compose(summary *s) {
     for (int i = 0; i < LIST_COUNT; i++) s->out.failed |= s->lists[i].failed;
 
     show_title(s);
+    show_warning(s);
     show_changes(s);
     show_section(s, "Opened for writing, maybe changed", LIST_OPENED);
     show_section(s, "Configuration read", LIST_CONFIG);

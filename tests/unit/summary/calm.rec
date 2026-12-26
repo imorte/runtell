@@ -1,0 +1,12 @@
+{"type":"header","format":1,"tool":"0.1.1","os":"macos","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["npm","run","version"]}
+{"type":"process","proc":1,"t":1000,"parent":0,"path":"/usr/bin/env","argv":["env","node","/opt/npm","run","version"]}
+{"type":"gap","proc":1,"t":2000,"reason":"protected","lost":["files","net","env"],"what":"/usr/bin/env"}
+{"type":"process","proc":1,"t":3000,"parent":0,"path":"/opt/node/bin/node","argv":["node","/opt/npm","run","version"]}
+{"type":"gap","proc":1,"t":4000,"reason":"env-bulk","lost":["env"]}
+{"type":"file","proc":1,"t":5000,"op":"read","result":"ok","path":"$PROJECT/package.json"}
+{"type":"file","proc":1,"t":6000,"op":"read","result":"ok","path":"~/.CFUserTextEncoding"}
+{"type":"process","proc":2,"t":7000,"parent":1,"path":"/bin/date","argv":["date"]}
+{"type":"gap","proc":2,"t":8000,"reason":"protected","lost":["files","net","env","children"],"what":"/bin/date"}
+{"type":"exit","proc":2,"t":9000,"code":0}
+{"type":"exit","proc":1,"t":10000,"code":0}
+{"type":"end","events":10,"code":0}

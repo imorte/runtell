@@ -1,5 +1,6 @@
 runtell: make
 exit code 2 after 2 ms, 601 processes
+Incomplete: Runtell could not see everything that tool0, tool1, tool2 and 47 more programs did
 Changed
   wrote    ./build/ (300 files directly in it)
   wrote    ./build/0/x.o
@@ -30,11 +31,6 @@ Not allowed
 Other files read
   ./src/ (300 files)
 Not seen
-  Statically linked, so library calls are invisible:
-    /opt/tool0 (x6): files
-    /opt/tool1 (x6): files
-    /opt/tool2 (x6): files
-    /opt/tool3 (x6): files
-    and 46 more programs: files
+  Statically linked, so library calls are invisible: /opt/tool0 (x6, its files), /opt/tool1 (x6, its files) and 48 more programs
 Left out (--all shows everything)
   40 system files

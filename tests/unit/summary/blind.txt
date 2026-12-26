@@ -1,0 +1,20 @@
+runtell: ./deploy.sh
+exit code 0 after 28 ms, 8 processes
+Incomplete: Runtell could not see everything that cp, mkdir, node and 2 more programs did
+Changed
+  wrote    ./out/stamp
+Programs started
+  bash ./deploy.sh
+    uname
+    mkdir out
+    cp a out
+    cp b out
+    node x.js  (via env)
+    touch x
+    make
+Not seen
+  The system does not allow watching: /bin/cp (x2), /bin/mkdir, /usr/bin/touch, /usr/bin/make
+  Events were lost on the way from: /opt/node/bin/node (programs it started)
+  Still running, so what it does from now on is unknown: /opt/node/bin/node
+Left out (--all shows everything)
+  2 harmless programs not watched
