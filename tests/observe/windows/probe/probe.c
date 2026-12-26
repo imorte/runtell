@@ -567,6 +567,39 @@ static int kill_after(int ms) {
     return finish(TRUE, &info);
 }
 
+/*
+ * The same, but its parent, which is Runtell, does not run in the meantime. So it hears that
+ * the program has started when the program has already ended.
+ */
+static int spawner_overtakes(wchar_t *self, const wchar_t *threads, const wchar_t *ms) {
+    typedef NTSTATUS(NTAPI * process_function)(HANDLE);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (!ntdll) return 1;
+    process_function suspend = (process_function)(void *)GetProcAddress(ntdll, "NtSuspendProcess");
+    process_function resume = (process_function)(void *)GetProcAddress(ntdll, "NtResumeProcess");
+    ULONG_PTR about[6]; /* PROCESS_BASIC_INFORMATION; the last one is the parent */
+    STARTUPINFOW startup = {sizeof startup};
+    PROCESS_INFORMATION info;
+    wchar_t line[1000];
+    if (!suspend || !resume ||
+        NtQueryInformationProcess(GetCurrentProcess(), ProcessBasicInformation, about,
+                                  sizeof about, NULL) < 0) {
+        return 1;
+    }
+    HANDLE parent = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, (DWORD)about[5]);
+    swprintf(line, 1000, L"\"%ls\" spawner %ls %ls terminate \"%ls\"", self, threads, ms,
+             spawner_child);
+    if (!parent || suspend(parent) < 0) return 1;
+    BOOL ok = CreateProcessW(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &info);
+    if (ok) {
+        WaitForSingleObject(info.hProcess, 20000);
+        CloseHandle(info.hProcess);
+        CloseHandle(info.hThread);
+    }
+    resume(parent);
+    return ok ? 0 : 1;
+}
+
 /* Leaves a process behind, as something that starts a daemon does. */
 static int leave(wchar_t *self, const wchar_t *rounds) {
     STARTUPINFOW startup = {sizeof startup};
@@ -699,6 +732,10 @@ int wmain(int argc, wchar_t **argv) {
     if (wcscmp(action, L"spawner") == 0 && argc > 5) {
         spawner_child = argv[5];
         return spawner(_wtoi(argv[2]), _wtoi(argv[3]), argv[4], argc > 6);
+    }
+    if (wcscmp(action, L"spawner-overtakes") == 0 && argc > 4) {
+        spawner_child = argv[4];
+        return spawner_overtakes(argv[0], argv[2], argv[3]);
     }
     if (wcscmp(action, L"kill-after") == 0 && argc > 3) return kill_after(_wtoi(argv[2]));
     if (wcscmp(action, L"spawn-elevated") == 0) return spawn_elevated(argv[0]);

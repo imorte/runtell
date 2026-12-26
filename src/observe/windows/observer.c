@@ -407,6 +407,17 @@ static void let_go(HANDLE all, DWORD pid) {
     }
 }
 
+/* When the process was created, or 0 if it has ended. */
+static uint64_t running_since(HANDLE process) {
+    FILETIME created, ended, kernel, user;
+    DWORD code;
+    if (!GetExitCodeProcess(process, &code) || code != STILL_ACTIVE ||
+        !GetProcessTimes(process, &created, &ended, &kernel, &user)) {
+        return 0;
+    }
+    return (uint64_t)created.dwHighDateTime << 32 | created.dwLowDateTime;
+}
+
 /*
  * Our library creates processes suspended. If `parent` was ended before it could let go of
  * one, that would never run, and would keep open everything it has inherited, such as a pipe
@@ -417,13 +428,18 @@ static void adopt_orphans(run *r, DWORD parent) {
     PROCESSENTRY32W child;
     HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS | TH32CS_SNAPTHREAD, 0);
     if (all == INVALID_HANDLE_VALUE) return;
+    /* Another process can have the same id by now, and that still takes care of its own. */
+    HANDLE next = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parent);
+    const uint64_t next_since = next ? running_since(next) : 0;
+    if (next) CloseHandle(next);
     child.dwSize = sizeof child;
     for (BOOL more = Process32FirstW(all, &child); more; more = Process32NextW(all, &child)) {
         DWORD pid = child.th32ProcessID;
         if (child.th32ParentProcessID != parent) continue;
         HANDLE process = OpenProcess(PROCESS_ALL_ACCESS, FALSE, pid);
         if (!process) continue;
-        if (has_never_run(process) && !has_segment(r, RT_SEGMENT_HELD, pid)) {
+        if (has_never_run(process) && !has_segment(r, RT_SEGMENT_HELD, pid) &&
+            (!next_since || running_since(process) < next_since)) {
             if (!has_segment(r, RT_SEGMENT_FIRST, pid)) {
                 rt_child_adopt(process, pid, parent, false, &r->payload, r->inject);
             }
@@ -435,7 +451,6 @@ static void adopt_orphans(run *r, DWORD parent) {
     CloseHandle(all);
 }
 
-/* Must be called before another process can get this id. */
 static void clean_up_after(run *r, DWORD pid) {
     if (shrink_segments(r, pid)) adopt_orphans(r, pid);
 }
@@ -450,11 +465,14 @@ static void on_job_message(run *r, DWORD message, DWORD pid) {
     } else if (message == JOB_OBJECT_MSG_EXIT_PROCESS ||
                message == JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS) {
         size_t i = find_process(&r->running, pid);
-        if (i == r->running.count) return;
-        WaitForSingleObject(r->running.items[i].handle, 1000); /* it is about to end */
-        report_exit(&r->running.items[i], time);
+        /* If we were slow, it had ended before we could open it, but may have left something. */
+        bool known = i < r->running.count;
+        if (known) {
+            WaitForSingleObject(r->running.items[i].handle, 1000); /* it is about to end */
+            report_exit(&r->running.items[i], time);
+        }
         clean_up_after(r, pid);
-        remove_process(&r->running, i);
+        if (known) remove_process(&r->running, i);
     }
 }
 

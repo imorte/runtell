@@ -855,6 +855,14 @@ static void test_orphans(void) {
         CHECK(forgotten == 0);
     }
 
+    /* Runtell can be so slow that it hears of the program only when that has ended. */
+    for (int round = 0; round < 5; round++) {
+        outcome o = RUN(probe64, L"spawner-overtakes", L"4", L"60", child);
+        CHECK(o.tool_code == 0 && o.record.code == 0);
+        CHECK(left_behind(name, &o) == 0);
+        release(&o);
+    }
+
     /* A process that the program itself wants to be suspended stays so. */
     for (int round = 0; round < 5; round++) {
         outcome o = RUN(probe64, L"spawner", L"4", L"60", L"terminate", child, L"held");
