@@ -26,7 +26,7 @@ static bool same_char(const rt_paths *paths, char a, char b) {
     return to_lower(a) == to_lower(b) || (is_separator(paths, a) && is_separator(paths, b));
 }
 
-/* Compares with a prefix that is written with `/` and in lower case. */
+/* On Windows upper and lower case are the same, and so are `/` and `\\`. */
 static bool has_prefix(const rt_paths *paths, const char *s, const char *prefix) {
     for (; *prefix; s++, prefix++) {
         if (!same_char(paths, *s, *prefix)) return false;
@@ -120,69 +120,160 @@ void rt_paths_add(rt_paths *paths, rt_place place, const char *directory) {
     paths->count++;
 }
 
-/* Ends a path inside an argument: `--dir=/a:/b`, `"/a"`, `(/a)`. */
-static bool ends_path(char c) {
+/* ---- Paths inside arguments ---- */
+
+/* Stands before or after a path in an argument: `--dir=/a:/b`, `"/a"`, `(/a)`. */
+static bool is_around_path(char c) {
     return c == '\0' || strchr(" \t\r\n\"'`:;,=()<>|&", c) != NULL;
 }
 
+/* The name of a directory goes on: `/home/me2`, `/home/me.old`. */
+static bool goes_on(const char *s) {
+    unsigned char c = (unsigned char)*s;
+    if (c == '.') return !is_around_path(s[1]); /* the end of a sentence */
+    return is_letter(*s) || (c >= '0' && c <= '9') || c >= 0x80 || (c && strchr("_-+@~%", c));
+}
+
+/* More than this in a row is not a way to write one separator. */
+#define MAX_SLASHES 8
+
+/* Skips `/`, `\` on Windows, and also `\/` and `\\` as in JSON. Returns NULL if there is none. */
+static const char *skip_separator(const rt_paths *paths, const char *s) {
+    const char *p = s;
+    while (p - s < MAX_SLASHES && (*p == '/' || *p == '\\')) p++;
+    if (p == s || (paths->style != RT_PATHS_WINDOWS && p[-1] != '/')) return NULL;
+    return p;
+}
+
+/*
+ * `C:/` can also be `/c/` (Git Bash), `/mnt/c/` (WSL) or `/cygdrive/c/`. Returns what is
+ * behind the letter, or NULL.
+ */
+static const char *skip_drive(const rt_paths *paths, const char *s, char letter) {
+    static const char *const places[] = {"mnt/", "cygdrive/"};
+    if (is_letter(*s)) return same_char(paths, *s, letter) && s[1] == ':' ? s + 2 : NULL;
+    if (!is_separator(paths, *s)) return NULL;
+    s++;
+    for (size_t i = 0; i < sizeof places / sizeof *places; i++) {
+        if (has_prefix(paths, s, places[i])) s += strlen(places[i]);
+    }
+    return same_char(paths, *s, letter) && is_separator(paths, s[1]) ? s + 1 : NULL;
+}
+
+/* Returns the end of the directory `root` if it is what `s` starts with, or NULL. */
+static const char *skip_root(const rt_paths *paths, const char *s, const char *root) {
+    if (root[0] != '/' && root[1] == ':') {
+        s = skip_drive(paths, s, root[0]);
+        root += 2;
+    }
+    for (; s && *root; root++) {
+        if (*root == '/' && root[1] == '/') continue; /* //server/share */
+        if (*root == '/') s = skip_separator(paths, s);
+        else if (*s && same_char(paths, *s, *root)) s++;
+        else return NULL;
+    }
+    return s && !goes_on(s) ? s : NULL;
+}
+
 /* The longest root at the start of `s`, or -1. */
-static int find_root(const rt_paths *paths, const char *s, bool in_argument) {
+static int find_root(const rt_paths *paths, const char *s, const char **end) {
     int best = -1;
     for (size_t i = 0; i < paths->count; i++) {
-        size_t n = 0;
         size_t length = paths->roots[i].length;
-        while (n < length && s[n] && same_char(paths, s[n], paths->roots[i].path[n])) n++;
-        if (n < length) continue;
-        if (s[n] && !is_separator(paths, s[n]) && !(in_argument && ends_path(s[n]))) continue;
+        if (best >= 0 && (length < paths->roots[best].length ||
+                          (length == paths->roots[best].length &&
+                           paths->roots[i].place >= paths->roots[best].place))) {
+            continue;
+        }
+        const char *after = skip_root(paths, s, paths->roots[i].path);
+        if (!after) continue;
+        *end = after;
+        best = (int)i;
+    }
+    return best;
+}
+
+/* Is `at` behind the letters of an option, as in `-I/usr`, `-isystem/usr` or `/IC:\x`? */
+static bool is_behind_option(const char *argument, const char *at) {
+    const char *p = at;
+    while (p > argument && at - p < 16 && is_letter(p[-1])) p--;
+    if (p == at || p == argument) return false;
+    if (p[-1] != '-' && !(p[-1] == '/' && is_letter(*at))) return false;
+    p--;
+    return p == argument || is_around_path(p[-1]);
+}
+
+/* Is `at` behind `://`, where a URL has no host? */
+static bool is_behind_scheme(const char *argument, const char *at) {
+    const char *p = at;
+    int slashes = 0;
+    while (p > argument && at - p < MAX_SLASHES && (p[-1] == '/' || p[-1] == '\\')) {
+        if (*--p == '/') slashes++;
+    }
+    return slashes == 2 && p > argument && p[-1] == ':';
+}
+
+/* Can a path start at `at`? In `-I/usr` it can, in the middle of `/mnt/usr` it cannot. */
+static bool starts_path(const rt_paths *paths, const char *argument, const char *at) {
+    bool drive = is_letter(at[0]) && at[1] == ':' && paths->style == RT_PATHS_WINDOWS;
+    if (*at != '/' && *at != '\\' && !drive) return false;
+    if (at == argument) return true;
+    if (at[-1] == ':' && at[0] == '/' && at[1] == '/') return false; /* file:///usr: the last one */
+    if (is_around_path(at[-1]) || strchr("[{#!@", at[-1])) return true;
+    if (drive && !is_letter(at[-1]) && !(at[-1] >= '0' && at[-1] <= '9')) return true;
+    if (at - argument > 1 && at[-2] == '\\' && strchr("nrt", at[-1])) return true; /* "a\n/b" */
+    return is_behind_option(argument, at) || is_behind_scheme(argument, at);
+}
+
+void rt_paths_clean_argument(const rt_paths *paths, const char *argument, rt_text *out) {
+    const char *p = argument;
+    const char *plain = p; /* start of what stays as it is */
+    while (*p) {
+        const char *end = NULL;
+        int root = -1;
+        if (starts_path(paths, argument, p)) {
+            root = find_root(paths, p + private_prefix(paths, p), &end);
+        }
+        if (root < 0) {
+            p++;
+            continue;
+        }
+        rt_text_add(out, plain, (size_t)(p - plain));
+        rt_text_put(out, place_names[paths->roots[root].place]);
+        for (p = end; paths->style == RT_PATHS_WINDOWS && !is_around_path(*p);) {
+            bool separator = is_separator(paths, *p);
+            rt_text_putc(out, separator ? '/' : *p++);
+            if (separator) p = skip_separator(paths, p);
+        }
+        plain = p;
+    }
+    rt_text_add(out, plain, (size_t)(p - plain));
+}
+
+/* ---- Whole paths ---- */
+
+void rt_paths_clean(const rt_paths *paths, const char *path, rt_text *out) {
+    rt_text whole = {0};
+    int best = -1;
+    normalize(paths, path, &whole);
+    const char *p = rt_text_string(&whole);
+    for (size_t i = 0; i < paths->count; i++) {
+        size_t length = paths->roots[i].length;
+        if (!has_prefix(paths, p, paths->roots[i].path) || (p[length] && p[length] != '/')) continue;
         if (best < 0 || length > paths->roots[best].length ||
             (length == paths->roots[best].length &&
              paths->roots[i].place < paths->roots[best].place)) {
             best = (int)i;
         }
     }
-    return best;
-}
-
-void rt_paths_clean(const rt_paths *paths, const char *path, rt_text *out) {
-    rt_text whole = {0};
-    normalize(paths, path, &whole);
-    const char *p = rt_text_string(&whole);
-    int root = find_root(paths, p, false);
-    if (root >= 0) {
-        rt_text_put(out, place_names[paths->roots[root].place]);
-        p += paths->roots[root].length;
+    if (best >= 0) {
+        rt_text_put(out, place_names[paths->roots[best].place]);
+        p += paths->roots[best].length;
     }
-    rt_text_put(out, p);
+    /* Programs try arguments as file names: /work/file:/home/me/x */
+    rt_paths_clean_argument(paths, p, out);
     if (whole.failed) out->failed = true;
     rt_text_free(&whole);
-}
-
-/* Can a path start at `at`? `-I/usr` counts, the middle of `/mnt/usr` does not. */
-static bool starts_path(const char *argument, const char *at) {
-    size_t before = (size_t)(at - argument);
-    if (before == 0) return true;
-    if (before == 2 && argument[0] == '-' && is_letter(argument[1])) return true;
-    return strchr(" \t\r\n\"'`:;,=()<>|&@", at[-1]) != NULL;
-}
-
-void rt_paths_clean_argument(const rt_paths *paths, const char *argument, rt_text *out) {
-    const char *p = argument;
-    while (*p) {
-        const char *start = p;
-        int root = -1;
-        if (starts_path(argument, p)) {
-            start += private_prefix(paths, p);
-            root = find_root(paths, start, true);
-        }
-        if (root < 0) {
-            rt_text_putc(out, *p++);
-            continue;
-        }
-        rt_text_put(out, place_names[paths->roots[root].place]);
-        p = start + paths->roots[root].length;
-        for (; !ends_path(*p); p++) rt_text_putc(out, is_separator(paths, *p) ? '/' : *p);
-    }
-    if (p == argument) rt_text_put(out, "");
 }
 
 void rt_paths_free(rt_paths *paths) {

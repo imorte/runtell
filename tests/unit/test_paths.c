@@ -56,6 +56,18 @@ static void test_linux(void) {
     ARGUMENT("@/tmp/x,/tmp/y", "@$TMP/x,$TMP/y");
     ARGUMENT("/mnt/home/me/x", "/mnt/home/me/x");
     ARGUMENT("/home/me2", "/home/me2");
+    ARGUMENT("cc -I/home/me/inc -isystem/home/me/sys -Wl,-L/home/me",
+             "cc -I~/inc -isystem~/sys -Wl,-L~");
+    ARGUMENT("file:///home/me/x [/home/me/y] {/home/me}", "file://~/x [~/y] {~}");
+    ARGUMENT("{\"a\":\"b\\n/home/me/x\\n\",\"c\":\"\\/home\\/me\\/y\"}",
+             "{\"a\":\"b\\n~/x\\n\",\"c\":\"~\\/y\"}");
+    ARGUMENT("I live in /home/me.", "I live in ~.");
+    ARGUMENT("/home//me/x //home/me $/home/me#a", "~/x ~ $/home/me#a");
+    ARGUMENT("/home/me-old /home/me.old /home/me_2 /home/me\xc3\xa9 x-I/home/me/x a/home/me/x",
+             "/home/me-old /home/me.old /home/me_2 /home/me\xc3\xa9 x-I/home/me/x a/home/me/x");
+    ARGUMENT("${PREFIX}/home/me/x https://example.org/home/me/x",
+             "${PREFIX}/home/me/x https://example.org/home/me/x");
+    PATH("/srv/app/file:/home/me/x", "$PROJECT/file:~/x");
     ARGUMENT("a//b/../c", "a//b/../c");
     ARGUMENT("", "");
     rt_paths_free(&p);
@@ -119,6 +131,16 @@ static void test_windows(void) {
     ARGUMENT("/out:C:\\Users\\Me\\a\\b.exe", "/out:~/a/b.exe");
     ARGUMENT("\"D:\\a\\app\\x\" \\d", "\"$PROJECT/x\" \\d");
     ARGUMENT("^\\d+$", "^\\d+$");
+    rt_paths_add(&p, RT_PLACE_HOME, "\\\\server\\home\\me");
+    ARGUMENT("x=\\\\server\\home\\me\\y \\\\server\\home\\me2", "x=~/y \\\\server\\home\\me2");
+    ARGUMENT("{\"a\":\"C:\\\\Users\\\\Me\\\\b c\",\"d\":\"x\\nC:/Users/Me\"}",
+             "{\"a\":\"~/b c\",\"d\":\"x\\n~\"}");
+    ARGUMENT("/c/Users/me/x /mnt/c/Users/Me -I/c/Users/Me/y /cygdrive/c/users/me",
+             "~/x ~ -I~/y ~");
+    ARGUMENT("file:///C:/Users/Me/x \\\\?\\C:\\Users\\Me\\x /IC:\\Users\\Me\\y",
+             "file:///~/x \\\\?\\~/x /I~/y");
+    ARGUMENT("C:\\Users\\Me2 C:\\\\Users\\\\Meg /d/Users/Me /x/c/Users/Me",
+             "C:\\Users\\Me2 C:\\\\Users\\\\Meg /d/Users/Me /x/c/Users/Me");
     rt_paths_free(&p);
 }
 
