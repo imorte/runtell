@@ -72,4 +72,14 @@ char *tree(const outcome *o);
 void check_tree(const outcome *o, const char *expected);
 size_t count_file(const outcome *o, rt_file_op op, rt_result result, const char *path);
 
+/* ---- Tests in files of their own ---- */
+
+void test_addresses(void);
+void test_network(void);
+void test_network32(void);
+void test_programs(void);
+void test_variables(void);
+void test_scripts(void);
+void test_secret(void);
+
 #endif

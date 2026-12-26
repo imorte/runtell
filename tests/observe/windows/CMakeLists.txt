@@ -6,9 +6,9 @@ endif()
 target_sources(observe PRIVATE ${PROJECT_SOURCE_DIR}/src/cli/runtell.manifest)
 
 set(tests
-  arguments changes control crash damaged deleted directory disk existed files killed leave
-  libraries lookup names orphans processes real relative services shell signed split threads typed
-  unfinished waiting watching)
+  addresses arguments changes control crash damaged deleted directory disk existed files killed
+  leave libraries lookup names network orphans processes programs real relative scripts secret
+  services shell signed split threads typed unfinished variables waiting watching)
 
 # The program that is observed, for this architecture and for the other one.
 set(PROBE_DIR ${CMAKE_CURRENT_BINARY_DIR}/bin)
@@ -31,15 +31,20 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
       -DRUNTELL_WERROR=${RUNTELL_WERROR}
     BUILD_ALWAYS ON
     INSTALL_COMMAND "")
-  list(APPEND tests library policies restricted wow64)
+  list(APPEND tests library network32 policies restricted wow64)
 endif()
 
 add_executable(test_windows
   run.c
+  test_network.c
+  test_variables.c
   test_windows.c
+  ${PROJECT_SOURCE_DIR}/src/observe/windows/library/addresses.c
   ${PROJECT_SOURCE_DIR}/src/observe/windows/shared/text.c)
-target_include_directories(test_windows PRIVATE ${PROJECT_SOURCE_DIR}/src/observe/windows/shared)
-target_link_libraries(test_windows PRIVATE runtell_core advapi32 ntdll shell32)
+target_include_directories(test_windows PRIVATE
+  ${PROJECT_SOURCE_DIR}/src/observe/windows/library
+  ${PROJECT_SOURCE_DIR}/src/observe/windows/shared)
+target_link_libraries(test_windows PRIVATE runtell_core advapi32 ntdll shell32 ws2_32)
 add_dependencies(test_windows observe runtell)
 foreach(target IN ITEMS probe32 probe64 probe_other)
   if(TARGET ${target})

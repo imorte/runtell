@@ -261,6 +261,16 @@ static int spawn(void) {
                   &info);
 }
 
+/* The file is given apart from the command line. */
+static int spawn_file(const wchar_t *file) {
+    STARTUPINFOW startup = {sizeof startup};
+    PROCESS_INFORMATION info;
+    wchar_t line[] = L"anything a b";
+    fflush(stdout);
+    return finish(CreateProcessW(file, line, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &info),
+                  &info);
+}
+
 /* Each way of starting a program must be seen, exactly once. */
 static int spawn_all(wchar_t *self) {
     STARTUPINFOW startup = {sizeof startup};
@@ -763,6 +773,7 @@ int wmain(int argc, wchar_t **argv) {
     if (wcscmp(action, L"replace") == 0) return replace();
     if (wcscmp(action, L"raw") == 0) return raw();
     if (wcscmp(action, L"spawn") == 0) return spawn();
+    if (wcscmp(action, L"spawn-file") == 0 && argc > 2) return spawn_file(argv[2]);
     if (wcscmp(action, L"spawn-all") == 0) return spawn_all(argv[0]);
     if (wcscmp(action, L"spawn-token") == 0) return spawn_token(argv[0]);
     if (wcscmp(action, L"spawn-limited") == 0) return spawn_limited(argv[0]);

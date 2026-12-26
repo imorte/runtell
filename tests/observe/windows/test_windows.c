@@ -1571,6 +1571,7 @@ int wmain(int argc, wchar_t **argv) {
         const wchar_t *name;
         void (*run)(void);
     } tests[] = {
+        {L"addresses", test_addresses},
         {L"arguments", test_arguments},
         {L"changes", test_changes},
         {L"control", test_control},
@@ -1587,12 +1588,17 @@ int wmain(int argc, wchar_t **argv) {
         {L"library", test_library},
         {L"lookup", test_lookup},
         {L"names", test_names},
+        {L"network", test_network},
+        {L"network32", test_network32},
         {L"orphans", test_orphans},
         {L"policies", test_policies},
         {L"processes", test_processes},
+        {L"programs", test_programs},
         {L"real", test_real},
         {L"relative", test_relative},
         {L"restricted", test_restricted},
+        {L"scripts", test_scripts},
+        {L"secret", test_secret},
         {L"services", test_services},
         {L"shell", test_shell},
         {L"signed", test_signed},
@@ -1600,6 +1606,7 @@ int wmain(int argc, wchar_t **argv) {
         {L"threads", test_threads},
         {L"typed", test_typed},
         {L"unfinished", test_unfinished},
+        {L"variables", test_variables},
         {L"waiting", test_waiting},
         {L"watching", test_watching},
         {L"wow64", test_wow64},
