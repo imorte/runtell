@@ -10,6 +10,11 @@ at the system calls listed in `calls.c` and lets all others run at full speed. A
 stop a tracer, attached with `ptrace`, reads the arguments and the result and reports
 an event. Static programs and direct system calls are seen like all others.
 
+Two things are no system calls: looking up the name of a host and looking up a variable. For
+them there is a small library, `runtell-observe.so`, which is loaded into dynamic programs.
+It stands in front of `getenv`, `getaddrinfo` and a few others, and reports to the tracer
+with a `prctl` that means nothing to the system.
+
 There are four processes:
 
 ```
@@ -29,7 +34,11 @@ program has ended, even if Runtell is killed.
 | `calls.c` | The list of system calls and the filter |
 | `signals.c` | Decides which signals to pass on to the command |
 | `tracer.c` | Handles stops, processes, threads and signals |
-| `follow.c` | Turns calls into events |
+| `follow.c` | Turns calls into events: files and programs |
+| `net.c`, `sockets.c` | The same for the network; what can be found out about a socket |
+| `stack.c` | What a program is started with, and how the library is added to that |
+| `library.c` | Decides which programs get the library |
+| `library/`, `reports.c` | The library itself; what it reports |
 | `remote.c` | Reads memory and `/proc` of observed processes |
 | `tasks.c`, `queue.c` | Known processes and threads; events on their way to Runtell |
 
@@ -54,6 +63,45 @@ program has ended, even if Runtell is killed.
 - A thread can be killed in the middle of a call. What the call has done is still reported.
 - `argv` is cut after 1 MiB.
 
+The network:
+
+- The first datagram to an address counts as `connect`. It is reported once for each process,
+  address and result.
+- The outcome of a connection that takes a while is reported when the program asks for it with
+  `getsockopt` or a second `connect`. If it never asks, but the connection is there when the
+  thread or the process ends, it has worked. Runtell never asks for the error itself: the system
+  tells it only once.
+- The name of a socket without a file is `@name`. NULs at its end are left out, others are shown
+  as `@`.
+- Netlink, and other sockets that only talk to the system, are not reported.
+- Sockets that `getaddrinfo` and the like use inside are part of the lookup.
+
+Variables:
+
+- The names come from the stack of the new program, before it runs. The tracer passes on nothing
+  else, except for the values that `rt_env_value_is_harmless` allows.
+- A lookup is reported once for each program, name and answer, and not more than about a
+  thousand of them.
+
+## The library
+
+It must fit every program and not be noticed.
+
+- **How it gets there.** When a program starts, the tracer adds an entry for `LD_PRELOAD` to its
+  environment, after the libraries of the user if there are any. The library takes the entry
+  away again before the program itself runs, so neither the program nor its children see it.
+  `/proc/<pid>/environ` always shows what the program was started with.
+- **Who does not get it.** Static programs and those of 32 bits; programs with special rights;
+  those built with a shared AddressSanitizer, which insists on being the first library; those
+  whose loader prints what it does, because `LD_DEBUG` or the like is set; and all that could
+  fail to load it and then complain: another user who cannot read the file, a root directory
+  without it, a file system without the right to run programs, a profile of AppArmor or SELinux,
+  Landlock. The same goes for a directory with a space, a colon or a dollar sign in its path.
+- **What it needs.** Nothing: no C library, no lock, no memory but its own. The same file works
+  with glibc and musl.
+- **Programs that restrict themselves** with seccomp could be ended for a call that they do not
+  expect. The tracer sees the filter coming and tells the library to be quiet.
+
 ## Processes that outlive the command
 
 Runtell waits up to 0.2 seconds for them. Then it reports a `running` gap for each one
@@ -64,13 +112,24 @@ and returns. They keep running, with the tracer in the background.
 | Reason | When |
 | --- | --- |
 | `trace` | `ptrace` or seccomp is not available; io_uring is used to open files; the program wanted to trace another one; it lets another program decide about its calls (seccomp user notification) |
-| `arch` | A 32-bit program. Its files are not seen, the programs it starts are |
+| `arch` | A 32-bit program. Its files and its network are not seen, the programs it starts are |
 | `protected` | A program with special rights, see below, or one whose memory may not be read |
 | `running` | The process outlived the command |
 | `dropped` | Memory ran out; a path is longer than the system can tell (4096 bytes); a program with its own root or mounts used a file that is not the same one for us; a thread was killed and we cannot know what became of its last call; or a file was changed whose name is no longer known |
 
-If Runtell itself was started under seccomp user notification, as some containers are, the
-calls that are decided there are missing without a gap.
+## Limits
+
+These are missing without a gap:
+
+- Host names in programs without the library, see above, and in those that ask a name server
+  themselves, as Go programs do. Their connection to the name server is reported. So are the
+  sockets that a static program uses inside `getaddrinfo`.
+- Lookups of variables in the same programs, in those with a `getenv` of their own, such as
+  bash, and in those that go through all variables.
+- The outcome of a connection if the program closes it without having asked.
+- An address that is given to io_uring together with data.
+- If Runtell itself was started under seccomp user notification, as some containers are, the
+  calls that are decided there.
 
 ## What is different for the command
 
@@ -82,6 +141,9 @@ calls that are decided there are missing without a gap.
   AddressSanitizer get "Operation not permitted" when they try.
 - **Visible traces.** `/proc/self/status` shows a tracer, a seccomp filter and, unless
   Runtell runs as root with all rights, `NoNewPrivs: 1`.
+- **Datagrams.** Every `sendmsg`, and every `sendto` with an address, stops the program for a few
+  microseconds. A program that sends a lot gets slower.
+- **The library** is in `/proc/<pid>/maps`.
 - **Signals.** The same ones arrive. But one that the program ignores can interrupt a
   waiting `epoll_wait` or `poll` with `EINTR`, as under `strace`.
 - If the tracer itself is killed, file access in the observed programs fails with

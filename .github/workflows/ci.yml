@@ -30,6 +30,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # For the tests with another C library than the one of the system.
+      - name: Install musl
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
       - name: Configure
         run: cmake -B build -DRUNTELL_WERROR=ON ${{ matrix.flags }}
       - name: Build
@@ -51,7 +55,7 @@ jobs:
         run: |
           chmod o+x ~ # some of them become another user, who must reach the programs
           sudo python3 .github/test.py build --output-on-failure \
-            -R '^linux-(own-root|own-view|other-user|unreadable|privileges|every-call)$'
+            -R '^linux-(own-root|own-view|other-user|unreadable|privileges|every-call|env-private|env-mounts)$'
       # Only here, because this processor has all the calls.
       - name: Check that a test notices every missing call
         if: matrix.name == 'Linux x64'
