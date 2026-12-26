@@ -14,7 +14,6 @@ Looked for, but not found
   ./.env.local
 Other files read
   ./test.js
-Left out (--all shows everything)
-  1 system file
+Left out (--all shows everything): 1 system file
 In the record, but this version cannot show it
   1 network event, 3 environment lookups

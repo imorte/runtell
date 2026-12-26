@@ -1,11 +1,11 @@
 runtell: ./update.sh "my file"
 exit code 0 after 59 ms, 1 process
 Changed
-  wrote    ./README
+  changed  ./README
+  changed  ./package.json
   wrote    ./app.conf
   wrote    ./dist/app.js
   wrote    ./node_modules/pkg/index.js
-  wrote    ./package.json
   wrote    ./reused
   wrote    ./v2/bin/tool
   wrote    ./x.toml
@@ -17,9 +17,9 @@ Changed
   deleted  ./one
   renamed  ./app.conf -> ./app.conf.old
   renamed  ./old.yaml -> ./old.bak
+  and 1 file in caches
   wrote and deleted again: 2 temporary files
 Configuration read
   ./old.yaml
   ./package.json
-Left out (--all shows everything)
-  2 system files, 1 cache file changed, 1 cache file read, 1 directory listed, 2 files only checked
+Left out (--all shows everything): 2 system files, 1 cache file read, 1 directory listed, 2 files only checked

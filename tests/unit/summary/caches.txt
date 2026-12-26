@@ -1,0 +1,4 @@
+runtell: rm -rf ~/.cache/x
+exit code 0 after 8 ms, 1 process
+Changed
+  nothing, except 3 files in caches

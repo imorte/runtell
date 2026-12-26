@@ -2,8 +2,7 @@
 
 #include <string.h>
 
-/* In `flags` of a node in `changes`: something was here before the run. */
-#define EXISTED 1u
+#define EXISTED RT_CHANGE_EXISTED
 
 static void mark(rt_activity *a, const char *path, unsigned flags) {
     rt_node *node = rt_tree_add(&a->used, path);
@@ -47,6 +46,8 @@ static void on_create(rt_activity *a, const char *path, rt_change change, rt_exi
     const rt_node *used = rt_tree_find(&a->used, path);
     unsigned before = used ? used->flags : 0; /* what is known from before this event */
     if (!node || node->state == RT_CHANGE_RENAMED) return; /* still the renamed file */
+    /* Nobody writes to a directory: its rights or times were set. */
+    if (node->state == RT_CHANGE_MADE && change != RT_CHANGE_MADE) return;
     bool known = node->state != RT_CHANGE_NONE || before & RT_USED_WRITTEN;
     if (existed == RT_EXISTED_UNKNOWN && before & RT_USED_OK) existed = RT_EXISTED_YES;
     if (node->state == RT_CHANGE_DELETED || (!known && existed == RT_EXISTED_YES)) {
@@ -80,8 +81,9 @@ static void on_delete(rt_activity *a, const char *path) {
     case RT_CHANGE_WRITTEN:
     case RT_CHANGE_MADE:
         node->state = node->flags & EXISTED ? RT_CHANGE_DELETED : RT_CHANGE_NONE;
-        if (state != RT_CHANGE_MADE && node->state == RT_CHANGE_NONE) {
-            mark(a, path, RT_USED_TEMPORARY);
+        if (node->state == RT_CHANGE_NONE) {
+            mark(a, path, state == RT_CHANGE_MADE ? RT_USED_TEMPORARY_DIRECTORY
+                                                  : RT_USED_TEMPORARY);
         }
         break;
     case RT_CHANGE_NONE:
@@ -104,6 +106,7 @@ static void on_rename(rt_activity *a, const char *path, const char *to, rt_exist
     unsigned replaced = target->state == RT_CHANGE_DELETED ? EXISTED : target->flags & EXISTED;
     const rt_node *used = rt_tree_find(&a->used, to);
     bool known = target->state != RT_CHANGE_NONE || (used && used->flags & RT_USED_WRITTEN);
+    if (existed == RT_EXISTED_UNKNOWN && used && used->flags & RT_USED_OK) existed = RT_EXISTED_YES;
     if (!known && existed == RT_EXISTED_YES) replaced = EXISTED;
     if (from->state == RT_CHANGE_NONE && is_in_new_directory(from)) from->state = RT_CHANGE_WRITTEN;
     /* Usually a new file under a temporary name, as mkstemp makes it. */

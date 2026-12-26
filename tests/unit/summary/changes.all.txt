@@ -2,12 +2,12 @@ runtell: ./update.sh "my file"
 recorded 2026-12-25T09:00:00Z on linux x86_64 with Runtell 0.1.0
 exit code 0 after 59 ms, 1 process
 Changed
+  changed  ./README
+  changed  ./package.json
   wrote    ./dist/app.js
   wrote    ./node_modules/pkg/index.js
   wrote    ./app.conf
-  wrote    ./README
   wrote    ./x.toml
-  wrote    ./package.json
   wrote    ./reused
   wrote    ./v2/bin/tool
   wrote    ~/.cache/tool/1

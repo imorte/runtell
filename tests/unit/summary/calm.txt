@@ -7,5 +7,4 @@ Configuration read
 Programs started
   node /opt/npm run version  (via env)
     date
-Left out (--all shows everything)
-  1 system file, 2 harmless programs not watched
+Left out (--all shows everything): 1 system file, 2 harmless programs not watched

@@ -1,0 +1,11 @@
+runtell: rm -rf ~/.cache/x
+recorded 2026-12-25T09:00:00Z on linux arm64 with Runtell 0.1.1
+exit code 0 after 8 ms, 1 process
+Changed
+  created  ~/.cache/z/
+  deleted  ~/.cache/x/
+  deleted  ~/.cache/x/y/
+  deleted  ~/.cache/x/y/a
+  deleted  ~/.cache/x/b
+Programs started
+  rm -rf ~/.cache/x  [/usr/bin/rm]

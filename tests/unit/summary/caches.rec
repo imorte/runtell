@@ -1,0 +1,10 @@
+{"type":"header","format":1,"tool":"0.1.1","os":"linux","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["rm","-rf","~/.cache/x"]}
+{"type":"process","proc":1,"t":1000,"parent":0,"path":"/usr/bin/rm","argv":["rm","-rf","~/.cache/x"]}
+{"type":"file","proc":1,"t":2000,"op":"delete","result":"ok","path":"~/.cache/x/y/a"}
+{"type":"file","proc":1,"t":3000,"op":"delete","result":"ok","path":"~/.cache/x/y"}
+{"type":"file","proc":1,"t":4000,"op":"delete","result":"ok","path":"~/.cache/x/b"}
+{"type":"file","proc":1,"t":5000,"op":"delete","result":"ok","path":"~/.cache/x"}
+{"type":"file","proc":1,"t":6000,"op":"mkdir","result":"ok","path":"~/.cache/z"}
+{"type":"file","proc":1,"t":7000,"op":"write","result":"ok","path":"/dev/null","existed":true}
+{"type":"exit","proc":1,"t":8000,"code":0}
+{"type":"end","events":8,"code":0}

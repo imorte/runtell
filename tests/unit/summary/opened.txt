@@ -14,5 +14,4 @@ Opened for writing, maybe changed
   ./x.db
 Other files read
   ./moved.db
-Left out (--all shows everything)
-  1 cache file read
+Left out (--all shows everything): 1 cache file maybe changed

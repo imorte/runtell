@@ -1,0 +1,10 @@
+runtell: image.sh
+recorded 2026-12-25T09:00:00Z on linux arm64 with Runtell 0.1.1
+exit code 0 after 10 ms, 1 process
+Changed
+  changed  /dev/sdb
+  changed  /proc/sys/vm/swappiness
+  wrote    /dev/shm/image
+  wrote and deleted again  /dev/shm/lock
+Programs started
+  image.sh  [/usr/bin/bash]

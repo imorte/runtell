@@ -21,5 +21,4 @@ Failed for another reason
 Other files read
   ./.git/HEAD
   ./b/data.json
-Left out (--all shows everything)
-  2 system files, 9 places where nothing was found, 3 files only checked
+Left out (--all shows everything): 2 system files, 9 places where nothing was found, 3 files only checked

@@ -1,0 +1,7 @@
+runtell: image.sh
+exit code 0 after 10 ms, 1 process
+Changed
+  changed  /dev/sdb
+  changed  /proc/sys/vm/swappiness
+  wrote    /dev/shm/image
+  wrote and deleted again: 1 temporary file

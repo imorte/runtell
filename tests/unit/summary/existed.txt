@@ -6,7 +6,7 @@ Changed
   deleted  ./b.txt
   deleted  ./notes.txt
   deleted  ./old.txt
-  renamed  ./c.txt -> ./d.txt
+  renamed  ./c.txt -> ./d.txt  (replaced the old one)
   wrote and deleted again: 3 temporary files
 Opened for writing, maybe changed
   ./kept.db

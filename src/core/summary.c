@@ -14,6 +14,7 @@
 
 /* Files that are shown as one list. */
 typedef enum list_id {
+    LIST_CHANGED,
     LIST_WRITTEN,
     LIST_OPENED,
     LIST_MADE,
@@ -36,13 +37,13 @@ typedef enum list_id {
 
 /* Lines each list may take on one screen. With 0 it is shown only with --all. */
 static const size_t list_lines[LIST_COUNT] = {
-    [LIST_WRITTEN] = 8,      [LIST_MADE] = 3,        [LIST_DELETED] = 4,
-    [LIST_OPENED] = 4,
-    [LIST_CONFIG] = 7,       [LIST_OTHER] = 5,       [LIST_MISSING] = 7,
-    [LIST_READ_DENIED] = 4,  [LIST_WRITE_DENIED] = 4, [LIST_READ_FAILED] = 3,
-    [LIST_WRITE_FAILED] = 3, [LIST_CHECK_DENIED] = 3,
-    [LIST_ASKED] = 6,
+    [LIST_CHANGED] = 5,      [LIST_WRITTEN] = 8,      [LIST_MADE] = 2,
+    [LIST_DELETED] = 4,      [LIST_OPENED] = 4,       [LIST_CONFIG] = 7,
+    [LIST_OTHER] = 5,        [LIST_MISSING] = 7,      [LIST_READ_DENIED] = 4,
+    [LIST_WRITE_DENIED] = 4, [LIST_CHECK_DENIED] = 3, [LIST_READ_FAILED] = 3,
+    [LIST_WRITE_FAILED] = 3, [LIST_ASKED] = 6,
 };
+#define CHANGE_LINES 8   /* for LIST_CHANGED and LIST_WRITTEN together */
 #define MISSING_LINES 10 /* for LIST_MISSING if the command has failed: here is why */
 #define PROGRAM_LINES 9
 #define RENAME_LINES 4
@@ -65,7 +66,8 @@ typedef struct summary {
     size_t temporary;
     size_t system_files;
     size_t cache_read;
-    size_t cache_written;
+    size_t cache_changed;
+    size_t cache_opened;
     size_t not_found;
     size_t asked;
     size_t listed;
@@ -110,10 +112,14 @@ static void sort_change(void *context, rt_node *node, const char *path) {
     bool all = s->options->all;
     if (node->state == RT_CHANGE_NONE) return;
     rt_class class = rt_classify(path);
-    if (class == RT_CLASS_DEVICE) return;
+    if (class == RT_CLASS_DEVICE && !rt_is_lasting_device(path)) return;
+    bool empty = true; /* no changes below it */
+    for (const rt_node *child = node->first_child; child; child = child->next) {
+        if (child->state != RT_CHANGE_NONE) empty = false;
+    }
     if (class == RT_CLASS_CACHE && !all) {
-        if (node->state == RT_CHANGE_OPENED) s->cache_read++;
-        else if (node->state != RT_CHANGE_MADE) s->cache_written++;
+        if (node->state == RT_CHANGE_OPENED) s->cache_opened++;
+        else if (empty) s->cache_changed++;
         return;
     }
     switch (node->state) {
@@ -121,17 +127,13 @@ static void sort_change(void *context, rt_node *node, const char *path) {
         add_to(s, LIST_OPENED, path, false);
         break;
     case RT_CHANGE_WRITTEN:
-        add_to(s, LIST_WRITTEN, path, false);
+        /* For an old file it may have been only its rights or its times. */
+        add_to(s, node->flags & RT_CHANGE_EXISTED ? LIST_CHANGED : LIST_WRITTEN, path, false);
         break;
-    case RT_CHANGE_MADE: {
+    case RT_CHANGE_MADE:
         /* The files in it say enough. */
-        bool empty = true;
-        for (const rt_node *child = node->first_child; child; child = child->next) {
-            if (child->state != RT_CHANGE_NONE) empty = false;
-        }
         if (empty || all) add_to(s, LIST_MADE, path, true);
         break;
-    }
     case RT_CHANGE_DELETED: {
         rt_node *shown = rt_tree_add(&s->lists[LIST_DELETED], path);
         /* A directory stands for its files, but is not one of them. */
@@ -145,7 +147,8 @@ static void sort_change(void *context, rt_node *node, const char *path) {
             rt_show_path(&s->renamed, node->origin, false);
             rt_text_put(&s->renamed, " -> ");
             rt_show_path(&s->renamed, path, false);
-            rt_text_putc(&s->renamed, '\n');
+            rt_text_put(&s->renamed, node->flags & RT_CHANGE_EXISTED
+                                         ? "  (replaced the old one)\n" : "\n");
         }
         break;
     }
@@ -166,6 +169,9 @@ static bool matters_when_missing(const summary *s, const rt_node *node, const ch
     const size_t *name = rt_map_find(&s->known_names, hash_name(path));
     size_t known = name ? *name : 0;
     if (rt_is_env_file(path)) return true;
+    for (const rt_node *up = node->parent; up && !s->failed; up = up->parent) {
+        if (up->flags & RT_USED_TEMPORARY_DIRECTORY) return false;
+    }
     if (node->flags & RT_USED_NOT_LOADED) return !(known & FOUND);
     bool project = strncmp(path, "$PROJECT/", 9) == 0;
     if (class == RT_CLASS_CONFIG && (project || strncmp(path, "~/.", 3) == 0)) return true;
@@ -340,10 +346,11 @@ static void show_title(summary *s) {
 }
 
 static void show_changes(summary *s) {
-    bool nothing = is_empty(s, LIST_WRITTEN) && is_empty(s, LIST_MADE) &&
-                   is_empty(s, LIST_DELETED) && s->renames == 0;
+    bool nothing = is_empty(s, LIST_CHANGED) && is_empty(s, LIST_WRITTEN) &&
+                   is_empty(s, LIST_MADE) && is_empty(s, LIST_DELETED) && s->renames == 0;
     heading(s, "Changed");
-    show_list(s, LIST_WRITTEN, "  wrote    ");
+    size_t lines = show_list(s, LIST_CHANGED, "  changed  ");
+    show_lines(s, LIST_WRITTEN, "  wrote    ", CHANGE_LINES - lines);
     show_list(s, LIST_MADE, "  created  ");
     show_list(s, LIST_DELETED, "  deleted  ");
     rt_text_put(&s->out, rt_text_string(&s->renamed));
@@ -355,10 +362,16 @@ static void show_changes(summary *s) {
     }
     if (nothing) {
         bool blind = s->blind || !s->record->complete || s->record->skipped;
-        rt_text_put(&s->out, blind                        ? "  nothing that could be seen\n"
-                             : is_empty(s, LIST_OPENED) ? "  nothing\n"
-                                                        : "  nothing for certain\n");
+        bool certain = is_empty(s, LIST_OPENED) && !s->cache_opened;
+        rt_text_put(&s->out, blind     ? "  nothing that could be seen"
+                             : certain ? "  nothing"
+                                       : "  nothing for certain");
     }
+    if (s->cache_changed) {
+        rt_text_put(&s->out, nothing ? ", except " : "  and ");
+        rt_show_count(&s->out, s->cache_changed, "file in caches", "files in caches");
+    }
+    if (nothing || s->cache_changed) rt_text_putc(&s->out, '\n');
     if (s->options->all) {
         show_list(s, LIST_TEMPORARY, "  wrote and deleted again  ");
     } else if (s->temporary) {
@@ -607,7 +620,7 @@ static void show_gaps(summary *s) {
 
 static void add_rest(summary *s, bool *first, size_t count, const char *one, const char *many) {
     if (!count) return;
-    rt_text_put(&s->out, *first ? "  " : ", ");
+    if (!*first) rt_text_put(&s->out, ", ");
     rt_show_count(&s->out, count, one, many);
     *first = false;
 }
@@ -619,12 +632,13 @@ static void show_rest(summary *s) {
         net += s->record->events[i].type == RT_EVENT_NET;
         env += s->record->events[i].type == RT_EVENT_ENV;
     }
-    if (!s->options->all &&
-        (s->system_files || s->cache_read || s->cache_written || s->not_found || s->listed ||
-         s->checked || s->harmless)) {
-        heading(s, "Left out (--all shows everything)");
+    if (!s->options->all && (s->system_files || s->cache_read || s->cache_opened ||
+                             s->not_found || s->listed || s->checked || s->harmless)) {
+        rt_text_put(&s->out, s->options->color ? "\x1b[1mLeft out\x1b[0m" : "Left out");
+        rt_text_put(&s->out, " (--all shows everything): ");
         add_rest(s, &first, s->system_files, "system file", NULL);
-        add_rest(s, &first, s->cache_written, "cache file changed", "cache files changed");
+        add_rest(s, &first, s->cache_opened, "cache file maybe changed",
+                 "cache files maybe changed");
         add_rest(s, &first, s->cache_read, "cache file read", "cache files read");
         add_rest(s, &first, s->not_found, "place where nothing was found",
                  "places where nothing was found");
@@ -637,6 +651,7 @@ static void show_rest(summary *s) {
     if (net + env) {
         heading(s, "In the record, but this version cannot show it");
         first = true;
+        rt_text_put(&s->out, "  ");
         add_rest(s, &first, net, "network event", NULL);
         add_rest(s, &first, env, "environment lookup", NULL);
         rt_text_putc(&s->out, '\n');

@@ -7,7 +7,7 @@ Changed
   deleted  ./old.txt
   deleted  ./b.txt
   deleted  ./a.txt
-  renamed  ./c.txt -> ./d.txt
+  renamed  ./c.txt -> ./d.txt  (replaced the old one)
   wrote and deleted again  ./scratch.txt
   wrote and deleted again  ./lock
   wrote and deleted again  ./twice.txt

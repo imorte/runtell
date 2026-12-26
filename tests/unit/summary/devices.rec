@@ -1,0 +1,12 @@
+{"type":"header","format":1,"tool":"0.1.1","os":"linux","arch":"arm64","started":"2026-12-25T09:00:00Z","cwd":"$PROJECT","argv":["image.sh"]}
+{"type":"process","proc":1,"t":1000,"parent":0,"path":"/usr/bin/bash","argv":["image.sh"]}
+{"type":"file","proc":1,"t":2000,"op":"write","result":"ok","path":"/dev/null","existed":true}
+{"type":"file","proc":1,"t":3000,"op":"write","result":"ok","path":"/dev/tty","existed":true}
+{"type":"file","proc":1,"t":4000,"op":"write","result":"ok","path":"/dev/shm/image","existed":false}
+{"type":"file","proc":1,"t":5000,"op":"write","result":"ok","path":"/dev/sdb","existed":true}
+{"type":"file","proc":1,"t":6000,"op":"write","result":"ok","path":"/proc/sys/vm/swappiness","existed":true}
+{"type":"file","proc":1,"t":7000,"op":"write","result":"ok","path":"/proc/self/oom_score_adj","existed":true}
+{"type":"file","proc":1,"t":8000,"op":"write","result":"ok","path":"/dev/shm/lock","existed":false}
+{"type":"file","proc":1,"t":9000,"op":"delete","result":"ok","path":"/dev/shm/lock"}
+{"type":"exit","proc":1,"t":10000,"code":0}
+{"type":"end","events":10,"code":0}

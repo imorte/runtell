@@ -1,14 +1,14 @@
 runtell: go build
 exit code 0 after 30 ms, 1 process
 Changed
+  changed  ./kept
+  changed  ./locked
   wrote    ./b
   wrote    ./closed
-  wrote    ./kept
-  wrote    ./locked
   deleted  ./a
   deleted  ./old
   deleted  ./only-deleted
-  renamed  ./temporary -> ./target
+  renamed  ./temporary -> ./target  (replaced the old one)
   wrote and deleted again: 1 temporary file
 Not allowed
   read     ./secret
@@ -17,5 +17,4 @@ Not allowed
   change   ./only-deleted
 Other files read
   ./later
-Left out (--all shows everything)
-  2 files only checked
+Left out (--all shows everything): 2 files only checked

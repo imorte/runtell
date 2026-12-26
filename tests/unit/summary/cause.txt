@@ -18,5 +18,4 @@ Looked for, but not found
   /etc/demo/app.conf
 Checked for access, but has none
   /opt/app/key
-Left out (--all shows everything)
-  1 system file, 3 places where nothing was found
+Left out (--all shows everything): 1 system file, 3 places where nothing was found

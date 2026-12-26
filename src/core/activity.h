@@ -36,8 +36,13 @@ enum {
     RT_USED_CHECK_DENIED = 1 << 13,  /* the program only asked, and the answer was no */
 
     RT_USED_READ_FAILED = 1 << 14,
-    RT_USED_WRITE_FAILED = 1 << 15
+    RT_USED_WRITE_FAILED = 1 << 15,
+
+    RT_USED_TEMPORARY_DIRECTORY = 1 << 16 /* made and deleted again */
 };
+
+/* In `flags` of a node in `changes`: something was here before the run. */
+#define RT_CHANGE_EXISTED 1u
 
 /* `state` of a node in `changes`. */
 typedef enum rt_change {
