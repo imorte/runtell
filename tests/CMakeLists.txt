@@ -17,6 +17,7 @@ add_test(NAME tree COMMAND test_tree)
 # To accept a new look of the summary, run test_summary with --update at the end.
 add_test(NAME summary COMMAND test_summary
   ${CMAKE_CURRENT_SOURCE_DIR}/fixtures ${CMAKE_CURRENT_SOURCE_DIR}/unit/summary)
+set_tests_properties(summary PROPERTIES TIMEOUT 60)
 
 add_test(NAME cli COMMAND ${CMAKE_COMMAND}
   -DRUNTELL=$<TARGET_FILE:runtell> -DVERSION=${PROJECT_VERSION}

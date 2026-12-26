@@ -51,12 +51,15 @@ static bool same_arguments(const rt_event *a, const rt_event *b) {
     return *x == *y;
 }
 
-/* A new process starts as a copy of its parent, and some observers report that. */
+/*
+ * A new process starts as a copy of its parent, and some observers report that. By then the
+ * parent can have replaced itself, but not often: looking at all it ever was takes too long.
+ */
 static bool is_copy(const rt_programs *p, const rt_process *process) {
     if (process->parent == RT_NO_PROCESS || process->first != process->last) return false;
-    const rt_process *parent = &p->list[process->parent];
     const rt_event *own = process->first->event;
-    for (const rt_program *q = parent->first; q; q = q->next) {
+    const rt_program *q = p->list[process->parent].last;
+    for (int i = 0; q && i < 8; q = q->previous, i++) {
         if (strcmp(q->event->u.process.path, own->u.process.path) != 0) continue;
         if (!own->u.process.argv || same_arguments(q->event, own)) return true;
     }
@@ -66,9 +69,10 @@ static bool is_copy(const rt_programs *p, const rt_process *process) {
 static bool add_program(rt_programs *p, rt_process *process, const rt_event *e) {
     rt_program *program = rt_arena_alloc(&p->arena, sizeof *program);
     if (!program) return false;
+    if (process->first && is_copy(p, process)) process->first = process->last = NULL;
     program->event = e;
     program->next = NULL;
-    if (process->first && is_copy(p, process)) process->first = process->last = NULL;
+    program->previous = process->last;
     if (process->last) process->last->next = program;
     else process->first = program;
     process->last = program;

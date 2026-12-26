@@ -14,6 +14,7 @@
 typedef struct rt_program {
     const rt_event *event;
     struct rt_program *next; /* what the process replaced itself with */
+    struct rt_program *previous;
 } rt_program;
 
 typedef struct rt_process {

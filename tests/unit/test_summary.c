@@ -272,6 +272,33 @@ static void test_deep(void) {
     rt_text_free(&record);
 }
 
+/*
+ * A process that became something else very often and then started very many others. Each of
+ * them was once compared with everything the first had been. At 100,000 each that takes much
+ * longer than the time limit of this test, and now a second.
+ */
+static void test_many_programs(void) {
+    enum { MANY = 100000 };
+    rt_text record = {0}, got = {0};
+    rt_text_put(&record, HEADER);
+    for (int i = 0; i < MANY; i++) {
+        rt_text_put(&record, "{\"type\":\"process\",\"proc\":1,\"t\":0,\"parent\":0,"
+                             "\"path\":\"/a\",\"argv\":[\"a\",\"b\"]}\n");
+    }
+    for (int i = 2; i < MANY; i++) {
+        for (int again = 0; again < 2; again++) {
+            rt_text_format(&record,
+                           "{\"type\":\"process\",\"proc\":%d,\"t\":1,\"parent\":1,"
+                           "\"path\":\"/a\",\"argv\":[\"a\",\"c\"]}\n",
+                           i);
+        }
+    }
+    summarize(record.data, record.length, false, &got);
+    CHECK(strstr(rt_text_string(&got), "  a c  x99998\n") != NULL);
+    rt_text_free(&got);
+    rt_text_free(&record);
+}
+
 /* Cut short, but the caller knows how the command ended. */
 static void test_known_result(void) {
     rt_record r;
@@ -323,6 +350,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof own / sizeof *own; i++) test_file(argv[2], own[i]);
     test_large();
     test_deep();
+    test_many_programs();
     test_known_result();
     test_color(argv[1]);
     return failures ? 1 : 0;
