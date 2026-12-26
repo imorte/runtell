@@ -968,7 +968,7 @@ static void test_arguments(void) {
 /* Every program reads its command line in its own way, so it has to be the one that was typed. */
 static void test_typed(void) {
     static const wchar_t *const each[] = {
-        L"find \"foo\" f.txt",
+        L"FIND \"foo\" f.txt",
         L"cmd /d /c echo \"ab\"",
         L"cmd /d /c if \"\"==\"\" echo empty",
         L"cmd /d /c \"echo \"a b\" & echo c\"",
@@ -991,9 +991,13 @@ static void test_typed(void) {
     save(L"a^b\\show.cmd", show);
     save(L"100%\\show.cmd", show);
     for (size_t i = 0; i < COUNT(each); i++) {
-        wchar_t line[2000], again[2000];
+        wchar_t line[2000], again[2000], system[MAX_PATH] = L"";
+        GetSystemDirectoryW(system, MAX_PATH);
         if (wcsncmp(each[i], L"PROBE", 5) == 0) {
             swprintf(line, 2000, L"\"%ls\"%ls", probe64, each[i] + 5);
+        } else if (wcsncmp(each[i], L"FIND", 4) == 0) {
+            /* In the PATH of Git Bash another program with this name comes first. */
+            swprintf(line, 2000, L"\"%ls\\find.exe\"%ls", system, each[i] + 4);
         } else {
             wcscpy(line, each[i]);
         }
