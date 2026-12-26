@@ -42,13 +42,13 @@ bool rt_contents_differ(const rt_comparison *c, const char *path_a, const char *
     if (same_hash) {
         /* See rt_content_fingerprint. git changes them on Windows, and nobody has to know. */
         if (!c->same_system) return false;
-        rt_text_put(out, "other line ends");
+        rt_text_put(out, "line endings differ");
         return true;
     }
     rt_text first = {0}, second = {0};
     put_size(&first, a->size);
     put_size(&second, b->size);
-    rt_text_put(out, "other contents");
+    rt_text_put(out, "content differs");
     if (strcmp(rt_text_string(&first), rt_text_string(&second)) != 0) {
         rt_text_put(out, ": ");
         rt_put_both(out, rt_text_string(&first), rt_text_string(&second));
@@ -143,7 +143,7 @@ static void show_title(rt_comparison *c) {
         rt_show_command(&c->out, NULL, r->header.argv, 80);
         rt_text_put(&c->out, "  -> ");
         if (r->complete) rt_show_exit(&c->out, r->code, r->signal);
-        else rt_text_put(&c->out, "INCOMPLETE, the record was cut short");
+        else rt_text_put(&c->out, "record truncated");
         rt_text_put(&c->out, " after ");
         rt_show_duration(&c->out, duration_of(&c->sides[side]));
         rt_text_putc(&c->out, '\n');
@@ -153,15 +153,15 @@ static void show_title(rt_comparison *c) {
 static void show_systems(rt_comparison *c) {
     const rt_header *a = &c->sides[0].record->header, *b = &c->sides[1].record->header;
     if (!c->same_system) {
-        rt_text_put(&c->out, "Different systems, ");
+        rt_text_put(&c->out, "Different systems (");
         rt_text_escape(&c->out, a->os, strlen(a->os));
         rt_text_putc(&c->out, ' ');
         rt_text_escape(&c->out, a->arch, strlen(a->arch));
-        rt_text_put(&c->out, " and ");
+        rt_text_put(&c->out, ", ");
         rt_text_escape(&c->out, b->os, strlen(b->os));
         rt_text_putc(&c->out, ' ');
         rt_text_escape(&c->out, b->arch, strlen(b->arch));
-        rt_text_put(&c->out, ": their own programs, libraries and files are not compared\n");
+        rt_text_put(&c->out, "): system programs, libraries and files are not compared\n");
     }
 }
 
@@ -186,11 +186,8 @@ static void show_gaps(rt_comparison *c) {
                 if (!shown || *shown || rt_map_find(&gaps[!side], key)) continue;
                 *shown = 1;
                 if (++count > 3) continue;
-                rt_text_put(&c->out, count > 1 ? ", " : "Careful: in ");
-                if (count == 1) {
-                    rt_text_put(&c->out, side ? "B" : "A");
-                    rt_text_put(&c->out, " Runtell could not see everything that these did: ");
-                }
+                rt_text_put(&c->out, count > 1 ? ", " : "Incomplete recording in ");
+                if (count == 1) rt_text_put(&c->out, side ? "B: " : "A: ");
                 rt_show_string(&c->out, name);
             }
             if (count > 3) rt_text_format(&c->out, " and %zu more", count - 3);
@@ -211,26 +208,24 @@ static void add_rest(rt_comparison *c, bool *first, size_t count, const char *on
 
 void rt_comparison_rest(rt_comparison *c) {
     bool first = true;
-    add_rest(c, &first, c->left_files[RT_LEFT_TOOLS], "file of tools", "files of tools");
-    add_rest(c, &first, c->left_files[RT_LEFT_CACHES], "file in caches", "files in caches");
-    add_rest(c, &first, c->left_files[RT_LEFT_LOOKED], "file only looked for in one run",
-             "files only looked for in one run");
+    add_rest(c, &first, c->left_files[RT_LEFT_TOOLS], "tool file", NULL);
+    add_rest(c, &first, c->left_files[RT_LEFT_CACHES], "cache file", NULL);
+    add_rest(c, &first, c->left_files[RT_LEFT_LOOKED], "file lookup", NULL);
     add_rest(c, &first, c->left_variables.count, "variable", NULL);
     add_rest(c, &first, c->left_network.count, "connection", NULL);
-    add_rest(c, &first, c->left_arguments.count, "argument that looks random",
-             "arguments that look random");
+    add_rest(c, &first, c->left_arguments.count, "random argument", NULL);
 }
 
 static void show_rest(rt_comparison *c) {
     static const char *const titles[RT_LEFT_COUNT] = {
-        [RT_LEFT_TOOLS] = "Files of tools and the system",
-        [RT_LEFT_CACHES] = "Files in caches",
-        [RT_LEFT_LOOKED] = "Only looked for",
+        [RT_LEFT_TOOLS] = "Tool and system files",
+        [RT_LEFT_CACHES] = "Cache files",
+        [RT_LEFT_LOOKED] = "File lookups",
     };
     if (c->options->all) {
         show_rows(c, "Other variables", &c->left_variables, RT_NO_LIMIT);
         show_rows(c, "Other connections", &c->left_network, RT_NO_LIMIT);
-        show_rows(c, "Arguments that look random", &c->left_arguments, RT_NO_LIMIT);
+        show_rows(c, "Random arguments", &c->left_arguments, RT_NO_LIMIT);
         for (int i = 0; i < RT_LEFT_COUNT; i++) {
             if (has_files(c->left[i])) heading(c, titles[i]);
             show_trees(c, c->left[i], "", RT_NO_LIMIT);
@@ -238,8 +233,8 @@ static void show_rest(rt_comparison *c) {
         return;
     }
     const size_t start = c->out.length;
-    rt_text_put(&c->out, c->options->color ? "\x1b[1mLeft out\x1b[0m" : "Left out");
-    rt_text_put(&c->out, ", because it hardly ever matters: ");
+    rt_text_put(&c->out, c->options->color ? "\x1b[1mHidden as noise\x1b[0m" : "Hidden as noise");
+    rt_text_put(&c->out, " (--all shows it): ");
     const size_t before = c->out.length;
     rt_comparison_rest(c);
     if (c->out.failed) return;
@@ -251,12 +246,10 @@ static void show_rest(rt_comparison *c) {
 static void show_missing_contents(rt_comparison *c) {
     const rt_record *a = c->sides[0].record, *b = c->sides[1].record;
     if (c->has_contents) return;
-    const bool cut = (!a->content_count && !a->complete) || (!b->content_count && !b->complete);
-    rt_text_put(&c->out, "What was in the files is unknown: ");
-    rt_text_put(&c->out, !a->content_count && !b->content_count ? "neither record says it"
-                         : a->content_count                     ? "B does not say it"
-                                                                : "A does not say it");
-    rt_text_put(&c->out, cut ? ", because it was cut short\n" : ", Runtell 0.2 did not look\n");
+    rt_text_put(&c->out, "File contents are not compared: missing in ");
+    rt_text_put(&c->out, !a->content_count && !b->content_count ? "A and B\n"
+                         : a->content_count                     ? "B\n"
+                                                                : "A\n");
 }
 
 static bool same_end(const rt_record *a, const rt_record *b) {
@@ -281,7 +274,7 @@ void rt_comparison_sections(rt_comparison *c, rt_section sections[RT_SECTIONS]) 
         {"Libraries", &c->libraries, 6},
         {"Files", &c->files, 8},
         {"Network", &c->network, 6},
-        {"What programs did", &c->processes, 8},
+        {"Processes", &c->processes, 8},
     };
     memcpy(sections, all, sizeof all);
 }
@@ -315,7 +308,7 @@ static void show(rt_comparison *c) {
         show_trees(c, files[i].trees, files[i].verb, files[i].lines);
     }
     if (!c->differs) {
-        heading(c, c->same_exit ? "No differences that matter" : "No other differences");
+        heading(c, c->same_exit ? "No differences" : "No other differences");
     }
     show_gaps(c);
     show_missing_contents(c);

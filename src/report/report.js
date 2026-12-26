@@ -69,9 +69,8 @@ const named = text => text.replace(/\bin ([AB])\b/g, (_, l) => 'in ' + called[le
 
 /* What did not work. The words are those of the program. */
 const BAD = new Set([
-    'not found', 'not allowed', 'no access', 'failed', 'refused by', 'no answer from',
-    'no way to', 'not set', 'no such host', 'no such socket', 'already in use', 'cannot listen',
-    'lookup failed',
+    'not found', 'not allowed', 'no access', 'failed', 'refused', 'timeout', 'unreachable',
+    'not set', 'no such host', 'no such socket', 'in use', 'cannot listen', 'lookup failed',
 ]);
 const isBad = word =>
     Boolean(word) && (BAD.has(word) || /^(exit code (?!0$)|killed by )/.test(word));
@@ -80,65 +79,21 @@ const isBad = word =>
 const TERMS = new Map([
     ['wrote', 'written'], ['there', 'exists'], ['maybe changed', 'opened for writing'],
     ['written and deleted', 'written, deleted'], ['not allowed', 'permission denied'],
-    ['connected to', 'connected'], ['refused by', 'refused'], ['no answer from', 'timeout'],
-    ['no way to', 'unreachable'], ['sent to', 'sent'], ['listened on', 'listening'],
-    ['looked up', 'resolved'], ['tried', 'pending'], ['already in use', 'port in use'],
-    ['set by a program of the run itself', 'set in the run'], ['set from outside', 'inherited'],
 ]);
 const term = word =>
-    TERMS.get(word) || word.replace(/^exit code /, 'exit ').replace(/^killed by /, '')
-        .replace(/^started by way of /, 'via ');
+    TERMS.get(word) || word.replace(/^exit code /, 'exit ').replace(/^killed by /, '');
 
 /* Other values are paths, arguments and the like. */
 const value = text => /["/\\=]|^-/.test(text) ? code(text) : text;
 
-const NOISE = [
-    [/^files? of tools$/, 'tool file'], [/^files? in caches$/, 'cache file'],
-    [/^files? only looked for in one run$/, 'file lookup'],
-    [/^arguments? that looks? random$/, 'random argument'],
-    [/^cache files? maybe changed$/, 'cache file opened for writing',
-        'cache files opened for writing'],
-    [/^places? where nothing was found$/, 'failed lookup'],
-    [/^director(y|ies) listed$/, 'directory listing'], [/^files? only checked$/, 'file check'],
-    [/^harmless programs? not watched$/, 'harmless program not recorded',
-        'harmless programs not recorded'],
-    [/^common variables? looked up$/, 'common variable'],
-    [/^variables? read (together|all)/, 'variable read in bulk', 'variables read in bulk'],
-    [/^hosts? looked up only$/, 'host only resolved', 'hosts only resolved'],
-    [/^name servers? asked$/, 'DNS server'], [/^services? of the system used$/, 'system service'],
-    [/^connections? of/, 'self-connection'],
-];
-function noise(item) {
-    const [, n, what] = item.match(/^(\d+) (.*)$/) || [], known = NOISE.find(k => k[0].test(what));
-    return known ? count(+n, known[1], known[2]) : item;
-}
-
-const GAPS = new Map([
-    ['The system does not allow watching', 'Protected by the system'],
-    ['Statically linked, so library calls are invisible', 'Statically linked'],
-    ['Built for another processor architecture', 'Other CPU architecture'],
-    ['Runtell could not get into', 'Injection failed'],
-    ['Tracing system calls is not available for', 'No system call tracing'],
-    ['Events were lost on the way from', 'Events lost'],
-    ['Still running, so what it does from now on is unknown', 'Still running at the end'],
-]);
-function gap(line) {
-    const at = line.indexOf(': '), known = GAPS.get(line.slice(0, at));
-    if (known) return known + line.slice(at);
-    return line.replace(/^How (\d+ process(es)?) started$/, 'Start of $1')
-        .replace(': Runtell does not watch this here yet', ': not watched');
-}
-
-const PROCESSES = 'What programs did';
-const SECTIONS = new Map(two ? [
-    ['Settings', 'Config'], ['Environment variables', 'Env'], ['Programs', 'Executable'],
-    ['Libraries', 'Library'], ['Files', 'File'], ['Changed', 'File'], ['Other files read', 'File'],
-    [PROCESSES, 'Process'],
-] : [
-    ['Opened for writing, maybe changed', 'Opened for writing'], ['Configuration read', 'Config'],
-    ['Environment variables', 'Env'], ['Looked for, but not found', 'Not found'],
-    ['Not allowed', 'Permission denied'], ['Checked for access, but has none', 'No access'],
-    ['Failed for another reason', 'Failed'], ['Other files read', 'Read'],
+const PROCESSES = 'Processes';
+const SECTIONS = new Map([
+    ['Configuration read', 'Config'], ['Environment variables', 'Env'],
+    ...two ? [
+        ['Settings', 'Config'], ['Programs', 'Executable'], ['Libraries', 'Library'],
+        ['Files', 'File'], ['Changed', 'File'], ['Other files read', 'File'],
+        [PROCESSES, 'Process'],
+    ] : [['Not allowed', 'Permission denied'], ['Other files read', 'Read']],
 ]);
 const sectionOf = f => SECTIONS.get(f.section) || f.section;
 
@@ -491,7 +446,7 @@ function head() {
 function brief(f) {
     const name = code(cut(strip(f.name), 70)), words = wordsAt(placeAt(f));
     const mine = words[here], theirs = words[other], where = called[mine ? here : other];
-    if (/^other contents/.test(f.what || '')) return [name, ' content differs'];
+    if (/^content differs/.test(f.what || '')) return [name, ' content differs'];
     if (f.what) return [name, ' ', named(f.what)];
     if (mine === theirs) return [name, ' differs (masked)'];
     if (!mine || !theirs) return [name, ` ${term(mine || theirs)} only in ${where}`];
@@ -600,7 +555,7 @@ function half(f, i, words = wordsAt(placeAt(f))) {
     return words[i] ? (f.word === 'wrote' ? 'written: ' : '') + term(words[i]) : '\u2013';
 }
 /* What the two values are of. */
-const noteOn = f => /^other contents/.test(f.what || '') ? 'content differs'
+const noteOn = f => /^content differs/.test(f.what || '') ? 'content differs'
     : f.a && f.a === f.b ? 'differs, masked'
     : f.what && !f.word && !ranOnce(f) ? named(f.what) : '';
 
@@ -703,7 +658,7 @@ function remarks() {
         const where = two ? ' in ' + blind.map(i => called[i]).join(' and ') : '';
         list.push(el('a', {href: '#unseen'}, `Incomplete recording${where}`));
     }
-    if (data.left) list.push('Hidden as noise: ' + data.left.split(', ').map(noise).join(', '));
+    if (data.left) list.push('Hidden as noise: ' + data.left.replace(/\d+/g, n => number(+n)));
     if (!list.length) return null;
     return el('div', {class: 'remarks dim'}, list.map(text => el('p', null, text)));
 }
@@ -1448,7 +1403,7 @@ addEventListener('resize', () => { clearTimeout(resized); resized = setTimeout(d
 
 function unseen() {
     const items = data.gaps.flatMap((lines, i) =>
-        lines.map(line => el('li', null, two ? [key(i), ' '] : null, gap(line))));
+        lines.map(line => el('li', null, two ? [key(i), ' '] : null, line)));
     if (!items.length) return null;
     return el('section', {class: 'unseen', id: 'unseen'},
               el('h2', null, 'Not recorded'),

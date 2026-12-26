@@ -6,7 +6,7 @@ Files
   /usr/local/lib/node_modules/x  written in A, not allowed in B
   /var/log/app.log               written in A, not allowed in B
   /opt/secret.txt                not allowed only in B
-Only looked for
+File lookups
   only in B  /dev/tty
   only in B  ./out/x-cKVhWn
 exit code 1

@@ -3,26 +3,26 @@ exit code 1 after 6 ms, 2 processes
 Changed
   nothing
 Network
-  already in use port 8080
+  in use         port 8080
   no such host   db.internal
-  lookup failed  cache.internal  (no name server answered)
-  refused by     [::1]:5432
-  no answer from 192.0.2.9:6379
+  lookup failed  cache.internal  (no DNS answer)
+  refused        [::1]:5432
+  timeout        192.0.2.9:6379
   not allowed    192.0.2.11:80
   no such socket $TMP/agent.sock
   failed         an unknown address
-  connected to   api.example.com:443  (2 times)
-  tried          192.0.2.10:80  (nobody asked for the outcome)
-  connected to   /var/run/docker.sock
-  connected to   @/tmp/.X11-unix/X0
-  sent to        192.0.2.8:8125
-  listened on    port 3000, open to other computers
-  listened on    127.0.0.1:9229
-  listened on    127.0.0.1:5000 (udp)
+  connected      api.example.com:443  (2 times)
+  pending        192.0.2.10:80  (result not checked)
+  connected      /var/run/docker.sock
+  connected      @/tmp/.X11-unix/X0
+  sent           192.0.2.8:8125
+  listening      port 3000, open to other computers
+  listening      127.0.0.1:9229
+  listening      127.0.0.1:5000 (udp)
 Environment variables
   set            API_TOKEN, RETRIES, CI=, NODE_ENV=production, NODE_ENV=test
   not set        DATABASE_URL, RETRIES
 Programs started
   deploy.sh --fast  -> exit code 1
     node ./bin/tool up  -> exit code 1
-Left out (--all shows everything): 5 common variables looked up, 1 host looked up only, 1 name server asked, 1 service of the system used
+Hidden as noise (--all shows it): 5 common variables, 1 host only resolved, 1 DNS server, 1 system service

@@ -17,11 +17,11 @@ Changed
   deleted  ./one
   renamed  ./app.conf -> ./app.conf.old
   renamed  ./old.yaml -> ./old.bak
-  and 1 file in caches
-  wrote and deleted again: 2 temporary files
+  and 1 cache file
+  wrote and deleted: 2 temporary files
 Configuration read
   ./old.yaml
   ./package.json
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
-Left out (--all shows everything): 2 system files, 1 cache file read, 1 directory listed, 2 files only checked
+Not recorded
+  The network and environment variables: not watched
+Hidden as noise (--all shows it): 2 system files, 1 cache file read, 1 directory listing, 2 file checks

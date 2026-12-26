@@ -2,10 +2,10 @@ A  a.rec: ./app  -> exit code 0 after less than 1 ms
 B  b.rec: ./app  -> killed by SIGSEGV after 1 ms
 Libraries
   libssl               /usr/lib/libssl.so.1.1 in A, /usr/lib/libssl.so.3 in B
-  /usr/lib/libz.so.1   other contents: 100 kB in A, 104 kB in B
+  /usr/lib/libz.so.1   content differs: 100 kB in A, 104 kB in B
   /usr/lib/libonly.so  loaded in A, not found in B
-What programs did
+Processes
   extra  ran only in B
-Files of tools and the system
+Tool and system files
   only in B  /opt/lib/libmoved.so
 exit code 1

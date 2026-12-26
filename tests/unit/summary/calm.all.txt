@@ -10,8 +10,8 @@ Programs started
     date  [/bin/date]
 Other files read
   ~/.CFUserTextEncoding
-Not seen
-  The system does not allow watching:
+Not recorded
+  Protected by the system:
     /usr/bin/env: its files
     /bin/date: its files, programs it started
-  The network and environment variables: Runtell does not watch this here yet
+  The network and environment variables: not watched

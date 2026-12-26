@@ -10,7 +10,7 @@ Changed
   deleted  ./a
   deleted  ./only-deleted
   renamed  ./temporary -> ./target  (replaced the old one)
-  wrote and deleted again  $TMP/go-build1/x.o
+  wrote and deleted  $TMP/go-build1/x.o
 Programs started
   go build  [/usr/local/go/bin/go]
 Not allowed
@@ -18,13 +18,13 @@ Not allowed
   change   ./closed
   change   ./only-deleted
   change   ./kept
-Checked for access, but has none
+No access
   ./not-a-program
-Failed for another reason
+Failed
   change   /dev/tty
 Other files read
   ./later
 Only checked
   ./secret
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
+Not recorded
+  The network and environment variables: not watched

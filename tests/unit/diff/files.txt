@@ -1,7 +1,7 @@
 A  a.rec: node app.js  -> exit code 0 after 1 ms
 B  b.rec: node app.js  -> exit code 1 after 1 ms
 Files
-  ./src/util.js        other contents: 300 bytes in A, 310 bytes in B
+  ./src/util.js        content differs: 300 bytes in A, 310 bytes in B
   ./data/in.csv        read in A, not found in B
   ./node_modules/pad/  there in A, not found in B
   /data/out.txt        written in A, not allowed in B
@@ -11,5 +11,5 @@ Changed
   wrote only in A  ./dist/app.css
   wrote only in B  ./error.log
   deleted only in A  ./stale
-Left out, because it hardly ever matters: 4 files of tools, 2 files in caches, 1 file only looked for in one run
+Hidden as noise (--all shows it): 4 tool files, 2 cache files, 1 file lookup
 exit code 1

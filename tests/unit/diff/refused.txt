@@ -6,5 +6,5 @@ Files
   /usr/local/lib/node_modules/x  written in A, not allowed in B
   /var/log/app.log               written in A, not allowed in B
   /opt/secret.txt                not allowed only in B
-Left out, because it hardly ever matters: 2 files only looked for in one run
+Hidden as noise (--all shows it): 2 file lookups
 exit code 1

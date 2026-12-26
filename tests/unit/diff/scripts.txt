@@ -1,10 +1,10 @@
 A  a.rec: ./start.sh  -> exit code 0 after 1 ms
 B  b.rec: ./start.sh  -> exit code 1 after 1 ms
 Programs
-  ./start.sh   other contents: 37 bytes in A, 53 bytes in B
+  ./start.sh   content differs: 37 bytes in A, 53 bytes in B
   python3.12   /usr/bin/python3.11 in A, /usr/local/bin/python3.12 in B
-  /usr/bin/cc  other contents
-What programs did
+  /usr/bin/cc  content differs
+Processes
   cc -c one.c    ran only in A
   cc -c three.c  ran only in A
   cc -c two.c    ran only in B

@@ -1,7 +1,7 @@
 A  a.rec: build  -> exit code 0 after 1 ms
 B  b.rec: build  -> exit code 0 after less than 1 ms
 Network
-  127.0.0.1:54322  connected to in A, refused by in B
+  127.0.0.1:54322  connected in A, refused in B
 Changed
   ./out/page-#.html  wrote 10 in A, 1 in B
 exit code 1

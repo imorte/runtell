@@ -2,7 +2,7 @@ A  a.rec: node app.js  -> exit code 0 after 1 ms
 B  b.rec: node app.js  -> exit code 1 after 1 ms
 Environment variables
   DATABASE_URL  set in A, not set in B
-  API_KEY       set by a program of the run itself in A, set from outside in B
+  API_KEY       set in the run in A, inherited in B
   LATE_KEY      set in A, not set in B
   CI            "true" in A, not set in B
   LANG          "C" in A, "ru_RU.UTF-8" in B

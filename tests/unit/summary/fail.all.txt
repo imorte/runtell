@@ -3,9 +3,9 @@ recorded 2026-12-25T09:20:00Z on linux x86_64 with Runtell 0.0.1
 exit code 1 after 88 ms, 2 processes
 Changed
   wrote    ~/.npm/_logs/2026-12-25T09_20_00_377Z-debug-0.log
-  wrote and deleted again  $TMP/test-02be77
+  wrote and deleted  $TMP/test-02be77
 Network
-  refused by     127.0.0.1:5432
+  refused        127.0.0.1:5432
 Configuration read
   ~/.npmrc
   ./package.json

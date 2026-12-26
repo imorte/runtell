@@ -291,13 +291,13 @@ static void show_title(rt_summary *s) {
         rt_text_putc(&s->out, '\n');
     }
     if (!r->complete) {
-        rt_text_put(&s->out, "INCOMPLETE: the record was cut short after ");
+        rt_text_put(&s->out, "Truncated record: stops after ");
         rt_show_duration(&s->out, end);
-        rt_text_put(&s->out, result ? ".\n" : ". How the command ended is unknown.\n");
+        rt_text_put(&s->out, result ? "\n" : ", exit code unknown\n");
     }
     if (r->skipped) {
-        rt_show_count(&s->out, r->skipped, "event was", "events were");
-        rt_text_put(&s->out, " skipped: made by a newer Runtell, unknown to this one\n");
+        rt_show_count(&s->out, r->skipped, "unknown event", NULL);
+        rt_text_put(&s->out, " skipped (from a newer Runtell)\n");
     }
 }
 
@@ -308,7 +308,7 @@ const char *rt_summary_nothing(const rt_summary *s) {
         !is_empty(s, RT_LIST_MADE) || !is_empty(s, RT_LIST_DELETED) || s->renames) {
         return NULL;
     }
-    return blind ? "nothing that could be seen" : certain ? "nothing" : "nothing for certain";
+    return blind ? "nothing recorded" : certain ? "nothing" : "nothing confirmed";
 }
 
 static void show_changes(rt_summary *s) {
@@ -330,13 +330,13 @@ static void show_changes(rt_summary *s) {
     }
     if (s->cache_changed) {
         rt_text_put(&s->out, nothing ? ", except " : "  and ");
-        rt_show_count(&s->out, s->cache_changed, "file in caches", "files in caches");
+        rt_show_count(&s->out, s->cache_changed, "cache file", NULL);
     }
     if (nothing || s->cache_changed) rt_text_putc(&s->out, '\n');
     if (s->options->all) {
-        show_list(s, RT_LIST_TEMPORARY, "  wrote and deleted again  ");
+        show_list(s, RT_LIST_TEMPORARY, "  wrote and deleted  ");
     } else if (s->temporary) {
-        rt_text_put(&s->out, "  wrote and deleted again: ");
+        rt_text_put(&s->out, "  wrote and deleted: ");
         rt_show_count(&s->out, s->temporary, "temporary file", NULL);
         rt_text_putc(&s->out, '\n');
     }
@@ -353,7 +353,7 @@ static void show_programs(rt_summary *s) {
 
 static void show_failures(rt_summary *s) {
     if (!is_empty(s, RT_LIST_MISSING) || s->asked) {
-        heading(s, s->options->all ? "Not found" : "Looked for, but not found");
+        heading(s, "Not found");
         show_lines(s, RT_LIST_MISSING, "  ",
                    s->failed ? MISSING_LINES : list_lines[RT_LIST_MISSING]);
         if (s->asked) show_list(s, RT_LIST_ASKED, "  ");
@@ -363,9 +363,9 @@ static void show_failures(rt_summary *s) {
         show_list(s, RT_LIST_READ_DENIED, "  read     ");
         show_list(s, RT_LIST_WRITE_DENIED, "  change   ");
     }
-    show_section(s, "Checked for access, but has none", RT_LIST_CHECK_DENIED);
+    show_section(s, "No access", RT_LIST_CHECK_DENIED);
     if (!is_empty(s, RT_LIST_READ_FAILED) || !is_empty(s, RT_LIST_WRITE_FAILED)) {
-        heading(s, "Failed for another reason");
+        heading(s, "Failed");
         show_list(s, RT_LIST_READ_FAILED, "  read     ");
         show_list(s, RT_LIST_WRITE_FAILED, "  change   ");
     }
@@ -384,13 +384,13 @@ static void show_text(rt_summary *s, const char *title, const rt_text *lines) {
 
 /* Followed by the programs concerned. */
 static const char *const gap_reasons[] = {
-    [RT_GAP_PROTECTED] = "The system does not allow watching",
-    [RT_GAP_STATIC] = "Statically linked, so library calls are invisible",
-    [RT_GAP_ARCH] = "Built for another processor architecture",
-    [RT_GAP_INJECT] = "Runtell could not get into",
-    [RT_GAP_TRACE] = "Tracing system calls is not available for",
-    [RT_GAP_DROPPED] = "Events were lost on the way from",
-    [RT_GAP_RUNNING] = "Still running, so what it does from now on is unknown",
+    [RT_GAP_PROTECTED] = "Protected by the system",
+    [RT_GAP_STATIC] = "Statically linked",
+    [RT_GAP_ARCH] = "Other CPU architecture",
+    [RT_GAP_INJECT] = "Injection failed",
+    [RT_GAP_TRACE] = "No system call tracing",
+    [RT_GAP_DROPPED] = "Events lost",
+    [RT_GAP_RUNNING] = "Still running at the end",
 };
 
 /* Programs with gaps: in `flags` of a node is what was lost, in `state` how often. */
@@ -479,7 +479,7 @@ static void show_warning(rt_summary *s) {
     rt_text_free(&masked);
     if (sort_gaps(s, &list)) {
         size_t shown = list.count > 4 ? 3 : list.count;
-        rt_text_put(&s->out, "Incomplete: Runtell could not see everything that ");
+        rt_text_put(&s->out, "Incomplete recording: ");
         for (size_t i = 0; i < shown; i++) {
             rt_text_put(&s->out, i == 0 ? "" : i + 1 == list.count ? " and " : ", ");
             show_gap_name(s, list.sorted[i]);
@@ -488,7 +488,7 @@ static void show_warning(rt_summary *s) {
             rt_text_put(&s->out, " and ");
             rt_show_count(&s->out, list.count - shown, "more program", NULL);
         }
-        rt_text_put(&s->out, " did\n");
+        rt_text_putc(&s->out, '\n');
     }
     free_gaps(&list);
 }
@@ -564,15 +564,15 @@ void rt_summary_gaps(rt_summary *s) {
     for (int i = RT_GAP_PROTECTED; i <= RT_GAP_RUNNING; i++) show_gaps_of(s, (rt_gap_reason)i);
     unsigned watched = s->record->header.watched;
     if (!(watched & RT_LOST_NET) || !(watched & RT_LOST_ENV)) {
-        rt_text_format(&s->out, "  %s: Runtell does not watch this here yet\n",
+        rt_text_format(&s->out, "  %s: not watched\n",
                        watched & RT_LOST_NET   ? "Environment variables"
                        : watched & RT_LOST_ENV ? "The network"
                                                : "The network and environment variables");
     }
     if (s->programs.unseen) {
-        rt_text_put(&s->out, "  How ");
+        rt_text_put(&s->out, "  Start of ");
         rt_show_count(&s->out, s->programs.unseen, "process", "processes");
-        rt_text_put(&s->out, " started\n");
+        rt_text_putc(&s->out, '\n');
     }
 }
 
@@ -589,24 +589,21 @@ void rt_summary_rest(rt_summary *s) {
     const rt_network_rest *net = &s->network_rest;
     bool first = true;
     add_rest(s, &first, s->system_files, "system file", NULL);
-    add_rest(s, &first, s->cache_opened, "cache file maybe changed", "cache files maybe changed");
+    add_rest(s, &first, s->cache_opened, "cache file opened for writing",
+             "cache files opened for writing");
     add_rest(s, &first, s->cache_read, "cache file read", "cache files read");
-    add_rest(s, &first, s->not_found, "place where nothing was found",
-             "places where nothing was found");
-    add_rest(s, &first, s->listed, "directory listed", "directories listed");
-    add_rest(s, &first, s->checked, "file only checked", "files only checked");
-    add_rest(s, &first, s->harmless, "harmless program not watched",
-             "harmless programs not watched");
-    add_rest(s, &first, s->variables_rest.common, "common variable looked up",
-             "common variables looked up");
-    add_rest(s, &first, s->variables_rest.copied, "variable read together with all others",
-             "variables read all at once");
-    add_rest(s, &first, net->looked_up, "host looked up only", "hosts looked up only");
-    add_rest(s, &first, net->name_servers, "name server asked", "name servers asked");
-    add_rest(s, &first, net->services, "service of the system used",
-             "services of the system used");
-    add_rest(s, &first, net->to_itself, "connection of a program to itself",
-             "connections of programs to themselves");
+    add_rest(s, &first, s->not_found, "failed lookup", NULL);
+    add_rest(s, &first, s->listed, "directory listing", NULL);
+    add_rest(s, &first, s->checked, "file check", NULL);
+    add_rest(s, &first, s->harmless, "harmless program not recorded",
+             "harmless programs not recorded");
+    add_rest(s, &first, s->variables_rest.common, "common variable", NULL);
+    add_rest(s, &first, s->variables_rest.copied, "variable read in bulk",
+             "variables read in bulk");
+    add_rest(s, &first, net->looked_up, "host only resolved", "hosts only resolved");
+    add_rest(s, &first, net->name_servers, "DNS server", NULL);
+    add_rest(s, &first, net->services, "system service", NULL);
+    add_rest(s, &first, net->to_itself, "self-connection", NULL);
 }
 
 /* What `append` adds to `out`, but in a text of its own. */
@@ -622,7 +619,7 @@ static rt_text separately(rt_summary *s, void (*append)(rt_summary *s)) {
 
 static void show_gaps(rt_summary *s) {
     rt_text lines = separately(s, rt_summary_gaps);
-    show_text(s, "Not seen", &lines);
+    show_text(s, "Not recorded", &lines);
     rt_text_free(&lines);
 }
 
@@ -630,8 +627,9 @@ static void show_rest(rt_summary *s) {
     if (s->options->all) return;
     rt_text rest = separately(s, rt_summary_rest);
     if (rest.length) {
-        rt_text_put(&s->out, s->options->color ? "\x1b[1mLeft out\x1b[0m" : "Left out");
-        rt_text_put(&s->out, " (--all shows everything): ");
+        rt_text_put(&s->out, s->options->color ? "\x1b[1mHidden as noise\x1b[0m"
+                                               : "Hidden as noise");
+        rt_text_put(&s->out, " (--all shows it): ");
         rt_text_put(&s->out, rt_text_string(&rest));
         rt_text_putc(&s->out, '\n');
     }
@@ -664,7 +662,7 @@ static void show(rt_summary *s) {
     show_title(s);
     show_warning(s);
     show_changes(s);
-    show_section(s, "Opened for writing, maybe changed", RT_LIST_OPENED);
+    show_section(s, "Opened for writing", RT_LIST_OPENED);
     show_text(s, "Network", &s->network_lines);
     show_section(s, "Configuration read", RT_LIST_CONFIG);
     show_text(s, "Environment variables", &s->variable_lines);

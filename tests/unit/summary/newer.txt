@@ -1,9 +1,9 @@
 runtell: true
 exit code 0 after less than 1 ms, 1 process
-2 events were skipped: made by a newer Runtell, unknown to this one
+2 unknown events skipped (from a newer Runtell)
 Changed
-  nothing that could be seen
+  nothing recorded
 Other files read
   ./a
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
+Not recorded
+  The network and environment variables: not watched

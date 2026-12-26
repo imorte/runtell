@@ -1,6 +1,6 @@
 runtell: rm -rf ~/.cache/x
 exit code 0 after 8 ms, 1 process
 Changed
-  nothing, except 3 files in caches
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
+  nothing, except 3 cache files
+Not recorded
+  The network and environment variables: not watched

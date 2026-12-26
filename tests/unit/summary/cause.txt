@@ -9,7 +9,7 @@ Configuration read
   ./conf/ (9 files)
   ./packages/ (9 files)
   /opt/app/.env.production
-Looked for, but not found
+Not found
   ./.env
   ./.env.local
   ./.mocharc.* (6 variants)
@@ -18,8 +18,8 @@ Looked for, but not found
   ./ (8 other files)
   /opt/app/.env
   /etc/demo/app.conf
-Checked for access, but has none
+No access
   /opt/app/key
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
-Left out (--all shows everything): 1 system file, 3 places where nothing was found
+Not recorded
+  The network and environment variables: not watched
+Hidden as noise (--all shows it): 1 system file, 3 failed lookups

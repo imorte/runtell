@@ -2,7 +2,7 @@
 {"name":"a.rec","command":"node app.js","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 0","bad":false,"took":1100},
 {"name":"b.rec","command":"node app.js","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 1","bad":true,"took":1100}],"findings":[
 {"section":"Environment variables","name":"DATABASE_URL","a":"set","b":"not set","program":0,"at":[200,200]},
-{"section":"Environment variables","name":"API_KEY","a":"set by a program of the run itself","b":"set from outside","program":0,"at":[900,900]},
+{"section":"Environment variables","name":"API_KEY","a":"set in the run","b":"inherited","program":0,"at":[900,900]},
 {"section":"Environment variables","name":"LATE_KEY","a":"set","b":"not set","program":0,"at":[1000,1000]},
 {"section":"Environment variables","name":"CI","a":"\"true\"","b":"not set","program":0,"at":[300,300]},
 {"section":"Environment variables","name":"LANG","a":"\"C\"","b":"\"ru_RU.UTF-8\"","program":0,"at":[800,800]},

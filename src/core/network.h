@@ -77,7 +77,7 @@ rt_result rt_network_outcome(const rt_peer *peer);
 /* False for what every program does, such as asking a name server. */
 bool rt_network_matters(const rt_network *n, const rt_peer *peer);
 
-/* "connected to", "refused by" */
+/* "connected", "refused" */
 const char *rt_network_verb(const rt_peer *peer, rt_result result);
 
 /* "example.com:443" */

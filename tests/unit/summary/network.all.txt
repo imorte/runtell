@@ -4,28 +4,28 @@ exit code 1 after 6 ms, 2 processes
 Changed
   nothing
 Network
-  already in use port 8080 of ::
-  no way to      api.example.com:443  [2001:db8::7]
+  in use         port 8080 of ::
+  unreachable    api.example.com:443  [2001:db8::7]
   no such host   db.internal
-  lookup failed  cache.internal  (no name server answered)
-  refused by     [::1]:5432
-  no answer from 192.0.2.9:6379
+  lookup failed  cache.internal  (no DNS answer)
+  refused        [::1]:5432
+  timeout        192.0.2.9:6379
   not allowed    192.0.2.11:80
   no such socket $TMP/agent.sock
   no such socket /var/run/nscd/socket
   failed         an unknown address
-  looked up      api.example.com
-  sent to        192.0.2.53:53
-  connected to   api.example.com:443  [203.0.113.7]  (2 times)
-  sent to        api.example.com:443  [203.0.113.7]
-  looked up      unused.example.com
-  tried          192.0.2.10:80  (nobody asked for the outcome)
-  connected to   /var/run/docker.sock
-  connected to   @/tmp/.X11-unix/X0
-  sent to        192.0.2.8:8125
-  listened on    port 3000 of 0.0.0.0
-  listened on    127.0.0.1:9229
-  listened on    127.0.0.1:5000 (udp)
+  resolved       api.example.com
+  sent           192.0.2.53:53
+  connected      api.example.com:443  [203.0.113.7]  (2 times)
+  sent           api.example.com:443  [203.0.113.7]
+  resolved       unused.example.com
+  pending        192.0.2.10:80  (result not checked)
+  connected      /var/run/docker.sock
+  connected      @/tmp/.X11-unix/X0
+  sent           192.0.2.8:8125
+  listening      port 3000 of 0.0.0.0
+  listening      127.0.0.1:9229
+  listening      127.0.0.1:5000 (udp)
 Environment variables
   set            API_TOKEN, NODE_EXTRA_CA_CERTS, HOME, LANG=C, RETRIES
   not set        NODE_OPTIONS, TZ, DATABASE_URL, RETRIES

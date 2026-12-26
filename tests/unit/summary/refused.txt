@@ -9,7 +9,7 @@ Changed
   deleted  ./old
   deleted  ./only-deleted
   renamed  ./temporary -> ./target  (replaced the old one)
-  wrote and deleted again: 1 temporary file
+  wrote and deleted: 1 temporary file
 Not allowed
   read     ./secret
   change   ./closed
@@ -17,6 +17,6 @@ Not allowed
   change   ./only-deleted
 Other files read
   ./later
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
-Left out (--all shows everything): 2 files only checked
+Not recorded
+  The network and environment variables: not watched
+Hidden as noise (--all shows it): 2 file checks

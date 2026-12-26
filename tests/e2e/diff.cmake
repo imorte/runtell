@@ -77,12 +77,12 @@ endif()
 
 prepare()
 record(again)
-expect(again 0 "\nNo differences that matter")
+expect(again 0 "\nNo differences\r?\n")
 
 prepare()
 file(WRITE ${work}/config.json "{\"mode\": \"evil\"}\n")
 record(config)
-expect(config 1 "\n  \\./config\\.json +other contents")
+expect(config 1 "\n  \\./config\\.json +content differs")
 
 prepare()
 file(REMOVE ${work}/.env)
@@ -92,7 +92,7 @@ expect(env 1 "\n  \\./\\.env +read in A, not found in B")
 prepare()
 file(WRITE ${work}/part.cmake "set(part 1) # changed\n")
 record(part)
-expect(part 1 "\n  \\./part\\.cmake +other contents")
+expect(part 1 "\n  \\./part\\.cmake +content differs")
 
 prepare()
 set(ENV{APP_MODE} "x")

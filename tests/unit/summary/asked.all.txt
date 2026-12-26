@@ -15,5 +15,5 @@ Not found
   /usr/lib/node/x
 Other files read
   ./main.js
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
+Not recorded
+  The network and environment variables: not watched

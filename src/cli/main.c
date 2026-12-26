@@ -29,7 +29,7 @@ static const char help[] =
     "command's own exit code. If the command was not run, the code is 125, 126 if it cannot\n"
     "be started, 127 if it does not exist.\n"
     "\n"
-    "diff compares two records. Its exit code is 0 if there are no differences that matter,\n"
+    "diff compares two records. Its exit code is 0 if there are none besides noise,\n"
     "1 if there are some, and 125 if the records cannot be compared.\n";
 
 static int complain(const char *message, const char *what) {

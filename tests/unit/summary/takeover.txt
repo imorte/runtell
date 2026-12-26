@@ -10,5 +10,5 @@ Programs started
       cp a z
     rm -r z  (via env)  -> exit code 1
       helper
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
+Not recorded
+  The network and environment variables: not watched

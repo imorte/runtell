@@ -11,6 +11,6 @@ Programs started
   orphan  -> exit code 1
 Other files read
   ./a
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
-  How 1 process started
+Not recorded
+  The network and environment variables: not watched
+  Start of 1 process

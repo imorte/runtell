@@ -202,7 +202,7 @@ static void test_deep(void) {
     for (int all = 0; all < 2; all++) {
         rt_text_clear(&got);
         summarize(record.data, record.length, all, &got);
-        CHECK(strstr(rt_text_string(&got), "INCOMPLETE") != NULL);
+        CHECK(strstr(rt_text_string(&got), "Truncated record") != NULL);
     }
     rt_text_free(&got);
     rt_text_free(&record);
@@ -249,7 +249,7 @@ static void test_known_result(void) {
     read_stream(f, &got);
     fclose(f);
     CHECK(strstr(rt_text_string(&got), "\nexit code 3 after ") != NULL);
-    CHECK(strstr(rt_text_string(&got), "\nINCOMPLETE: ") != NULL);
+    CHECK(strstr(rt_text_string(&got), "\nTruncated record: ") != NULL);
     CHECK(strstr(rt_text_string(&got), "unknown") == NULL);
     rt_record_free(&r);
     rt_text_free(&got);

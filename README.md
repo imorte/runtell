@@ -30,9 +30,9 @@ runtell: npm test
 exit code 1 after 88 ms, 2 processes
 Changed
   wrote    ~/.npm/_logs/2026-12-25T09_20_00_377Z-debug-0.log
-  wrote and deleted again: 1 temporary file
+  wrote and deleted: 1 temporary file
 Network
-  refused by     localhost:5432
+  refused        localhost:5432
 Configuration read
   ./.env
   ./package.json
@@ -43,16 +43,17 @@ Environment variables
 Programs started
   node /usr/bin/npm test  -> exit code 1
     node test.js  (via sh)  -> exit code 1
-Looked for, but not found
+Not found
   ./.env.local
 Other files read
   ./test.js
-Left out (--all shows everything): 1 system file
+Hidden as noise (--all shows it): 1 system file
 ```
 
 It fits on a screen even if the command touched thousands of files: they are grouped by
 directory, and system files and caches are only counted. If something could not be
-observed, the line below the exit code says "Incomplete", and "Not seen" gives the reasons.
+observed, the line below the exit code says "Incomplete recording", and "Not recorded" gives
+the reasons.
 
 A file that is listed as "wrote" is new, or Runtell cannot tell whether it was there
 before. One that is listed as "changed" was there before, and maybe only its permissions
@@ -81,27 +82,27 @@ A  local.rec: npm test  -> exit code 0 after 812 ms
 B  ci.rec: npm test  -> exit code 1 after 514 ms
 Settings
   ./.env         read in A, not found in B
-  ./config.json  other contents: 2.1 kB in A, 2.4 kB in B
+  ./config.json  content differs: 2.1 kB in A, 2.4 kB in B
 Environment variables
   DATABASE_URL  set in A, not set in B
 Programs
   node  /usr/bin/node in A, /usr/local/bin/node in B
-What programs did
+Processes
   node test.js  exit code 0 in A, exit code 1 in B
-Left out, because it hardly ever matters: 9 files only looked for in one run, 2 variables
+Hidden as noise (--all shows it): 9 file lookups, 2 variables
 ```
 
 What can be the reason comes first: settings, variables, programs, libraries, files that are
-missing or have other contents, connections. What follows from it comes last. Two runs that did
-the same give "No differences that matter", although temporary files, logs, ports and process
+missing or whose content differs, connections. What follows from it comes last. Two runs that did
+the same give "No differences", although temporary files, logs, ports and process
 numbers are never the same: Runtell recognises names that a run has made up. Caches, the files of
-tools and arguments that look random are only counted, `--all` names them.
+tools and random arguments are only counted, `--all` names them.
 
 The records can be from different systems. Then the programs, libraries and files that belong to
 the systems are not compared.
 
-The exit code is 0 if there is no difference that matters, 1 if there is one, and 125 if the records
-cannot be compared.
+The exit code is 0 if there are no differences besides noise, 1 if there are some, and 125 if the
+records cannot be compared.
 
 ### As a page
 
@@ -166,7 +167,7 @@ incomplete, Runtell says so on stderr and still exits with the code of the comma
 
 No root or administrator rights are needed. What cannot be seen differs between systems:
 
-| System | Not seen from the inside |
+| System | Not recorded |
 | --- | --- |
 | [macOS](src/observe/macos/README.md) | Most programs that come with macOS, among them `make`, `find`, `sed`, `curl`, `zsh` and Apple's own `git` and `python3`, and apps that are signed to refuse libraries. `sh`, `bash` and file tools such as `cp`, `mv`, `rm`, `mkdir` and `cat` are seen, and so are programs from Homebrew |
 | [Linux](src/observe/linux/README.md) | 32-bit programs, and the names of hosts that static programs and those written in Go look up: their connections are shown by address. `sudo` inside a script fails, as it does under `strace` |
@@ -181,7 +182,7 @@ short commands a few hundredths of a second more. It is worst for builds that op
 hundreds of thousands of times: on Linux those take two to five times as long.
 
 Runtell sees that a file was opened, not what was done with it afterwards. A file that was
-opened for reading and writing, as databases do, is listed as "maybe changed".
+opened for reading and writing, as databases do, is listed under "Opened for writing".
 
 Runtell is not a sandbox and does not protect you from malware: it forbids nothing, and
 a program that wants to hide can.

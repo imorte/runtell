@@ -4,20 +4,20 @@ exit code 1 after 6 ms, 3 processes
 Changed
   nothing
 Network
-  already in use 127.0.0.1:3000
-  refused by     127.0.0.1:5432  (2 times)
-  refused by     10.0.0.1:6379  (2 times)
-  refused by     10.0.0.2:6379
-  refused by     127.0.0.1:50001
-  connected to   127.0.0.1:5432
-  connected to   10.0.0.1:6379
-  connected to   10.0.0.2:6379  (2 times)
-  looked up      a.example.com
-  connected to   a.example.com:443  [203.0.113.7]
-  looked up      b.example.com
-  connected to   b.example.com:443  [203.0.113.7]
-  listened on    127.0.0.1:3000
-  listened on    127.0.0.1:50001
+  in use         127.0.0.1:3000
+  refused        127.0.0.1:5432  (2 times)
+  refused        10.0.0.1:6379  (2 times)
+  refused        10.0.0.2:6379
+  refused        127.0.0.1:50001
+  connected      127.0.0.1:5432
+  connected      10.0.0.1:6379
+  connected      10.0.0.2:6379  (2 times)
+  resolved       a.example.com
+  connected      a.example.com:443  [203.0.113.7]
+  resolved       b.example.com
+  connected      b.example.com:443  [203.0.113.7]
+  listening      127.0.0.1:3000
+  listening      127.0.0.1:50001
 Environment variables
   set            APP_00, APP_01, APP_02, APP_03, APP_04, APP_05, APP_06, APP_07, APP_08, APP_09,
                  DATABASE_URL, REDIS_URL, SMTP_HOST, HOME, PATH, HOSTNAME,

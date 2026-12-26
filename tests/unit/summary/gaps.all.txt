@@ -1,11 +1,11 @@
 runtell: ./build.sh --fast
 recorded 2026-12-25T10:00:00Z on macos arm64 with Runtell 0.0.1
 killed by SIGKILL after 20 ms, 3 processes
-Incomplete: Runtell could not see everything that sh and grep did
+Incomplete recording: sh and grep
 Changed
   renamed  ./out.tmp -> ./out.js
 Network
-  listened on    $TMP/build.sock
+  listening      $TMP/build.sock
 Environment variables
   set            NODE_ENV=production
 Programs started
@@ -16,7 +16,7 @@ Not allowed
   read     ./bad\xff\xfebytes\n.txt
 Other files read
   ./имя с "кавычками" 🙂.txt
-Not seen
-  The system does not allow watching:
+Not recorded
+  Protected by the system:
     /bin/sh: its files, its connections, its variables
     /usr/bin/grep: its files, its connections, programs it started, its variables

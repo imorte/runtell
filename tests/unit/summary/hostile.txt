@@ -1,6 +1,6 @@
 runtell: run\x1b[2J "a\nb" "" "it's" 'say "hi"' \u{202e}gnp.exe
-INCOMPLETE: the record was cut short after 23 ms. How the command ended is unknown.
-Incomplete: Runtell could not see everything that \x1b[2J and an unknown program did
+Truncated record: stops after 23 ms, exit code unknown
+Incomplete recording: \x1b[2J and an unknown program
 Changed
   wrote    ./ (7 files)
   wrote    / (2 files)
@@ -16,8 +16,8 @@ Not allowed
   read     ./secret\x1b[8m
 Other files read
   ./lost
-Not seen
-  Statically linked, so library calls are invisible: /bin/\x1b[2J (its files)
-  Events were lost on the way from: an unknown program (programs it started)
-  The network and environment variables: Runtell does not watch this here yet
-  How 3 processes started
+Not recorded
+  Statically linked: /bin/\x1b[2J (its files)
+  Events lost: an unknown program (programs it started)
+  The network and environment variables: not watched
+  Start of 3 processes

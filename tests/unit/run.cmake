@@ -154,10 +154,10 @@ set(ENV{FAKE_OUT_OF_MEMORY} 1)
 run(3 -o x.rec ${COMMAND} exit 3)
 unset(ENV{FAKE_OUT_OF_MEMORY})
 expect_err("^runtell: out of memory")
-expect_err("\nexit code 3 after 5 ms, 1 process\nINCOMPLETE: the record was cut short after 5 ms.\n")
+expect_err("\nexit code 3 after 5 ms, 1 process\nTruncated record: stops after 5 ms\n")
 expect_err("\n  wrote    ~/written\n")
 run(0 show x.rec)
-expect_out("\nINCOMPLETE: .* How the command ended is unknown")
+expect_out("\nTruncated record: .*, exit code unknown")
 expect_out("\n  wrote    ~/written\r?\n")
 
 # $TMP is one directory: TMPDIR, or /tmp without it.

@@ -679,13 +679,13 @@ static void add_changes(findings *f, const rt_trace *t, rt_summary *s) {
     }
     if (nothing) add_finding(f, title, nothing, NULL);
     if (s->cache_changed) {
-        rt_show_count(&text, s->cache_changed, "file in caches", "files in caches");
+        rt_show_count(&text, s->cache_changed, "cache file", NULL);
         add_finding(f, title, rt_text_string(&text), "changed");
         rt_text_clear(&text);
     }
     if (s->temporary) {
         rt_show_count(&text, s->temporary, "temporary file", NULL);
-        rt_text_put(&text, ", and deleted again");
+        rt_text_put(&text, ", then deleted");
         add_finding(f, title, rt_text_string(&text), "wrote");
     }
     if (text.failed) f->failed = true;
@@ -749,23 +749,23 @@ static void add_variables(findings *f, const rt_trace *t, const rt_variables *v)
 
 /* The same sections in the same order as in the text. */
 static void find_actions(findings *f, const rt_trace *t, rt_summary *s, const rt_variables *v) {
-    static const file_list opened = {"Opened for writing, maybe changed", NULL, "written", NULL,
+    static const file_list opened = {"Opened for writing", NULL, "written", NULL,
                                      NULL};
     static const file_list config = {"Configuration read", NULL, "read", NULL, NULL};
     static const struct {
         rt_list id;
         file_list list;
     } rest[] = {
-        {RT_LIST_MISSING, {"Looked for, but not found", NULL, "not found", NULL, NULL}},
-        {RT_LIST_ASKED, {"Looked for, but not found", NULL, "not found", NULL, NULL}},
+        {RT_LIST_MISSING, {"Not found", NULL, "not found", NULL, NULL}},
+        {RT_LIST_ASKED, {"Not found", NULL, "not found", NULL, NULL}},
         {RT_LIST_READ_DENIED, {"Not allowed", "read", "not allowed to read", NULL, NULL}},
         {RT_LIST_WRITE_DENIED, {"Not allowed", "change", "not allowed to change", NULL, NULL}},
         {RT_LIST_CHECK_DENIED,
-         {"Checked for access, but has none", NULL, "no access", NULL, NULL}},
+         {"No access", NULL, "no access", NULL, NULL}},
         {RT_LIST_READ_FAILED,
-         {"Failed for another reason", "read", "failed to read", NULL, NULL}},
+         {"Failed", "read", "failed to read", NULL, NULL}},
         {RT_LIST_WRITE_FAILED,
-         {"Failed for another reason", "change", "failed to change", NULL, NULL}},
+         {"Failed", "change", "failed to change", NULL, NULL}},
         {RT_LIST_OTHER, {"Other files read", NULL, "read", NULL, NULL}},
     };
     add_changes(f, t, s);

@@ -7,5 +7,5 @@ Environment variables
   LC_ALL           set in A, not set in B
   LD_LIBRARY_PATH  set in A, not set in B
   DATABASE_URL     set in A, not set in B
-Left out, because it hardly ever matters: 1 variable
+Hidden as noise (--all shows it): 1 variable
 exit code 1

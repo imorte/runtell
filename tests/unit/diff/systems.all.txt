@@ -1,14 +1,14 @@
 A  a.rec: node app.js  -> exit code 0 after less than 1 ms
 B  b.rec: node app.js  -> exit code 1 after less than 1 ms
-Different systems, linux arm64 and windows x64: their own programs, libraries and files are not compared
+Different systems (linux arm64, windows x64): system programs, libraries and files are not compared
 Settings
-  ./config.json  other contents: 10 bytes in A, 11 bytes in B
-What programs did
+  ./config.json  content differs: 10 bytes in A, 11 bytes in B
+Processes
   python.exe x.py  exit code 0 in A, exit code 1 in B
 Other variables
   HOME         set in A, not set in B
   USERPROFILE  not set in A, set in B
-Files of tools and the system
+Tool and system files
   only in A  /usr/share/zoneinfo/UTC
   only in A  /usr/lib/libc.so.6
   only in B  C:/Windows/System32/ntdll.dll

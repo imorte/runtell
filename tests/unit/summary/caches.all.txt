@@ -9,5 +9,5 @@ Changed
   deleted  ~/.cache/x/b
 Programs started
   rm -rf ~/.cache/x  [/usr/bin/rm]
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
+Not recorded
+  The network and environment variables: not watched

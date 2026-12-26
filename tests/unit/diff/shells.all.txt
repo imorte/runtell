@@ -1,5 +1,5 @@
 A  a.rec: npm test  -> exit code 0 after less than 1 ms
 B  b.rec: npm test  -> exit code 1 after less than 1 ms
-What programs did
+Processes
   node child.js  exit code 0 in A, exit code 7 in B
 exit code 1

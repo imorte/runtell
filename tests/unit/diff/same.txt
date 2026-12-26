@@ -1,5 +1,5 @@
 A  a.rec: node test.js  -> exit code 0 after 3 ms
 B  b.rec: node test.js  -> exit code 0 after 3 ms
-No differences that matter
-Left out, because it hardly ever matters: 1 argument that looks random
+No differences
+Hidden as noise (--all shows it): 1 random argument
 exit code 0

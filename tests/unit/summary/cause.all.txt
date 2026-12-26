@@ -61,11 +61,11 @@ Not found
   /etc/svc.conf
   /package.json
   ~/code/package.json
-Checked for access, but has none
+No access
   /opt/app/key
-Failed for another reason
+Failed
   read     /dev/tty
 Other files read
   /opt/app/lib/x
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
+Not recorded
+  The network and environment variables: not watched

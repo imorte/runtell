@@ -3,10 +3,10 @@ recorded 2026-12-25T09:00:00Z on linux x86_64 with Runtell 0.0.1
 exit code 0 after 97 ms, 2 processes
 Changed
   wrote    ~/.npm/_logs/2026-12-25T09_00_00_102Z-debug-0.log
-  wrote and deleted again  $TMP/test-8f3a1c
+  wrote and deleted  $TMP/test-8f3a1c
 Network
-  looked up      db.internal
-  connected to   db.internal:5432  [10.0.0.5]
+  resolved       db.internal
+  connected      db.internal:5432  [10.0.0.5]
 Configuration read
   ~/.npmrc
   ./package.json

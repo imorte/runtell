@@ -2,9 +2,9 @@ runtell: npm test
 exit code 0 after 97 ms, 2 processes
 Changed
   wrote    ~/.npm/_logs/2026-12-25T09_00_00_102Z-debug-0.log
-  wrote and deleted again: 1 temporary file
+  wrote and deleted: 1 temporary file
 Network
-  connected to   db.internal:5432
+  connected      db.internal:5432
 Configuration read
   ./.env.local
   ./package.json
@@ -16,4 +16,4 @@ Programs started
     node test.js  (via sh)
 Other files read
   ./test.js
-Left out (--all shows everything): 1 system file, 2 common variables looked up
+Hidden as noise (--all shows it): 1 system file, 2 common variables

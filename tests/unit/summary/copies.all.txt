@@ -4,12 +4,12 @@ exit code 0 after 3 ms, 3 processes
 Changed
   nothing
 Network
-  connected to   127.0.0.1:50001
-  connected to   127.0.0.1:50002  (2 times)
-  connected to   127.0.0.1:3000
-  listened on    127.0.0.1:50001
-  listened on    127.0.0.1:50002
-  listened on    127.0.0.1:3000
+  connected      127.0.0.1:50001
+  connected      127.0.0.1:50002  (2 times)
+  connected      127.0.0.1:3000
+  listening      127.0.0.1:50001
+  listening      127.0.0.1:50002
+  listening      127.0.0.1:3000
 Environment variables
   set            MY_PORT, FROM_FILE, API_KEY, DATABASE_URL, HOME, MY_CACHE, PATH, PWD, SERVICE_A,
                  SERVICE_B, SERVICE_C, USER, ZETA, OPT_00, OPT_01, OPT_02, OPT_03, OPT_04, OPT_05,

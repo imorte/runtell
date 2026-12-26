@@ -44,7 +44,7 @@ static bool diff(const rt_text *a, const rt_text *b, bool all, rt_text *out) {
 }
 
 static bool is_empty(const rt_text *printed) {
-    return strstr(rt_text_string(printed), "No differences that matter\n") &&
+    return strstr(rt_text_string(printed), "No differences\n") &&
            strstr(rt_text_string(printed), "exit code 0\n");
 }
 

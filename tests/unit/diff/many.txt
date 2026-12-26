@@ -22,7 +22,7 @@ Environment variables
   and 21 more
 Files
   ./\x1b[2J\nX.json  read in A, not found in B
-What programs did
+Processes
   cc aa.c  ran only in B
   cc ba.c  ran only in B
   cc ca.c  ran only in B

@@ -1,13 +1,13 @@
 {"tool":"test","end":1000,"runs":[
 {"name":"a.rec","command":"./start.sh","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 0","bad":false,"took":1000},
 {"name":"b.rec","command":"./start.sh","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 1","bad":true,"took":1000}],"findings":[
-{"section":"Programs","name":"./start.sh","what":"other contents: 37 bytes in A, 53 bytes in B","program":0,"at":[200,200]},
+{"section":"Programs","name":"./start.sh","what":"content differs: 37 bytes in A, 53 bytes in B","program":0,"at":[200,200]},
 {"section":"Programs","name":"python3.12","a":"/usr/bin/python3.11","b":"/usr/local/bin/python3.12","program":1,"at":[400,400]},
-{"section":"Programs","name":"/usr/bin/cc","what":"other contents","program":2,"at":[600,null]},
-{"section":"What programs did","name":"cc -c one.c","what":"ran only in A","program":2,"at":[600,null]},
-{"section":"What programs did","name":"cc -c three.c","what":"ran only in A","program":4,"at":[700,null]},
-{"section":"What programs did","name":"cc -c two.c","what":"ran only in B","program":3,"at":[null,600]},
-{"section":"What programs did","name":"cc -c four.c","what":"ran only in B","program":5,"at":[null,700]}],"left":"","gaps":[[],[]],"programs":[
+{"section":"Programs","name":"/usr/bin/cc","what":"content differs","program":2,"at":[600,null]},
+{"section":"Processes","name":"cc -c one.c","what":"ran only in A","program":2,"at":[600,null]},
+{"section":"Processes","name":"cc -c three.c","what":"ran only in A","program":4,"at":[700,null]},
+{"section":"Processes","name":"cc -c two.c","what":"ran only in B","program":3,"at":[null,600]},
+{"section":"Processes","name":"cc -c four.c","what":"ran only in B","program":5,"at":[null,700]}],"left":"","gaps":[[],[]],"programs":[
 {"up":-1,"args":"server.js","name":"node","runs":[{"start":200,"end":1000,"result":"exit code 0","bad":false,"command":"node server.js","path":"/usr/bin/node","via":["./start.sh"]},{"start":200,"end":1000,"result":"exit code 1","bad":true,"command":"node server.js","path":"/usr/bin/node","via":["./start.sh"]}],"files":[],"net":[],"vars":[]},
 {"up":0,"args":"","name":"tool.py","runs":[{"start":400,"end":500,"result":"exit code 0","bad":false,"command":"python3 ./tool.py","path":"/usr/bin/python3.11","via":[]},{"start":400,"end":500,"result":"exit code 0","bad":false,"command":"python3 ./tool.py","path":"/usr/local/bin/python3.12","via":[]}],"files":[],"net":[],"vars":[]},
 {"up":0,"args":"-c one.c","name":"cc","missing":true,"runs":[{"start":600,"end":800,"result":"exit code 0","bad":false,"command":"cc -c one.c","path":"/usr/bin/cc","via":[]},null],"files":[],"net":[],"vars":[]},

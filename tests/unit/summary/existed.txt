@@ -7,8 +7,8 @@ Changed
   deleted  ./notes.txt
   deleted  ./old.txt
   renamed  ./c.txt -> ./d.txt  (replaced the old one)
-  wrote and deleted again: 3 temporary files
-Opened for writing, maybe changed
+  wrote and deleted: 3 temporary files
+Opened for writing
   ./kept.db
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
+Not recorded
+  The network and environment variables: not watched

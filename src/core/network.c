@@ -362,22 +362,22 @@ static bool add_lines(line_list *l, const rt_network *n, const rt_peer *peer, bo
 
 const char *rt_network_verb(const rt_peer *peer, rt_result result) {
     if (peer->op == RT_NET_RESOLVE) {
-        return result == RT_RESULT_OK        ? "looked up"
+        return result == RT_RESULT_OK        ? "resolved"
                : result == RT_RESULT_MISSING ? "no such host"
                                              : "lookup failed";
     }
     switch (result) {
     case RT_RESULT_OK:
-        return peer->op == RT_NET_LISTEN      ? "listened on"
-               : peer->proto == RT_PROTO_UDP ? "sent to"
-                                              : "connected to";
+        return peer->op == RT_NET_LISTEN      ? "listening"
+               : peer->proto == RT_PROTO_UDP ? "sent"
+                                              : "connected";
     case RT_RESULT_MISSING: return "no such socket";
     case RT_RESULT_DENIED: return "not allowed";
-    case RT_RESULT_REFUSED: return "refused by";
-    case RT_RESULT_TIMEOUT: return "no answer from";
-    case RT_RESULT_UNREACHABLE: return "no way to";
-    case RT_RESULT_IN_USE: return "already in use";
-    case RT_RESULT_PENDING: return "tried";
+    case RT_RESULT_REFUSED: return "refused";
+    case RT_RESULT_TIMEOUT: return "timeout";
+    case RT_RESULT_UNREACHABLE: return "unreachable";
+    case RT_RESULT_IN_USE: return "in use";
+    case RT_RESULT_PENDING: return "pending";
     default: return peer->op == RT_NET_LISTEN ? "cannot listen" : "failed";
     }
 }
@@ -432,11 +432,11 @@ static void show_line(rt_text *out, const line *l, bool all) {
     rt_text_format(out, "  %-15s", rt_network_verb(peer, result));
     show_place(out, peer, result, all);
     if (peer->proto == RT_PROTO_UDP && peer->op == RT_NET_LISTEN) rt_text_put(out, " (udp)");
-    if (result == RT_RESULT_PENDING) rt_text_put(out, "  (nobody asked for the outcome)");
+    if (result == RT_RESULT_PENDING) rt_text_put(out, "  (result not checked)");
     if (result == RT_RESULT_UNREACHABLE && peer->op == RT_NET_RESOLVE) {
-        rt_text_put(out, "  (no name server answered)");
+        rt_text_put(out, "  (no DNS answer)");
     }
-    if (l->after) rt_text_put(out, "  (after it had worked)");
+    if (l->after) rt_text_put(out, "  (worked before)");
     else if (l->times > 1) rt_text_format(out, "  (%zu times)", l->times);
     rt_text_putc(out, '\n');
 }

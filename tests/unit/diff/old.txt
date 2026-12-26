@@ -1,6 +1,6 @@
 A  a.rec: node app.js  -> exit code 0 after less than 1 ms
 B  b.rec: node app.js  -> exit code 0 after less than 1 ms
-No differences that matter
-Careful: in A Runtell could not see everything that these did: tool
-What was in the files is unknown: neither record says it, Runtell 0.2 did not look
+No differences
+Incomplete recording in A: tool
+File contents are not compared: missing in A and B
 exit code 0

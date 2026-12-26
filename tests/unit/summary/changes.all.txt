@@ -25,8 +25,8 @@ Changed
   deleted  ./one
   renamed  ./app.conf -> ./app.conf.old
   renamed  ./old.yaml -> ./old.bak
-  wrote and deleted again  $TMP/a1
-  wrote and deleted again  $TMP/d1/x
+  wrote and deleted  $TMP/a1
+  wrote and deleted  $TMP/d1/x
 Configuration read
   ./package.json
   ./old.yaml
@@ -45,5 +45,5 @@ Directories listed
 Only checked
   ./dist
   ./src
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
+Not recorded
+  The network and environment variables: not watched

@@ -1,12 +1,12 @@
 A  a.rec: node app.js  -> exit code 0 after 1 ms
 B  b.rec: node app.js  -> exit code 1 after 1 ms
 Network
-  db.example.com:5432  connected to in A, no answer from in B
-  api.example.com      looked up in A, no such host in B
-  127.0.0.1:3000       listened on in A, already in use in B
-  [::1]:9000           refused by only in B
-  api.example.com:443  connected to only in A
+  db.example.com:5432  connected in A, timeout in B
+  api.example.com      resolved in A, no such host in B
+  127.0.0.1:3000       listening in A, in use in B
+  [::1]:9000           refused only in B
+  api.example.com:443  connected only in A
 Other connections
-  10.0.0.53:53  sent to only in A
-  10.0.0.54:53  sent to only in B
+  10.0.0.53:53  sent only in A
+  10.0.0.54:53  sent only in B
 exit code 1

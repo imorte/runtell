@@ -9,10 +9,10 @@ Programs started
     tool xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  [/usr/bin/tool]  -> killed by SIGSEGV
     sh build.sh  [/bin/sh]
     daemon ./conf "it's \"quoted\""  [/usr/bin/daemon]
-  (a program whose start was not seen)
+  (start not recorded)
   /usr/bin/orphan  -> exit code 1
 Other files read
   ./a
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
-  How 1 process started
+Not recorded
+  The network and environment variables: not watched
+  Start of 1 process

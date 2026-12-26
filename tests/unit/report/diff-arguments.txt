@@ -1,12 +1,12 @@
 {"tool":"test","end":1600,"runs":[
 {"name":"a.rec","command":"tool --fast","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 0","bad":false,"took":1600},
 {"name":"b.rec","command":"tool --slow","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 1","bad":true,"took":1600}],"findings":[
-{"section":"What programs did","name":"tool","a":"--fast","b":"--slow","program":0,"at":[100,100]},
-{"section":"What programs did","name":"ta","a":"-Xmx512m","b":"-Xmx128m","program":1,"at":[200,200]},
-{"section":"What programs did","name":"tb","a":"--max-old-space-size=16384","b":"--max-old-space-size=32768","program":2,"at":[400,400]},
-{"section":"What programs did","name":"tc","a":"--charset=utf8mb4","b":"--charset=utf8mb3","program":3,"at":[600,600]},
-{"section":"What programs did","name":"td","a":"--since=2024-01-01","b":"--since=2023-01-01","program":4,"at":[800,800]},
-{"section":"What programs did","name":"level","a":"1","b":"2","program":6,"at":[1400,1400]}],"left":"1 argument that looks random","gaps":[[],[]],"programs":[
+{"section":"Processes","name":"tool","a":"--fast","b":"--slow","program":0,"at":[100,100]},
+{"section":"Processes","name":"ta","a":"-Xmx512m","b":"-Xmx128m","program":1,"at":[200,200]},
+{"section":"Processes","name":"tb","a":"--max-old-space-size=16384","b":"--max-old-space-size=32768","program":2,"at":[400,400]},
+{"section":"Processes","name":"tc","a":"--charset=utf8mb4","b":"--charset=utf8mb3","program":3,"at":[600,600]},
+{"section":"Processes","name":"td","a":"--since=2024-01-01","b":"--since=2023-01-01","program":4,"at":[800,800]},
+{"section":"Processes","name":"level","a":"1","b":"2","program":6,"at":[1400,1400]}],"left":"1 random argument","gaps":[[],[]],"programs":[
 {"up":-1,"args":"--fast","name":"tool","runs":[{"start":100,"end":1600,"result":"exit code 0","bad":false,"command":"tool --fast","path":"/usr/bin/tool","via":[]},{"start":100,"end":1600,"result":"exit code 1","bad":true,"command":"tool --slow","path":"/usr/bin/tool","via":[]}],"files":[[0,1,1,1200,1,1200]],"net":[],"vars":[]},
 {"up":0,"args":"-Xmx512m","name":"ta","runs":[{"start":200,"end":300,"result":"exit code 0","bad":false,"command":"ta -Xmx512m","path":"/usr/bin/ta","via":[]},{"start":200,"end":300,"result":"exit code 0","bad":false,"command":"ta -Xmx128m","path":"/usr/bin/ta","via":[]}],"files":[],"net":[],"vars":[]},
 {"up":0,"args":"--max-old-space-size=16384","name":"tb","runs":[{"start":400,"end":500,"result":"exit code 0","bad":false,"command":"tb --max-old-space-size=16384","path":"/usr/bin/tb","via":[]},{"start":400,"end":500,"result":"exit code 0","bad":false,"command":"tb --max-old-space-size=32768","path":"/usr/bin/tb","via":[]}],"files":[],"net":[],"vars":[]},

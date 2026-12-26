@@ -5,7 +5,7 @@ Changed
 Configuration read
   ./.git/config
   /etc/npmrc
-Looked for, but not found
+Not found
   ./.env.local
   ./input.csv
   ~/.apprc
@@ -15,12 +15,12 @@ Not allowed
   read     ~/.ssh/id_ed25519
   change   ./locked
   change   /etc/hosts
-Failed for another reason
+Failed
   read     ./loop
   change   ./disk-full
 Other files read
   ./.git/HEAD
   ./b/data.json
-Not seen
-  The network and environment variables: Runtell does not watch this here yet
-Left out (--all shows everything): 2 system files, 9 places where nothing was found, 3 files only checked
+Not recorded
+  The network and environment variables: not watched
+Hidden as noise (--all shows it): 2 system files, 9 failed lookups, 3 file checks

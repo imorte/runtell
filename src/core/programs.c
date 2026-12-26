@@ -232,7 +232,7 @@ static void show_process(rt_text *out, const rt_process *process, bool all) {
             if (q != process->first) rt_text_put(out, "  then  ");
             show_everything(out, q->event);
         }
-        if (!process->first) rt_text_put(out, "(a program whose start was not seen)");
+        if (!process->first) rt_text_put(out, "(start not recorded)");
     } else {
         const rt_event *first = process->first->event, *last = process->last->event;
         show_name(out, last, rt_program_arguments(last));

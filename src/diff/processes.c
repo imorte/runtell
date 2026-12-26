@@ -393,7 +393,7 @@ static void compare_ways(rt_comparison *c, const size_t numbers[2],
             rt_text name = {0}, what = {0};
             if (is_same_way(c, side, pair[!side], q->event)) continue;
             put_command(&name, pair[side]->last->event, false);
-            rt_text_put(&what, "started by way of ");
+            rt_text_put(&what, "via ");
             rt_show_path(&what, file_of(q->event), false);
             if (what.failed) c->out.failed = true;
             set_processes(rt_rows_add_single(&c->programs, 2, &name, rt_text_string(&what), side),

@@ -1,7 +1,7 @@
 {"tool":"test","end":800,"runs":[
 {"name":"a.rec","command":"npm test","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 0","bad":false,"took":800},
 {"name":"b.rec","command":"npm test","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 1","bad":true,"took":700}],"findings":[
-{"section":"What programs did","name":"node child.js","a":"exit code 0","b":"exit code 7","program":3,"at":[500,500]}],"left":"","gaps":[[],[]],"programs":[
+{"section":"Processes","name":"node child.js","a":"exit code 0","b":"exit code 7","program":3,"at":[500,500]}],"left":"","gaps":[[],[]],"programs":[
 {"up":-1,"args":"test","name":"npm","runs":[{"start":100,"end":800,"result":"exit code 0","bad":false,"command":"npm test","path":"/usr/bin/npm","via":[]},{"start":100,"end":700,"result":"exit code 1","bad":true,"command":"npm test","path":"/usr/bin/npm","via":[]}],"files":[],"net":[],"vars":[]},
 {"up":0,"args":"-c \"node test.js\"","name":"sh","runs":[{"start":200,"end":700,"result":"exit code 0","bad":false,"command":"sh -c \"node test.js\"","path":"/usr/bin/dash","via":[]},null],"files":[],"net":[],"vars":[]},
 {"up":1,"args":"test.js","name":"node","runs":[{"start":300,"end":600,"result":"exit code 0","bad":false,"command":"node test.js","path":"/usr/bin/node","via":[]},{"start":200,"end":600,"result":"exit code 1","bad":true,"command":"node test.js","path":"/usr/bin/node","via":["/usr/bin/bash"]}],"files":[],"net":[],"vars":[]},

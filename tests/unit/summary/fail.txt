@@ -2,9 +2,9 @@ runtell: npm test
 exit code 1 after 88 ms, 2 processes
 Changed
   wrote    ~/.npm/_logs/2026-12-25T09_20_00_377Z-debug-0.log
-  wrote and deleted again: 1 temporary file
+  wrote and deleted: 1 temporary file
 Network
-  refused by     127.0.0.1:5432
+  refused        127.0.0.1:5432
 Configuration read
   ./.env
   ./package.json
@@ -15,8 +15,8 @@ Environment variables
 Programs started
   node /usr/bin/npm test  -> exit code 1
     node test.js  (via sh)  -> exit code 1
-Looked for, but not found
+Not found
   ./.env.local
 Other files read
   ./test.js
-Left out (--all shows everything): 1 system file, 2 common variables looked up
+Hidden as noise (--all shows it): 1 system file, 2 common variables

@@ -102,8 +102,7 @@ static void put_knowledge(rt_text *out, const entry *e, int side, bool is_set, b
         }
         if (k->value_count > MOST_VALUES) rt_text_put(out, " and others");
     } else {
-        rt_text_put(out, !says_who ? "set" : k->given ? "set from outside"
-                                                      : "set by a program of the run itself");
+        rt_text_put(out, !says_who ? "set" : k->given ? "inherited" : "set in the run");
     }
 }
 

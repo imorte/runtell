@@ -3,10 +3,10 @@ exit code 0 after 3 ms, 3 processes
 Changed
   nothing
 Network
-  connected to   127.0.0.1:3000
-  connected to   127.0.0.1:50002
-  listened on    127.0.0.1:50002
-  listened on    127.0.0.1:3000
+  connected      127.0.0.1:3000
+  connected      127.0.0.1:50002
+  listening      127.0.0.1:50002
+  listening      127.0.0.1:3000
 Environment variables
   set            MY_PORT, FROM_FILE, API_KEY, DATABASE_URL, SERVICE_B, OPT_00, OPT_01, OPT_02,
                  OPT_03, OPT_04, OPT_05, OPT_06, OPT_07, OPT_08
@@ -15,4 +15,4 @@ Programs started
   node start.js
     node work.js
     app
-Left out (--all shows everything): 8 variables read all at once, 1 connection of a program to itself
+Hidden as noise (--all shows it): 8 variables read in bulk, 1 self-connection
