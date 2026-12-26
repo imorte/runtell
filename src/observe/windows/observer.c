@@ -39,6 +39,7 @@ typedef struct process_list {
 
 typedef struct run {
     wchar_t *session;
+    wchar_t *directory; /* where the command runs */
     HMODULE library;
     rt_inject_function inject;
     rt_payload payload;
@@ -159,6 +160,7 @@ static void load_library(run *r, const char *directory) {
 static rt_status prepare(run *r, const rt_run_options *options, rt_error *err) {
     memset(r, 0, sizeof *r);
     r->session = absolute(options->session_dir);
+    r->directory = absolute(".");
     r->payload.size = sizeof r->payload;
     if (!r->session) {
         return rt_fail(err, RT_ERR_IO, 0, "%s: not a directory", options->session_dir);
@@ -271,6 +273,10 @@ static rt_status start(run *r, const rt_run_options *options, const rt_command *
                                                  WT_EXECUTEONLYONCE)) {
         r->wait = NULL;
     }
+    /* Windows does not let anybody delete or rename a directory that a process is in. */
+    wchar_t system[MAX_PATH];
+    UINT n = GetSystemDirectoryW(system, MAX_PATH);
+    if (n && n < MAX_PATH) SetCurrentDirectoryW(system);
     ResumeThread(info.hThread);
     CloseHandle(info.hThread);
     return RT_OK;
@@ -623,6 +629,7 @@ static void finish(run *r) {
     while (r->running.count) remove_process(&r->running, 0);
     free(r->running.items);
     if (r->library) FreeLibrary(r->library);
+    free(r->directory);
     free(r->session);
 }
 
@@ -646,6 +653,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
         filter f = {sink, {NULL, 0, 0}, r.root.pid, 0, false};
         rt_sink through = {pass, &f};
         uint64_t until = wait_for_command(&r);
+        if (r.directory) SetCurrentDirectoryW(r.directory);
         f.until = until - start_us;
         GetExitCodeProcess(r.root.handle, &code);
         result->code = (int64_t)code;

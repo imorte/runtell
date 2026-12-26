@@ -1177,6 +1177,42 @@ static void test_deleted(void) {
     }
 }
 
+/* The command may delete or rename the directory in which Runtell was started. */
+static void test_directory(void) {
+    static const wchar_t *const commands[] = {L"rd inner", L"ren inner other"};
+    wchar_t outside[MAX_PATH], runtell[MAX_PATH], line[2000];
+    wcscpy(outside, home);
+    wcscpy(runtell, join(library_dir, L"..\\..\\bin\\runtell.exe"));
+    for (size_t i = 0; i < COUNT(commands); i++) {
+        /* On its own, and as the whole program with a record that has nowhere to go. */
+        for (int whole = 0; whole < 2; whole++) {
+            swprintf(home, MAX_PATH, L"%ls\\inner", outside);
+            CreateDirectoryW(home, NULL);
+            swprintf(line, 2000, L"cmd.exe /d /c \"cd .. & %ls\"", commands[i]);
+            if (whole) {
+                wchar_t with[2000];
+                swprintf(with, 2000, L"\"%ls\" -o runtell-test.rec %ls", runtell, line);
+                CHECK(run_line(with, L"out.txt", NULL, NULL) == 0);
+            } else {
+                outcome o = run_typed(NULL, line);
+                CHECK(o.tool_code == 0 && o.record.code == 0 && o.output[0] == '\0');
+                release(&o);
+            }
+            CHECK(GetFileAttributesW(home) == INVALID_FILE_ATTRIBUTES);
+            RemoveDirectoryW(home);
+            wcscpy(home, outside);
+            RemoveDirectoryW(in_home(L"other"));
+        }
+    }
+    CHECK(GetFileAttributesW(L"C:\\Windows\\System32\\runtell-test.rec") ==
+          INVALID_FILE_ATTRIBUTES);
+
+    /* If it is still there, the record goes there. */
+    swprintf(line, 2000, L"\"%ls\" -o runtell-test.rec \"%ls\" exit 5", runtell, probe64);
+    CHECK(run_line(line, L"out.txt", NULL, NULL) == 5);
+    CHECK(GetFileAttributesW(in_home(L"runtell-test.rec")) != INVALID_FILE_ATTRIBUTES);
+}
+
 /* What a process does not need of its segment is given back when it ends. */
 static void test_disk(void) {
     int before = failures;
@@ -1845,6 +1881,7 @@ int wmain(int argc, wchar_t **argv) {
         {L"crash", test_crash},
         {L"damaged", test_damaged},
         {L"deleted", test_deleted},
+        {L"directory", test_directory},
         {L"disk", test_disk},
         {L"existed", test_existed},
         {L"files", test_files},

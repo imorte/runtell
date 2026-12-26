@@ -442,6 +442,14 @@ static FILE *open_device(const wchar_t *path) {
     return NULL;
 }
 
+static char *absolute_path(const wchar_t *path) {
+    DWORD n = GetFullPathNameW(path, 0, NULL, NULL);
+    wchar_t *full = n > 0 ? malloc(n * sizeof *full) : NULL;
+    char *text = full && GetFullPathNameW(path, n, full, NULL) < n ? to_utf8(full) : NULL;
+    free(full);
+    return text;
+}
+
 rt_status rt_output_check(rt_output *o, const char *path, rt_error *err) {
     memset(o, 0, sizeof *o);
     wchar_t *target = to_wide(path);
@@ -449,10 +457,11 @@ rt_status rt_output_check(rt_output *o, const char *path, rt_error *err) {
     DWORD kind = GetFileAttributesW(target);
     bool directory = kind != INVALID_FILE_ATTRIBUTES && (kind & FILE_ATTRIBUTE_DIRECTORY);
     if (!directory) o->file = open_device(target);
+    /* While the command runs, Runtell can lose the directory that `path` starts from. */
+    if (!directory && !o->file) o->path = absolute_path(target);
     free(target);
     if (directory) return rt_fail(err, RT_ERR_IO, 0, "%s: it is a directory", cannot_write);
     if (o->file) return RT_OK;
-    o->path = _strdup(path);
     if (!o->path) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
     rt_status status = rt_output_open(o, err);
     if (status != RT_OK) {
