@@ -291,9 +291,14 @@ static const char *file_of(const rt_event *e) {
     return e->u.process.script ? e->u.process.script : e->u.process.path;
 }
 
+/* Several rows can be the same. Then it is about the first ones. */
+static void set_processes(rt_row *row, const size_t pair[2]) {
+    if (row && row->times == 1) memcpy(row->process, pair, sizeof row->process);
+}
+
 /* `node` was another file. That the same path led to another one is found by compare_contents. */
-static void compare_paths(rt_comparison *c, const char *a, const char *b) {
-    rt_text name = {0}, what = {0}, first = {0}, second = {0}, ignored = {0};
+static void compare_paths(rt_comparison *c, const size_t pair[2], const char *a, const char *b) {
+    rt_text name = {0}, first = {0}, second = {0}, ignored = {0};
     if (!c->same_system || strcmp(a, b) == 0) return;
     if (rt_made_by_run(&c->sides[0].made, a) || rt_made_by_run(&c->sides[1].made, b)) return;
     const bool same = rt_find_content(&c->sides[0], a) && rt_find_content(&c->sides[1], b) &&
@@ -303,18 +308,15 @@ static void compare_paths(rt_comparison *c, const char *a, const char *b) {
     rt_show_string(&name, rt_base_name(b));
     rt_show_path(&first, a, false);
     rt_show_path(&second, b, false);
-    rt_put_both(&what, rt_text_string(&first), rt_text_string(&second));
-    if (first.failed || second.failed) what.failed = true;
-    rt_text_free(&first);
-    rt_text_free(&second);
-    rt_rows_add(&c->programs, 0, &name, &what);
+    set_processes(rt_rows_add_both(&c->programs, 0, &name, &first, &second), pair);
 }
 
 /* The program, or the script and the program that runs it. */
-static void compare_programs(rt_comparison *c, const rt_event *a, const rt_event *b) {
+static void compare_programs(rt_comparison *c, const size_t pair[2], const rt_event *a,
+                             const rt_event *b) {
     const bool scripts = a->u.process.script && b->u.process.script;
-    compare_paths(c, file_of(a), file_of(b));
-    if (scripts) compare_paths(c, a->u.process.path, b->u.process.path);
+    compare_paths(c, pair, file_of(a), file_of(b));
+    if (scripts) compare_paths(c, pair, a->u.process.path, b->u.process.path);
 }
 
 /* Programs and scripts that ran in either run, whether or not their processes have a partner. */
@@ -382,7 +384,8 @@ static bool is_same_way(const rt_comparison *c, int side, const rt_process *othe
     return !c->same_system && rt_classify(path) != RT_CLASS_OTHER;
 }
 
-static void compare_ways(rt_comparison *c, const rt_process *const pair[2]) {
+static void compare_ways(rt_comparison *c, const size_t numbers[2],
+                         const rt_process *const pair[2]) {
     for (int side = 0; side < 2; side++) {
         const rt_program *q = pair[side]->first;
         for (int i = 0; q && q != pair[side]->last && i < LONGEST_WAY; q = q->next, i++) {
@@ -391,8 +394,10 @@ static void compare_ways(rt_comparison *c, const rt_process *const pair[2]) {
             put_command(&name, pair[side]->last->event, false);
             rt_text_put(&what, "started by way of ");
             rt_show_path(&what, file_of(q->event), false);
-            rt_text_put(&what, rt_only_in(side));
-            rt_rows_add(&c->programs, 2, &name, &what);
+            if (what.failed) c->out.failed = true;
+            set_processes(rt_rows_add_single(&c->programs, 2, &name, rt_text_string(&what), side),
+                          numbers);
+            rt_text_free(&what);
         }
     }
 }
@@ -435,8 +440,8 @@ static const char *skip_same_words(const char *a, const char *b) {
  * Shows only the arguments between the first and the last that differ. Returns false if there is
  * none.
  */
-static bool show_arguments(rt_comparison *c, const rt_event *const pair[2], likeness how,
-                           rt_rows *rows) {
+static bool show_arguments(rt_comparison *c, const size_t numbers[2],
+                           const rt_event *const pair[2], likeness how, rt_rows *rows) {
     const char *const *lists[2] = {rt_program_arguments(pair[0]), rt_program_arguments(pair[1])};
     size_t start = 1, counts[2] = {0, 0};
     for (int side = 0; side < 2; side++) {
@@ -453,7 +458,7 @@ static bool show_arguments(rt_comparison *c, const rt_event *const pair[2], like
         counts[1]--;
     }
     if (counts[0] == start && counts[1] == start) return false;
-    rt_text name = {0}, what = {0}, shown[2] = {{0}, {0}};
+    rt_text name = {0}, shown[2] = {{0}, {0}};
     const bool one_each = counts[0] == start + 1 && counts[1] == start + 1;
     for (int side = 0; side < 2; side++) {
         for (size_t i = start; i < counts[side] && shown[side].length < COLUMNS; i++) {
@@ -462,27 +467,31 @@ static bool show_arguments(rt_comparison *c, const rt_event *const pair[2], like
             if (i > start) rt_text_putc(&shown[side], ' ');
             rt_show_shortened(&shown[side], argument, COLUMNS - shown[side].length);
         }
-        if (shown[side].failed) what.failed = true;
     }
     put_command(&name, pair[1], false);
+    rt_row *row;
     if (counts[0] > start && counts[1] > start) {
-        rt_put_both(&what, rt_text_string(&shown[0]), rt_text_string(&shown[1]));
+        row = rt_rows_add_both(rows, 1, &name, &shown[0], &shown[1]);
     } else {
         const int side = counts[1] > start;
+        rt_text what = {0};
         rt_text_put(&what, "with ");
         rt_text_put(&what, rt_text_string(&shown[side]));
-        rt_text_put(&what, rt_only_in(side));
+        if (what.failed || shown[side].failed) c->out.failed = true;
+        row = rt_rows_add_single(rows, 1, &name, rt_text_string(&what), side);
+        rt_text_free(&what);
+        rt_text_free(&shown[0]);
+        rt_text_free(&shown[1]);
     }
-    rt_text_free(&shown[0]);
-    rt_text_free(&shown[1]);
-    rt_rows_add(rows, 1, &name, &what);
+    set_processes(row, numbers);
     return true;
 }
 
 /* What looks as if it was different every time is only counted. */
-static void compare_arguments(rt_comparison *c, const rt_event *const pair[2]) {
-    if (show_arguments(c, pair, LIKE_LOOSELY, &c->processes)) return;
-    show_arguments(c, pair, LIKE_EXACTLY, &c->left_arguments);
+static void compare_arguments(rt_comparison *c, const size_t numbers[2],
+                              const rt_event *const pair[2]) {
+    if (show_arguments(c, numbers, pair, LIKE_LOOSELY, &c->processes)) return;
+    show_arguments(c, numbers, pair, LIKE_EXACTLY, &c->left_arguments);
 }
 
 static bool same_exit(const rt_process *a, const rt_process *b) {
@@ -510,15 +519,12 @@ static void compare_exits(rt_comparison *c) {
             c->sides[0].partner[second->partner[i]] == i) {
             const rt_process *other = process_at(c, 0, second->partner[i]);
             if (!below && other->first && !same_exit(other, process)) {
-                rt_text name = {0}, what = {0}, first = {0}, last = {0};
+                const size_t pair[2] = {second->partner[i], i};
+                rt_text name = {0}, first = {0}, last = {0};
                 put_command(&name, process->last->event, true);
                 rt_show_exit(&first, other->exit->u.exit.code, other->exit->u.exit.signal);
                 rt_show_exit(&last, process->exit->u.exit.code, process->exit->u.exit.signal);
-                rt_put_both(&what, rt_text_string(&first), rt_text_string(&last));
-                if (first.failed || last.failed) what.failed = true;
-                rt_text_free(&first);
-                rt_text_free(&last);
-                rt_rows_add(&c->processes, 0, &name, &what);
+                set_processes(rt_rows_add_both(&c->processes, 0, &name, &first, &last), pair);
                 below = true;
             }
         }
@@ -543,7 +549,9 @@ static void add_singles(rt_comparison *c, int side) {
             rt_text_put(&what, " -> ");
             rt_show_exit(&what, process->exit->u.exit.code, process->exit->u.exit.signal);
         }
-        rt_rows_add(&c->processes, 2, &name, &what);
+        size_t pair[2] = {RT_NO_PROCESS, RT_NO_PROCESS};
+        pair[side] = i;
+        set_processes(rt_rows_add(&c->processes, 2, &name, &what), pair);
     }
 }
 
@@ -557,13 +565,14 @@ void rt_compare_processes(rt_comparison *c) {
         for (size_t i = 0; i < c->sides[1].programs.count; i++) {
             size_t partner = c->sides[1].partner[i];
             if (partner == RT_NO_PROCESS || c->sides[0].partner[partner] != i) continue;
+            const size_t numbers[2] = {partner, i};
             const rt_process *pair[2] = {process_at(c, 0, partner), process_at(c, 1, i)};
             if (!pair[0]->first || !pair[1]->first) continue;
             const rt_event *last[2] = {pair[0]->last->event, pair[1]->last->event};
             const bool same_name = p.kin[0][partner].name == p.kin[1][i].name;
-            if (same_name) compare_programs(c, last[0], last[1]);
-            compare_ways(c, pair);
-            if (same_name) compare_arguments(c, last);
+            if (same_name) compare_programs(c, numbers, last[0], last[1]);
+            compare_ways(c, numbers, pair);
+            if (same_name) compare_arguments(c, numbers, last);
         }
         compare_exits(c);
         add_singles(c, 0);

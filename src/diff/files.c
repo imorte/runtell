@@ -58,11 +58,26 @@ static uint64_t hash_path(const char *path) {
     return rt_hash(0, path, strlen(path));
 }
 
-static void add_file_row(rt_rows *rows, int rank, const char *path, bool directory,
-                         rt_text *what) {
+static void add_file_row(rt_rows *rows, int rank, const char *path, rt_text *what) {
+    rt_text name = {0};
+    rt_show_path(&name, path, false);
+    rt_rows_add(rows, rank, &name, what);
+}
+
+static void add_file_in_both(rt_rows *rows, int rank, const char *path, bool directory,
+                             const char *a, const char *b) {
+    rt_text name = {0}, first = {0}, second = {0};
+    rt_show_path(&name, path, directory);
+    rt_text_put(&first, a);
+    rt_text_put(&second, b);
+    rt_rows_add_both(rows, rank, &name, &first, &second);
+}
+
+static void add_file_in_one(rt_rows *rows, int rank, const char *path, bool directory,
+                            const char *what, int side) {
     rt_text name = {0};
     rt_show_path(&name, path, directory);
-    rt_rows_add(rows, rank, &name, what);
+    rt_rows_add_single(rows, rank, &name, what, side);
 }
 
 /* ---- What was read ---- */
@@ -209,15 +224,11 @@ static void compare_versions(joint *j) {
             memcmp(a->version, b->version, a->version_length) == 0) {
             continue;
         }
-        rt_text name = {0}, what = {0}, first = {0}, second = {0};
+        rt_text name = {0}, first = {0}, second = {0};
         put_part(&name, a->name, a->name_length);
         put_part(&first, a->version, a->version_length);
         put_part(&second, b->version, b->version_length);
-        rt_put_both(&what, rt_text_string(&first), rt_text_string(&second));
-        if (first.failed || second.failed) what.failed = true;
-        rt_text_free(&first);
-        rt_text_free(&second);
-        rt_rows_add(&j->c->libraries, 2, &name, &what);
+        rt_rows_add_both(&j->c->libraries, 2, &name, &first, &second);
     }
 }
 
@@ -250,7 +261,7 @@ static void judge_refusal(joint *j, rt_node *node, const char *path, rt_class cl
     const unsigned flags = side ? node->state : node->flags;
     const unsigned other = side ? node->flags : node->state;
     const bool written = !other && rt_made_by_run(&c->sides[!side].made, path);
-    rt_text what = {0}, pattern = {0};
+    rt_text pattern = {0};
     const bool random = rt_made_path(&c->sides[side].made, path, &pattern);
     rt_text_free(&pattern);
     if (rt_fails_everywhere(path) || is_below_difference(node) || (random && !written)) {
@@ -263,23 +274,22 @@ static void judge_refusal(joint *j, rt_node *node, const char *path, rt_class cl
         return;
     }
     node->origin = "";
+    const bool directory = node->first_child != NULL;
     if (other || written) {
         const char *names[2];
         names[side] = name_of_state(flags);
         names[!side] = written ? "written" : name_of_state(other);
-        rt_put_both(&what, names[0], names[1]);
+        add_file_in_both(rows_of(c, class), rank_of(path), path, directory, names[0], names[1]);
     } else {
-        rt_text_format(&what, "%s%s", name_of_state(flags), rt_only_in(side));
+        add_file_in_one(rows_of(c, class), rank_of(path) + 5, path, directory,
+                        name_of_state(flags), side);
     }
-    add_file_row(rows_of(c, class), rank_of(path) + (other || written ? 0 : 5), path,
-                 node->first_child != NULL, &what);
 }
 
 /* Found by one, but not by the other: hardly ever by chance. */
 static void judge_conflict(joint *j, rt_node *node, const char *path, rt_class class) {
     rt_comparison *c = j->c;
     const int side = state_of(node->flags) == STATE_MISSING; /* which one has it */
-    rt_text what = {0};
     if (class == RT_CLASS_CACHE || class == RT_CLASS_DEVICE) {
         leave_out(c, RT_LEFT_CACHES, side, path);
         return;
@@ -291,10 +301,10 @@ static void judge_conflict(joint *j, rt_node *node, const char *path, rt_class c
         return;
     }
     node->origin = "";
-    rt_put_both(&what, name_of_state(node->flags), name_of_state(node->state));
     const bool library = (node->flags | node->state) & (RT_USED_LOADED | RT_USED_NOT_LOADED);
-    add_file_row(library ? &c->libraries : rows_of(c, class), rank_of(path), path,
-                 node->first_child != NULL, &what);
+    add_file_in_both(library ? &c->libraries : rows_of(c, class), rank_of(path), path,
+                     node->first_child != NULL, name_of_state(node->flags),
+                     name_of_state(node->state));
 }
 
 /* Only one of them has used it. */
@@ -312,16 +322,14 @@ static void judge_single(joint *j, const char *path, rt_class class, int side, u
         if (found == STATE_MISSING && rt_is_env_file(path)) {
             rt_text what = {0};
             rt_text_format(&what, "looked for%s, not found", rt_only_in(side));
-            add_file_row(&c->settings, 5, path, false, &what);
+            add_file_row(&c->settings, 5, path, &what);
         } else {
             leave_out(c, RT_LEFT_LOOKED, side, path);
         }
     } else if (flags & RT_USED_LOADED) {
         return; /* see compare_libraries */
     } else if (class == RT_CLASS_CONFIG) {
-        rt_text what = {0};
-        rt_text_format(&what, "%s%s", name_of_state(flags), rt_only_in(side));
-        add_file_row(&c->settings, 5 + rank_of(path), path, false, &what);
+        add_file_in_one(&c->settings, 5 + rank_of(path), path, false, name_of_state(flags), side);
     } else if (class == RT_CLASS_OTHER && flags & RT_USED_READ) {
         rt_node *shown = rt_tree_add(&c->read[side], path);
         if (shown) shown->flags = RT_SHOW_FILE;
@@ -350,8 +358,7 @@ static void judge(void *context, rt_node *node, const char *path) {
         if (!rt_is_program(c, path) && (c->same_system || class != RT_CLASS_SYSTEM) &&
             rt_contents_differ(c, path, path, &what)) {
             const bool library = (node->flags | node->state) & RT_USED_LOADED;
-            add_file_row(library ? &c->libraries : rows_of(c, class), rank_of(path), path, false,
-                         &what);
+            add_file_row(library ? &c->libraries : rows_of(c, class), rank_of(path), path, &what);
         } else if (a != b) {
             leave_out(c, RT_LEFT_LOOKED, b == STATE_USED, path);
         }
@@ -408,7 +415,7 @@ static void add_first_library(void *context, rt_node *node, const char *path) {
 }
 
 static void add_library_row(rt_comparison *c, const char *a, const char *b) {
-    rt_text name = {0}, what = {0}, first = {0}, second = {0}, ignored = {0};
+    rt_text name = {0}, first = {0}, second = {0}, ignored = {0};
     const char *stem, *any = a ? a : b;
     size_t length = stem_of(any, &stem);
     if (!c->same_system) {
@@ -426,15 +433,10 @@ static void add_library_row(rt_comparison *c, const char *a, const char *b) {
         put_part(&name, stem, length);
         rt_show_path(&first, a, false);
         rt_show_path(&second, b, false);
-        rt_put_both(&what, rt_text_string(&first), rt_text_string(&second));
+        rt_rows_add_both(&c->libraries, 1, &name, &first, &second);
     } else {
-        rt_show_path(&name, any, false);
-        rt_text_format(&what, "loaded%s", rt_only_in(a == NULL));
+        add_file_in_one(&c->libraries, 6, any, false, "loaded", a == NULL);
     }
-    if (first.failed || second.failed) what.failed = true;
-    rt_text_free(&first);
-    rt_text_free(&second);
-    rt_rows_add(&c->libraries, a && b ? 1 : 6, &name, &what);
 }
 
 static void add_second_library(void *context, rt_node *node, const char *path) {

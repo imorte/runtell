@@ -10,17 +10,6 @@
 
 /* ---- For all parts ---- */
 
-void rt_put_both(rt_text *out, const char *a, const char *b) {
-    rt_text_put(out, a);
-    rt_text_put(out, " in A, ");
-    rt_text_put(out, b);
-    rt_text_put(out, " in B");
-}
-
-const char *rt_only_in(int side) {
-    return side ? " only in B" : " only in A";
-}
-
 const rt_content *rt_find_content(const rt_side *side, const char *path) {
     const size_t *index = rt_map_find(&side->contents, rt_hash(0, path, strlen(path)));
     return index ? &side->record->contents[*index] : NULL;
@@ -122,12 +111,11 @@ static bool has_files(const rt_tree trees[2]) {
     return !is_empty(&trees[0]) || !is_empty(&trees[1]);
 }
 
-/* `verb` has a space at the end if it is not empty. */
 static void show_trees(rt_comparison *c, rt_tree trees[2], const char *verb, size_t lines) {
     for (int side = 0; side < 2; side++) {
         rt_text prefix = {0};
         if (is_empty(&trees[side])) continue;
-        rt_text_format(&prefix, "  %s%s  ", verb, rt_only_in(side) + 1);
+        rt_text_format(&prefix, "  %s%s%s  ", verb, *verb ? " " : "", rt_only_in(side) + 1);
         rt_show_files(&c->out, &trees[side], rt_text_string(&prefix), "file", NULL,
                       c->options->all ? RT_NO_LIMIT : lines);
         if (prefix.failed) c->out.failed = true;
@@ -160,6 +148,9 @@ static void show_title(rt_comparison *c) {
         rt_show_duration(&c->out, duration_of(&c->sides[side]));
         rt_text_putc(&c->out, '\n');
     }
+}
+
+static void show_systems(rt_comparison *c) {
     const rt_header *a = &c->sides[0].record->header, *b = &c->sides[1].record->header;
     if (!c->same_system) {
         rt_text_put(&c->out, "Different systems, ");
@@ -213,14 +204,21 @@ static void show_gaps(rt_comparison *c) {
 static void add_rest(rt_comparison *c, bool *first, size_t count, const char *one,
                      const char *many) {
     if (!count) return;
-    if (*first) {
-        rt_text_put(&c->out, c->options->color ? "\x1b[1mLeft out\x1b[0m" : "Left out");
-        rt_text_put(&c->out, ", because it hardly ever matters: ");
-    } else {
-        rt_text_put(&c->out, ", ");
-    }
+    if (!*first) rt_text_put(&c->out, ", ");
     rt_show_count(&c->out, count, one, many);
     *first = false;
+}
+
+void rt_comparison_rest(rt_comparison *c) {
+    bool first = true;
+    add_rest(c, &first, c->left_files[RT_LEFT_TOOLS], "file of tools", "files of tools");
+    add_rest(c, &first, c->left_files[RT_LEFT_CACHES], "file in caches", "files in caches");
+    add_rest(c, &first, c->left_files[RT_LEFT_LOOKED], "file only looked for in one run",
+             "files only looked for in one run");
+    add_rest(c, &first, c->left_variables.count, "variable", NULL);
+    add_rest(c, &first, c->left_network.count, "connection", NULL);
+    add_rest(c, &first, c->left_arguments.count, "argument that looks random",
+             "arguments that look random");
 }
 
 static void show_rest(rt_comparison *c) {
@@ -229,7 +227,6 @@ static void show_rest(rt_comparison *c) {
         [RT_LEFT_CACHES] = "Files in caches",
         [RT_LEFT_LOOKED] = "Only looked for",
     };
-    bool first = true;
     if (c->options->all) {
         show_rows(c, "Other variables", &c->left_variables, RT_NO_LIMIT);
         show_rows(c, "Other connections", &c->left_network, RT_NO_LIMIT);
@@ -240,15 +237,14 @@ static void show_rest(rt_comparison *c) {
         }
         return;
     }
-    add_rest(c, &first, c->left_files[RT_LEFT_TOOLS], "file of tools", "files of tools");
-    add_rest(c, &first, c->left_files[RT_LEFT_CACHES], "file in caches", "files in caches");
-    add_rest(c, &first, c->left_files[RT_LEFT_LOOKED], "file only looked for in one run",
-             "files only looked for in one run");
-    add_rest(c, &first, c->left_variables.count, "variable", NULL);
-    add_rest(c, &first, c->left_network.count, "connection", NULL);
-    add_rest(c, &first, c->left_arguments.count, "argument that looks random",
-             "arguments that look random");
-    if (!first) rt_text_putc(&c->out, '\n');
+    const size_t start = c->out.length;
+    rt_text_put(&c->out, c->options->color ? "\x1b[1mLeft out\x1b[0m" : "Left out");
+    rt_text_put(&c->out, ", because it hardly ever matters: ");
+    const size_t before = c->out.length;
+    rt_comparison_rest(c);
+    if (c->out.failed) return;
+    if (c->out.length > before) rt_text_putc(&c->out, '\n');
+    else c->out.data[c->out.length = start] = '\0';
 }
 
 /* Without them it can look as if all files were the same. */
@@ -275,25 +271,58 @@ static bool has_differences(const rt_comparison *c) {
            has_files(c->written) || has_files(c->deleted) || c->amounts.count;
 }
 
-static void show(rt_comparison *c, bool same_exit, bool differs) {
+void rt_comparison_sections(rt_comparison *c, rt_section sections[RT_SECTIONS]) {
+    const rt_section settings = {"Settings", &c->settings, 8};
+    const rt_section variables = {"Environment variables", &c->variables, 10};
+    const rt_section all[RT_SECTIONS] = {
+        c->variables_first ? variables : settings,
+        c->variables_first ? settings : variables,
+        {"Programs", &c->programs, 6},
+        {"Libraries", &c->libraries, 6},
+        {"Files", &c->files, 8},
+        {"Network", &c->network, 6},
+        {"What programs did", &c->processes, 8},
+    };
+    memcpy(sections, all, sizeof all);
+}
+
+void rt_comparison_files(rt_comparison *c, rt_file_section sections[RT_FILE_SECTIONS]) {
+    const rt_file_section all[RT_FILE_SECTIONS] = {
+        {"Other files read", "", c->read, 5},
+        {"Changed", "wrote", c->written, 5},
+        {"Changed", "deleted", c->deleted, 3},
+    };
+    memcpy(sections, all, sizeof all);
+}
+
+void rt_comparison_notes(rt_comparison *c) {
+    show_systems(c);
+    show_gaps(c);
+    show_missing_contents(c);
+}
+
+static void show(rt_comparison *c) {
+    rt_section sections[RT_SECTIONS];
+    rt_file_section files[RT_FILE_SECTIONS];
+    rt_comparison_sections(c, sections);
+    rt_comparison_files(c, files);
     show_title(c);
-    if (c->variables_first) show_rows(c, "Environment variables", &c->variables, 10);
-    show_rows(c, "Settings", &c->settings, 8);
-    if (!c->variables_first) show_rows(c, "Environment variables", &c->variables, 10);
-    show_rows(c, "Programs", &c->programs, 6);
-    show_rows(c, "Libraries", &c->libraries, 6);
-    show_rows(c, "Files", &c->files, 8);
-    show_rows(c, "Network", &c->network, 6);
-    show_rows(c, "What programs did", &c->processes, 8);
-    if (has_files(c->read)) heading(c, "Other files read");
-    show_trees(c, c->read, "", 5);
-    if (has_files(c->written) || has_files(c->deleted) || c->amounts.count) {
-        heading(c, "Changed");
+    show_systems(c);
+    for (int i = 0; i < RT_SECTIONS; i++) {
+        show_rows(c, sections[i].title, sections[i].rows, sections[i].lines);
     }
-    rt_rows_show(&c->amounts, &c->out, c->options->all ? RT_NO_LIMIT : 4);
-    show_trees(c, c->written, "wrote ", 5);
-    show_trees(c, c->deleted, "deleted ", 3);
-    if (!differs) heading(c, same_exit ? "No differences that matter" : "No other differences");
+    const char *title = NULL;
+    for (int i = 0; i < RT_FILE_SECTIONS; i++) {
+        const bool amounts = i == RT_CHANGED_SECTION && c->amounts.count;
+        if (!amounts && !has_files(files[i].trees)) continue;
+        if (!title || strcmp(title, files[i].title) != 0) heading(c, files[i].title);
+        title = files[i].title;
+        if (amounts) rt_rows_show(&c->amounts, &c->out, c->options->all ? RT_NO_LIMIT : 4);
+        show_trees(c, files[i].trees, files[i].verb, files[i].lines);
+    }
+    if (!c->differs) {
+        heading(c, c->same_exit ? "No differences that matter" : "No other differences");
+    }
     show_gaps(c);
     show_missing_contents(c);
     show_rest(c);
@@ -323,31 +352,50 @@ static bool write_out(const rt_text *text, FILE *out) {
     return fwrite(rt_text_string(text), 1, text->length, out) == text->length && fflush(out) == 0;
 }
 
+rt_status rt_comparison_make(rt_comparison *c, const rt_record *a, const rt_record *b,
+                             const rt_diff_options *options, rt_error *err) {
+    rt_tree *trees[TREES];
+    rt_rows *sections[SECTIONS];
+    memset(c, 0, sizeof *c);
+    c->options = options;
+    c->same_system = strcmp(a->header.os, b->header.os) == 0 &&
+                     strcmp(a->header.arch, b->header.arch) == 0;
+    c->has_contents = a->content_count && b->content_count;
+    list_parts(c, trees, sections);
+    for (int i = 0; i < TREES; i++) rt_tree_init(trees[i]);
+    rt_status status = collect(&c->sides[0], a, err);
+    if (status == RT_OK) status = collect(&c->sides[1], b, err);
+    if (status == RT_OK) status = rt_made_match(&c->sides[0].made, &c->sides[1].made, err);
+    if (status != RT_OK) return status;
+    rt_compare_processes(c);
+    if (!c->out.failed) rt_compare_files(c);
+    rt_compare_variables(c);
+    rt_compare_network(c);
+    c->same_exit = same_end(a, b);
+    c->differs = has_differences(c);
+    for (int i = 0; i < TREES; i++) c->out.failed |= trees[i]->failed;
+    for (int i = 0; i < SECTIONS; i++) c->out.failed |= sections[i]->failed;
+    return c->out.failed ? rt_fail(err, RT_ERR_NOMEM, 0, "out of memory") : RT_OK;
+}
+
+void rt_comparison_free(rt_comparison *c) {
+    rt_tree *trees[TREES];
+    rt_rows *sections[SECTIONS];
+    list_parts(c, trees, sections);
+    for (int i = 0; i < TREES; i++) rt_tree_free(trees[i]);
+    for (int i = 0; i < SECTIONS; i++) rt_rows_free(sections[i]);
+    free_side(&c->sides[0]);
+    free_side(&c->sides[1]);
+    rt_text_free(&c->out);
+}
+
 rt_status rt_diff_print(const rt_record *a, const rt_record *b, const rt_diff_options *options,
                         FILE *out, bool *differs, rt_error *err) {
     rt_comparison c;
-    rt_tree *trees[TREES];
-    rt_rows *sections[SECTIONS];
-    memset(&c, 0, sizeof c);
-    c.options = options;
-    c.same_system = strcmp(a->header.os, b->header.os) == 0 &&
-                    strcmp(a->header.arch, b->header.arch) == 0;
-    c.has_contents = a->content_count && b->content_count;
-    list_parts(&c, trees, sections);
-    for (int i = 0; i < TREES; i++) rt_tree_init(trees[i]);
-    rt_status status = collect(&c.sides[0], a, err);
-    if (status == RT_OK) status = collect(&c.sides[1], b, err);
-    if (status == RT_OK) status = rt_made_match(&c.sides[0].made, &c.sides[1].made, err);
+    rt_status status = rt_comparison_make(&c, a, b, options, err);
     if (status == RT_OK) {
-        rt_compare_processes(&c);
-        if (!c.out.failed) rt_compare_files(&c);
-        rt_compare_variables(&c);
-        rt_compare_network(&c);
-        const bool same_exit = same_end(a, b), others = has_differences(&c);
-        *differs = others || !same_exit;
-        show(&c, same_exit, others);
-        for (int i = 0; i < TREES; i++) c.out.failed |= trees[i]->failed;
-        for (int i = 0; i < SECTIONS; i++) c.out.failed |= sections[i]->failed;
+        *differs = c.differs || !c.same_exit;
+        show(&c);
         if (c.out.failed) {
             status = rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
         } else if (!write_out(&c.out, out)) {
@@ -355,10 +403,6 @@ rt_status rt_diff_print(const rt_record *a, const rt_record *b, const rt_diff_op
                              strerror(errno));
         }
     }
-    for (int i = 0; i < TREES; i++) rt_tree_free(trees[i]);
-    for (int i = 0; i < SECTIONS; i++) rt_rows_free(sections[i]);
-    free_side(&c.sides[0]);
-    free_side(&c.sides[1]);
-    rt_text_free(&c.out);
+    rt_comparison_free(&c);
     return status;
 }

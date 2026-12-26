@@ -107,18 +107,15 @@ static void put_knowledge(rt_text *out, const knowledge *k, bool is_set, bool sa
 }
 
 static void add_variable(rt_rows *rows, const entry *e, int rank, const bool is_set[2]) {
-    rt_text raw = {0}, name = {0}, what = {0}, first = {0}, second = {0};
+    rt_text raw = {0}, name = {0}, first = {0}, second = {0};
     const bool says_who = is_set[0] && is_set[1] && e->runs[0].given != e->runs[1].given;
     rt_text_add(&raw, e->name, e->length);
     rt_show_shortened(&name, rt_text_string(&raw), 60);
     put_knowledge(&first, &e->runs[0], is_set[0], says_who);
     put_knowledge(&second, &e->runs[1], is_set[1], says_who);
-    rt_put_both(&what, rt_text_string(&first), rt_text_string(&second));
-    if (raw.failed || first.failed || second.failed) what.failed = true;
+    if (raw.failed) name.failed = true;
     rt_text_free(&raw);
-    rt_text_free(&first);
-    rt_text_free(&second);
-    rt_rows_add(rows, rank, &name, &what);
+    rt_rows_add_both(rows, rank, &name, &first, &second);
 }
 
 /* Language, time zone and where libraries are found: they change what other programs do. */
@@ -237,20 +234,20 @@ static bool is_chosen(const contact *one, int side) {
 static void add_contact(rt_comparison *c, const contact *one, bool has_twin) {
     const rt_peer *a = one->peers[0], *b = one->peers[1];
     const bool matters = (a && one->matters[0]) || (b && one->matters[1]);
-    rt_text name = {0}, what = {0};
+    rt_rows *rows = matters && !has_twin ? &c->network : &c->left_network;
     const rt_peer *any = b ? b : a;
-    int rank = 2;
-    if (a && b) {
-        if (result_of(a) == result_of(b)) return;
-        rt_put_both(&what, rt_network_verb(a, result_of(a)), rt_network_verb(b, result_of(b)));
-        rank = 0;
-    } else {
-        rt_result result = result_of(any);
-        rt_text_format(&what, "%s%s", rt_network_verb(any, result), rt_only_in(a == NULL));
-        if (result != RT_RESULT_OK && result != RT_RESULT_PENDING) rank = 1;
-    }
+    const rt_result result = result_of(any);
+    rt_text name = {0}, first = {0}, second = {0};
+    if (a && b && result_of(a) == result) return;
     rt_network_show_place(&name, any);
-    rt_rows_add(matters && !has_twin ? &c->network : &c->left_network, rank, &name, &what);
+    if (a && b) {
+        rt_text_put(&first, rt_network_verb(a, result_of(a)));
+        rt_text_put(&second, rt_network_verb(b, result));
+        rt_rows_add_both(rows, 0, &name, &first, &second);
+    } else {
+        const bool worked = result == RT_RESULT_OK || result == RT_RESULT_PENDING;
+        rt_rows_add_single(rows, worked ? 2 : 1, &name, rt_network_verb(any, result), a == NULL);
+    }
 }
 
 /* Shows them, but as many of each result as both runs have are twins. */
