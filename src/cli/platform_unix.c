@@ -3,7 +3,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
 #include <limits.h>
 #include <pwd.h>
 #include <signal.h>
@@ -108,8 +107,19 @@ char *rt_library_directory(void) {
 
 /* ---- Session directory and signals ---- */
 
-/* For the signal handler. Set only while there is a directory to delete. */
-static char session_to_remove[PATH_MAX];
+static const char session_prefix[] = "runtell-";
+static const char lock_name[] = "runtell.lock";
+static const char files_name[] = "session";
+static const char lock_text[] = "This directory belongs to a Runtell that is running.\n";
+
+/*
+ * The directory of this run, its parent and its name there. Files are deleted only through
+ * descriptors: behind a path there could be something else by then. A signal handler can
+ * use them, too, while `has_session` is set.
+ */
+static int session_directory = -1;
+static int session_parent = -1;
+static char session_name[sizeof session_prefix + 6];
 static volatile sig_atomic_t has_session;
 
 /*
@@ -128,10 +138,12 @@ static void on_terminate(int number) {
     if (has_session) {
         pid_t child = fork();
         if (child == 0) {
-            execl("/bin/rm", "rm", "-rf", "--", session_to_remove, (char *)NULL);
+            if (fchdir(session_directory) != 0) _exit(127);
+            execl("/bin/rm", "rm", "-rf", "--", files_name, lock_name, (char *)NULL);
             _exit(127);
         }
         if (child > 0) waitpid(child, NULL, 0);
+        unlinkat(session_parent, session_name, AT_REMOVEDIR);
     }
     signal(number, SIG_DFL);
     raise(number);
@@ -155,11 +167,6 @@ void rt_hold_signals(void) {
     catch_signal(SIGTERM, on_terminate);
 }
 
-static const char session_prefix[] = "runtell-";
-static const char lock_name[] = "runtell.lock";
-static const char files_name[] = "session";
-static const char lock_text[] = "This directory belongs to a Runtell that is running.\n";
-
 /*
  * Creates the lock under another name and gives it its own only once it is locked. So
  * whoever finds a lock that is free knows that its Runtell is gone.
@@ -179,17 +186,40 @@ static int make_lock(int directory) {
     return -1;
 }
 
-/* Returns the path of a new directory in `parent`, or NULL. */
-static char *make_directory(const char *parent) {
-    char *path = malloc(strlen(parent) + strlen(session_prefix) + sizeof "/XXXXXX");
-    if (!path) return NULL;
-    strcpy(path, parent);
-    strcat(path, "/");
-    strcat(path, session_prefix);
-    strcat(path, "XXXXXX");
-    if (strlen(path) < sizeof session_to_remove && mkdtemp(path)) return path;
-    free(path);
-    return NULL;
+/* Can only we and those who can do anything change what is in this directory? */
+static bool is_safe(const struct stat *info, uid_t owner_of_all) {
+    if (!S_ISDIR(info->st_mode)) return false;
+    if (info->st_uid != geteuid() && info->st_uid != 0 && info->st_uid != owner_of_all) return false;
+    if (info->st_mode & S_ISVTX) return true; /* like /tmp: only the owner of a file can delete it */
+    /* A group with the number of its user has no other members. */
+    return !(info->st_mode & S_IWOTH) &&
+           (!(info->st_mode & S_IWGRP) || info->st_gid == info->st_uid);
+}
+
+/*
+ * Opens a directory for our files. After `su` or `sudo -E` TMPDIR can still be the one of
+ * somebody else, who could put links in the place of what we create or delete there. The
+ * same goes for every directory above it, so this starts at the top: what is in a safe
+ * directory stays what it is. `path` has no links in it.
+ */
+static int open_parent(const char *path) {
+    char part[PATH_MAX];
+    struct stat info;
+    if (strlen(path) >= sizeof part || lstat("/", &info) != 0) return -1;
+    uid_t owner_of_all = info.st_uid; /* not 0 in some containers */
+    for (size_t n = 0;; n++) {
+        if (path[n] == '/' || !path[n]) {
+            part[n] = '\0';
+            if (lstat(n ? part : "/", &info) != 0) return -1;
+            if (!is_safe(&info, owner_of_all)) {
+                errno = EPERM;
+                return -1;
+            }
+        }
+        if (!path[n]) break;
+        part[n] = path[n];
+    }
+    return open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 }
 
 /* ---- What killed runs have left ---- */
@@ -204,23 +234,29 @@ static bool time_is_up(const struct timespec *start) {
            CLEANING_MS;
 }
 
-/* Follows no links. Returns false if something is left. */
+/* Deeper directories are not what an observer makes. */
+#define MAX_LEVELS 64
+
+/* Follows no links. Returns false if something is left. `start` is NULL if there is time. */
 static bool remove_at(int parent, const char *name, int levels, const struct timespec *start) {
-    if (unlinkat(parent, name, 0) == 0 || errno == ENOENT) return true;
+    struct stat info;
+    if (fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT;
+    if (!S_ISDIR(info.st_mode)) return unlinkat(parent, name, 0) == 0 || errno == ENOENT;
     int fd = levels ? openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
     DIR *d = fd >= 0 ? fdopendir(fd) : NULL;
     if (!d) {
         if (fd >= 0) close(fd);
         return false;
     }
-    bool gone = true;
+    bool in_time = true;
     struct dirent *entry;
-    while (gone && (entry = readdir(d))) {
+    while (in_time && (entry = readdir(d))) {
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
-        gone = !time_is_up(start) && remove_at(dirfd(d), entry->d_name, levels - 1, start);
+        in_time = !start || !time_is_up(start);
+        if (in_time) remove_at(dirfd(d), entry->d_name, levels - 1, start);
     }
     closedir(d);
-    return gone && unlinkat(parent, name, AT_REMOVEDIR) == 0;
+    return in_time && unlinkat(parent, name, AT_REMOVEDIR) == 0;
 }
 
 static bool is_session_name(const char *name) {
@@ -257,7 +293,7 @@ static void remove_if_left(int temporary, const char *name, const struct timespe
         lock = openat(directory, lock_name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     }
     /* The lock goes last: if we do not get that far, the next run can go on. */
-    if (lock >= 0 && take_lock(directory, lock) && remove_at(directory, files_name, 16, start) &&
+    if (lock >= 0 && take_lock(directory, lock) && remove_at(directory, files_name, MAX_LEVELS, start) &&
         unlinkat(directory, lock_name, 0) == 0) {
         unlinkat(temporary, name, AT_REMOVEDIR);
     }
@@ -265,11 +301,13 @@ static void remove_if_left(int temporary, const char *name, const struct timespe
     close(directory);
 }
 
-static void remove_left_sessions(const char *parent) {
+static void remove_left_sessions(int parent) {
     struct timespec start;
     int error = errno;
-    DIR *d = clock_gettime(CLOCK_MONOTONIC, &start) == 0 ? opendir(parent) : NULL;
+    int fd = openat(parent, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR *d = fd >= 0 && clock_gettime(CLOCK_MONOTONIC, &start) == 0 ? fdopendir(fd) : NULL;
     struct dirent *entry;
+    if (!d && fd >= 0) close(fd);
     while (d && !time_is_up(&start) && (entry = readdir(d))) {
         if (is_session_name(entry->d_name)) remove_if_left(dirfd(d), entry->d_name, &start);
     }
@@ -279,61 +317,86 @@ static void remove_left_sessions(const char *parent) {
 
 /* ---- The session of this run ---- */
 
+/* Returns `a/b`, or NULL. */
+static char *join(const char *a, const char *b) {
+    char *both = malloc(strlen(a) + strlen(b) + 2);
+    if (!both) return NULL;
+    strcpy(both, a);
+    if (strcmp(a, "/") != 0) strcat(both, "/");
+    return strcat(both, b);
+}
+
+static void close_session(void) {
+    if (session_directory >= 0) close(session_directory);
+    if (session_parent >= 0) close(session_parent);
+    session_directory = session_parent = -1;
+}
+
+/* Makes a directory with a new name in `parent`, the path of `session_parent`. */
+static bool make_directories(rt_session *session, const char *parent) {
+    char pattern[] = "runtell-XXXXXX";
+    session->path = join(parent, pattern);
+    if (!session->path || !mkdtemp(session->path)) return false;
+    strcpy(session_name, session->path + strlen(session->path) - strlen(pattern));
+    session->directory = join(session->path, files_name);
+    session_directory = openat(session_parent, session_name,
+                               O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (session->directory && session_directory >= 0 &&
+        mkdirat(session_directory, files_name, 0700) == 0) {
+        return true;
+    }
+    int error = errno;
+    unlinkat(session_parent, session_name, AT_REMOVEDIR);
+    errno = error;
+    return false;
+}
+
 static bool make_session(rt_session *session, const char *parent) {
     if (!parent || !parent[0]) return false;
     char *real = realpath(parent, NULL);
-    char *path = real ? make_directory(real) : NULL;
-    char *directory = path ? malloc(strlen(path) + sizeof files_name + 1) : NULL;
-    int fd = path ? open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
-    bool made = directory && fd >= 0 && mkdirat(fd, files_name, 0700) == 0;
-    if (made) {
-        strcpy(directory, path);
-        strcat(directory, "/");
-        strcat(directory, files_name);
-        session->path = path;
-        session->directory = directory;
-        session->lock = make_lock(fd);
-        remove_left_sessions(real);
-    } else {
-        int error = errno;
-        if (path) rmdir(path);
-        free(directory);
-        free(path);
-        errno = error;
-    }
-    if (fd >= 0) close(fd);
+    session_parent = real ? open_parent(real) : -1;
+    bool made = session_parent >= 0 && make_directories(session, real);
+    int error = errno;
     free(real);
-    return made;
+    if (made) {
+        session->lock = make_lock(session_directory);
+        remove_left_sessions(session_parent);
+        return true;
+    }
+    close_session();
+    free(session->directory);
+    free(session->path);
+    session->directory = session->path = NULL;
+    errno = error;
+    return false;
 }
 
 rt_status rt_session_create(rt_session *session, rt_error *err) {
-    if (!make_session(session, getenv("TMPDIR")) && !make_session(session, "/tmp")) {
-        return rt_fail(err, RT_ERR_IO, 0, "cannot make a temporary directory: %s", strerror(errno));
+    if (make_session(session, getenv("TMPDIR")) || make_session(session, "/tmp")) {
+        has_session = 1;
+        return RT_OK;
     }
-    strcpy(session_to_remove, session->path);
-    has_session = 1;
-    return RT_OK;
-}
-
-static int remove_one(const char *path, const struct stat *info, int type, struct FTW *position) {
-    (void)info;
-    (void)type;
-    (void)position;
-    remove(path);
-    return 0;
+    if (errno == EPERM) {
+        return rt_fail(err, RT_ERR_IO, 0,
+                       "cannot make a temporary directory: others can change what is in /tmp, "
+                       "set TMPDIR to a directory of your own");
+    }
+    return rt_fail(err, RT_ERR_IO, 0, "cannot make a temporary directory: %s", strerror(errno));
 }
 
 bool rt_session_remove(rt_session *session) {
-    struct stat info;
     bool gone = false;
     /* More than once: what the command left running may still be adding files. */
     for (int i = 0; i < 5 && !gone; i++) {
-        nftw(session->directory, remove_one, 16, FTW_DEPTH | FTW_PHYS);
-        gone = lstat(session->directory, &info) != 0;
+        gone = remove_at(session_directory, files_name, MAX_LEVELS, NULL);
     }
     /* If something is left, the lock stays, so that the next run finds it. */
-    if (gone) nftw(session->path, remove_one, 16, FTW_DEPTH | FTW_PHYS);
+    if (gone) {
+        unlinkat(session_directory, lock_name, 0);
+        gone = unlinkat(session_parent, session_name, AT_REMOVEDIR) == 0;
+    }
     has_session = 0;
+    close_session();
     if (session->lock >= 0) close((int)session->lock);
     free(session->directory);
     free(session->path);

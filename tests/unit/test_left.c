@@ -312,6 +312,52 @@ static void test_foreign(void) {
 #endif
 }
 
+#ifndef _WIN32
+/* A run in a directory that others can change must leave everything there alone. */
+static void expect_untouched(void) {
+    int before = count_entries();
+    run_once();
+    CHECK(is_whole(LEFT));
+    CHECK(count_entries() == before);
+}
+
+static void test_unsafe(void) {
+    char base[2048];
+    snprintf(base, sizeof base, "%s", temporary);
+    make_session(LEFT, LOCK_TEXT END_OF_LINE);
+    CHECK(chmod(base, 0777) == 0);
+    expect_untouched();
+
+    /* The same for the directory above it. */
+    CHECK(chmod(base, 0700) == 0);
+    snprintf(temporary, sizeof temporary, "%s/inner", base);
+    make_directory(temporary);
+    set_temporary();
+    make_session(LEFT, LOCK_TEXT END_OF_LINE);
+    CHECK(chmod(base, 0777) == 0);
+    expect_untouched();
+    CHECK(chmod(base, 0700) == 0);
+
+    /* After `su` or `sudo -E` it can be the directory of somebody else. */
+    if (geteuid() == 0) {
+        CHECK(chown(temporary, 12345, 12345) == 0);
+        expect_untouched();
+        CHECK(chown(temporary, 0, 0) == 0);
+    }
+
+    /* Like /tmp: others can only add files. */
+    CHECK(chmod(base, 01777) == 0);
+    run_once();
+    CHECK(count_entries() == 0);
+    CHECK(rmdir(temporary) == 0);
+    snprintf(temporary, sizeof temporary, "%s", base);
+    set_temporary();
+    run_once();
+    CHECK(!exists(in_temporary(LEFT)));
+    CHECK(chmod(base, 0700) == 0);
+}
+#endif
+
 /* Many start at once and all want to clean up the same. */
 static void test_crowd(void) {
     enum { RUNS = 16, SESSIONS = 20 };
@@ -346,5 +392,8 @@ int main(int argc, char **argv) {
     test_killed_and_living();
     test_foreign();
     test_crowd();
+#ifndef _WIN32
+    test_unsafe();
+#endif
     return failures ? 1 : 0;
 }
