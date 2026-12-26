@@ -40,7 +40,7 @@ function(prepare)
   file(REMOVE_RECURSE ${work})
   file(MAKE_DIRECTORY ${work})
   file(WRITE ${work}/config.json "{\"mode\": \"good\"}\n")
-  file(WRITE ${work}/.env "KEY=hunter2-is-secret\n")
+  file(WRITE ${work}/.env "KEY=hunter2-is-secret") # no newline, on Windows it is longer
   file(WRITE ${work}/part.cmake "set(part 1)\n")
 endfunction()
 
@@ -101,6 +101,6 @@ expect(variable 1 "\n  APP_MODE +not set in A, set in B")
 
 # Nothing of the file with secrets but its size.
 file(STRINGS ${ROOT}/first.rec line REGEX "\"content\".*/\\.env\"")
-if(NOT line MATCHES "\"size\":22}$")
+if(NOT line MATCHES "\"size\":21}$")
   message(SEND_ERROR "the record says about .env: ${line}")
 endif()
