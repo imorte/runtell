@@ -45,6 +45,12 @@ HANDLE rt_log_create(const wchar_t *session, wchar_t kind, DWORD pid);
 void rt_log_event(const rt_event *event);
 
 /*
+ * An event that only counts as long as it is switched on, for something that is going on now:
+ * see rt_segment_reserve. It is off at first. Returns its place, or NULL if there is no room.
+ */
+void *rt_log_reserve(const rt_event *event);
+
+/*
  * Adds `change` to the number of processes that this one is creating and has to let go
  * afterwards. If it ends before that, Runtell finds the number and does it instead. The
  * number is the second word of the first segment.

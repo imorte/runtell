@@ -19,6 +19,7 @@ static LONG install_hooks(void) {
     DetourUpdateThread(GetCurrentThread());
     error = rt_files_attach();
     if (!error) error = rt_processes_attach();
+    if (!error) error = rt_network_attach();
     if (error) {
         DetourTransactionAbort();
         return error;

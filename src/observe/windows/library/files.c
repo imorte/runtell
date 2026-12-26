@@ -143,6 +143,8 @@ static void report_change_failed(rt_paths *p, const opening *o) {
     }
     /* This is how DeleteFile begins. If it may not, it asks for less and tries again. */
     if (o->access == (DELETE | FILE_READ_ATTRIBUTES) && o->status == STATUS_ACCESS_DENIED) return;
+    /* It cannot follow the file of a unix socket like a link, and then takes the file itself. */
+    if (o->status == STATUS_IO_REPARSE_TAG_NOT_HANDLED) return;
     report(p, RT_FILE_DELETE, o->status);
 }
 

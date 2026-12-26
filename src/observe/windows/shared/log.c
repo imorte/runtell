@@ -163,21 +163,38 @@ static void *replace(void *old) {
     return seen;
 }
 
-void rt_log_event(const rt_event *event) {
+/* The segment to write to, or NULL. Has the next one created before this one is full. */
+static void *open_segment(void) {
     void *segment = current;
-    if (!segment) return;
-    if (*(volatile uint32_t *)segment > NEARLY_FULL && !closed &&
+    if (segment && *(volatile uint32_t *)segment > NEARLY_FULL && !closed &&
         InterlockedExchange(&switching, 1) == 0) {
         segment = replace(segment);
         InterlockedExchange(&switching, 0);
     }
-    /*
-     * If the segment is full all the same, do not wait for the thread that is
-     * creating the next one: it may have been killed.
-     */
-    for (int attempt = 0; attempt < 3 && !rt_segment_append(segment, event); attempt++) {
+    return segment;
+}
+
+/*
+ * If the segment is full all the same, do not wait for the thread that is creating the next
+ * one: it may have been killed.
+ */
+#define ATTEMPTS 3
+
+void rt_log_event(const rt_event *event) {
+    void *segment = open_segment();
+    if (!segment) return;
+    for (int i = 0; i < ATTEMPTS && !rt_segment_append(segment, event); i++) {
         segment = replace(segment);
     }
+}
+
+void *rt_log_reserve(const rt_event *event) {
+    void *segment = open_segment(), *place = NULL;
+    for (int i = 0; i < ATTEMPTS && segment && !place; i++) {
+        place = rt_segment_reserve(segment, event);
+        if (!place) segment = replace(segment);
+    }
+    return place;
 }
 
 void rt_log_creating(LONG change) {

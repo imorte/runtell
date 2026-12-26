@@ -322,5 +322,7 @@ rt_existed rt_path_look(rt_paths *p) {
     InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
     NTSTATUS status = rt_nt.query_attributes(&attributes, &info);
     if (NT_SUCCESS(status)) return RT_EXISTED_YES;
-    return status == STATUS_OBJECT_NAME_NOT_FOUND ? RT_EXISTED_NO : RT_EXISTED_UNKNOWN;
+    return status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND
+               ? RT_EXISTED_NO
+               : RT_EXISTED_UNKNOWN;
 }

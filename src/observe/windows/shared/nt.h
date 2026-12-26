@@ -106,6 +106,9 @@ typedef struct rt_nt_functions {
     (HANDLE process, int class, void *data, ULONG size, ULONG *needed);
     NTSTATUS(NTAPI *register_dll_callback)
     (ULONG flags, rt_dll_callback callback, void *context, void **cookie);
+    LONG(NTAPI *parse_ipv4)
+    (const wchar_t *text, BOOLEAN strict, const wchar_t **end, void *address);
+    LONG(NTAPI *parse_ipv6)(const wchar_t *text, const wchar_t **end, void *address);
 
     /* With these a 32-bit program looks into 64-bit ones. NULL in a 64-bit program. */
     NTSTATUS(NTAPI *query_process64)
