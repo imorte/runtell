@@ -232,24 +232,6 @@ static void put_run(report *r, int side, const rt_trace_source *source) {
 
 /* ---- Programs ---- */
 
-/* How busy it was: 0 for nothing, then three steps. Each is several times as much. */
-static void put_busy(rt_text *out, const rt_trace_run *run) {
-    uint32_t most = 1;
-    char digits[RT_TRACE_PARTS + 1];
-    for (size_t i = 0; i < RT_TRACE_PARTS; i++) {
-        if (run->parts[i] > most) most = run->parts[i];
-    }
-    for (size_t i = 0; i < RT_TRACE_PARTS; i++) {
-        const double n = run->parts[i], all = most;
-        digits[i] = !run->parts[i]         ? '0'
-                    : n * n * n >= all * all ? '3' /* the third root is not in all C libraries */
-                    : n * n * n >= all       ? '2'
-                                             : '1';
-    }
-    digits[RT_TRACE_PARTS] = '\0';
-    put_field(out, "busy", digits);
-}
-
 static void put_way(rt_text *out, const rt_process *process) {
     int count = 0;
     put_key(out, "via");
@@ -275,9 +257,7 @@ static void put_program_run(rt_text *out, const rt_trace_run *run) {
     rt_text_putc(out, '{');
     put_number(out, "start", run->start);
     put_number(out, "end", run->end);
-    put_number(out, "events", run->events);
     if (process->exit) put_exit(out, process->exit->u.exit.code, process->exit->u.exit.signal);
-    put_busy(out, run);
     if (process->last) {
         const rt_event *e = process->last->event;
         rt_text command = {0}, path = {0};
@@ -925,8 +905,7 @@ static rt_status make_report(report *r, const rt_trace_source *sources, int runs
     for (size_t i = 0; i < f->count; i++) {
         const rt_trace_place *place = &f->list[i].place;
         if (place->row != RT_NONE) wanted[place->row] = true;
-        /* What is talked about can be found at the program, too. */
-        if (place->entry != RT_NONE) t->entries[place->entry].matters = true;
+        rt_trace_matters(t, place);
     }
     rt_trace_sort(t);
     choose_rows(r, wanted);

@@ -1,7 +1,7 @@
 {"tool":"test","end":30,"runs":[
 {"name":"a.rec","command":"a","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","took":30}],"summary":[
 {"section":"Changed","name":"./x","what":"wrote","program":2,"at":[30]}],"notes":[],"left":"","gaps":[[]],"programs":[
-{"up":-1,"args":"","name":"a","runs":[{"start":0,"end":30,"events":1,"busy":"3000000000000000000000000000000000000000000000000000000000000000","command":"a","path":"/bin/a","via":[]}],"files":[],"net":[],"vars":[]},
-{"up":-1,"args":"","name":"b","runs":[{"start":10,"end":30,"events":1,"busy":"3000000000000000000000000000000000000000000000000000000000000000","command":"b","path":"/bin/b","via":[]}],"files":[],"net":[],"vars":[]},
-{"up":1,"args":"","name":"c","runs":[{"start":20,"end":30,"events":2,"busy":"3000000000000000000000000000000000000000000000000000000000000003","command":"c","path":"/bin/c","via":[]}],"files":[[0,1,1,30]],"net":[],"vars":[]}]
+{"up":-1,"args":"","name":"a","runs":[{"start":0,"end":30,"command":"a","path":"/bin/a","via":[]}],"files":[],"net":[],"vars":[]},
+{"up":-1,"args":"","name":"b","runs":[{"start":10,"end":30,"command":"b","path":"/bin/b","via":[]}],"files":[],"net":[],"vars":[]},
+{"up":1,"args":"","name":"c","runs":[{"start":20,"end":30,"command":"c","path":"/bin/c","via":[]}],"files":[[0,1,1,30]],"net":[],"vars":[]}]
 ,"names":["./x","written"]}

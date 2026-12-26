@@ -169,7 +169,7 @@ static void test_large(void) {
     take_data("large", &page, &data);
     CHECK(strstr(rt_text_string(&data), "\"hidden\":14999"));
     CHECK(strstr(rt_text_string(&data), "\"more\":"));
-    CHECK(count_of(rt_text_string(&data), "\"busy\":") == 10000);
+    CHECK(count_of(rt_text_string(&data), "\"start\":") == 10000);
     rt_text_free(&page);
     rt_text_free(&data);
     rt_text_free(&records[0]);

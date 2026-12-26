@@ -214,11 +214,11 @@ static void free_owners(owners *o) {
 
 /* ---- Times ---- */
 
-/* First only when they started and ended. Then once more, to count what is in between. */
-static bool measure(rt_trace *t, const rt_trace_source *source, int side, bool counts) {
+static bool find_beginnings(rt_trace *t, const rt_trace_source *source, int side) {
     const rt_record *record = source->record;
     owners o;
     bool ok = find_starts(&o, source);
+    for (size_t i = 0; i < t->row_count; i++) t->rows[i].runs[side].start = UINT64_MAX;
     for (size_t i = 0; i < record->count && ok; i++) {
         const rt_event *e = &record->events[i];
         const size_t process = owner_of(&o, i, e);
@@ -227,17 +227,11 @@ static bool measure(rt_trace *t, const rt_trace_source *source, int side, bool c
             break;
         }
         rt_trace_run *run = &t->rows[t->row_of[side][process]].runs[side];
-        if (!counts) {
-            if (!run->events++) run->start = e->time_us;
-            if (e->time_us > run->end) run->end = e->time_us;
-            if (e->time_us > t->end) t->end = e->time_us;
-        } else if (e->time_us >= run->start && e->time_us <= run->end) {
-            const uint64_t length = run->end - run->start;
-            const uint64_t at = e->time_us - run->start;
-            /* As doubles, because a broken record can have any time. */
-            size_t part = length ? (size_t)((double)at / (double)length * RT_TRACE_PARTS) : 0;
-            run->parts[part < RT_TRACE_PARTS ? part : RT_TRACE_PARTS - 1]++;
-        }
+        if (run->start == UINT64_MAX) run->start = e->time_us;
+        if (e->time_us > t->end) t->end = e->time_us;
+    }
+    for (size_t i = 0; i < t->row_count; i++) {
+        if (t->rows[i].runs[side].start == UINT64_MAX) t->rows[i].runs[side].start = 0;
     }
     free_owners(&o);
     return ok;
@@ -774,16 +768,26 @@ bool rt_trace_find_below(const rt_trace *t, const char *start, size_t length, bo
 
 /* ---- Interface ---- */
 
+void rt_trace_matters(rt_trace *t, const rt_trace_place *found) {
+    if (found->entry == RT_NONE) return;
+    const rt_trace_entry first = t->entries[found->entry];
+    t->entries[found->entry].matters = true;
+    /* In a single run it matters to all of them or to none already. */
+    if (t->runs == 1) return;
+    for (size_t i = search_entries(t, first.name, 0); i < t->entry_count; i++) {
+        rt_trace_entry *e = &t->entries[t->named[i]];
+        if (e->name != first.name) break;
+        if (e->kind == first.kind) e->matters = true;
+    }
+}
+
 rt_status rt_trace_collect(rt_trace *t, const rt_trace_source *sources, int runs, rt_error *err) {
     memset(t, 0, sizeof *t);
     t->runs = runs;
     bool ok = make_rows(t, sources);
-    for (int side = 0; side < runs && ok; side++) ok = measure(t, &sources[side], side, false);
+    for (int side = 0; side < runs && ok; side++) ok = find_beginnings(t, &sources[side], side);
     if (ok) ok = sort_rows(t, sources);
-    for (int side = 0; side < runs && ok; side++) {
-        find_ends(t, &sources[side], side);
-        ok = measure(t, &sources[side], side, true);
-    }
+    for (int side = 0; side < runs && ok; side++) find_ends(t, &sources[side], side);
     rt_map entries = {NULL, 0, 0};
     for (int side = 0; side < runs && ok && !t->failed; side++) {
         collector c;

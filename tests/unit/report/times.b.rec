@@ -7,8 +7,9 @@
 {"type": "net", "proc": 1, "t": 70000, "op": "connect", "proto": "tcp", "result": "refused", "addr": "203.0.113.5", "port": 5432}
 {"type": "process", "proc": 2, "t": 100000, "parent": 1, "path": "/usr/bin/helper", "argv": ["helper", "--password", "second-made-up"]}
 {"type": "file", "proc": 2, "t": 110000, "op": "probe", "result": "missing", "path": "$PROJECT/report.txt"}
+{"type": "env", "proc": 2, "t": 115000, "name": "NODE_ENV", "set": true, "value": "production"}
 {"type": "process", "proc": 3, "t": 120000, "parent": 1, "path": "/usr/bin/retry", "argv": ["retry"]}
 {"type": "exit", "proc": 3, "t": 160000, "code": 0}
 {"type": "exit", "proc": 2, "t": 190000, "code": 1}
 {"type": "exit", "proc": 1, "t": 200000, "code": 0}
-{"type": "end", "events": 12, "code": 1}
+{"type": "end", "events": 13, "code": 1}

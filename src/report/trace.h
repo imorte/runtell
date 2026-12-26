@@ -66,15 +66,10 @@ typedef struct rt_trace_moment {
     int side;
 } rt_trace_moment;
 
-/* How busy a program was in each part of its time. */
-#define RT_TRACE_PARTS 64
-
 typedef struct rt_trace_run {
     const rt_process *process; /* NULL if it did not run */
     uint64_t start;
     uint64_t end;
-    size_t events;
-    uint32_t parts[RT_TRACE_PARTS];
 } rt_trace_run;
 
 /* A program, or the same one in both runs. */
@@ -145,6 +140,12 @@ bool rt_trace_find(const rt_trace *t, const char *name, size_t length,
  */
 bool rt_trace_find_below(const rt_trace *t, const char *start, size_t length, bool deep,
                          const char *const words[2], rt_trace_place *found);
+
+/*
+ * What is talked about matters in each program that has to do with it, not only in the one where
+ * it was found: the last one that asked for a variable can be the one that fails.
+ */
+void rt_trace_matters(rt_trace *t, const rt_trace_place *found);
 
 /*
  * Puts the entries in order again after `matters` of some has changed. From then on they have

@@ -1,6 +1,6 @@
 {"tool":"test","end":11100000000,"runs":[
 {"name":"a.rec","command":"make","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","result":"exit code 0","bad":false,"took":11100000000}],"summary":[
 {"section":"Changed","name":"nothing","program":-1,"at":[null]}],"notes":[],"left":"","gaps":[[]],"programs":[
-{"up":-1,"args":"","name":"make","runs":[{"start":0,"end":11100000000,"events":2,"result":"exit code 0","bad":false,"busy":"3000000000000000000000000000000000000000000000000000000000000003","command":"make","path":"/usr/bin/make","via":[]}],"files":[],"net":[],"vars":[]},
-{"up":0,"args":"","name":"cc","runs":[{"start":3600000000,"end":7500000000,"events":2,"result":"exit code 0","bad":false,"busy":"3000000000000000000000000000000000000000000000000000000000000003","command":"cc","path":"/usr/bin/cc","via":[]}],"files":[],"net":[],"vars":[]}]
+{"up":-1,"args":"","name":"make","runs":[{"start":0,"end":11100000000,"result":"exit code 0","bad":false,"command":"make","path":"/usr/bin/make","via":[]}],"files":[],"net":[],"vars":[]},
+{"up":0,"args":"","name":"cc","runs":[{"start":3600000000,"end":7500000000,"result":"exit code 0","bad":false,"command":"cc","path":"/usr/bin/cc","via":[]}],"files":[],"net":[],"vars":[]}]
 ,"names":[]}
