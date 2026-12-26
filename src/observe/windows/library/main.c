@@ -11,6 +11,7 @@
 rt_payload rt_settings;
 DWORD rt_thread_slot;
 DWORD rt_move_slot;
+DWORD rt_script_slot;
 
 static LONG install_hooks(void) {
     LONG error = DetourTransactionBegin();
@@ -38,7 +39,9 @@ static void start(HINSTANCE self) {
     /* Only the first 64 slots are there in every thread from the beginning. */
     rt_thread_slot = TlsAlloc();
     rt_move_slot = TlsAlloc();
-    if (rt_thread_slot >= TLS_MINIMUM_AVAILABLE || rt_move_slot >= TLS_MINIMUM_AVAILABLE) {
+    rt_script_slot = TlsAlloc();
+    if (rt_thread_slot >= TLS_MINIMUM_AVAILABLE || rt_move_slot >= TLS_MINIMUM_AVAILABLE ||
+        rt_script_slot >= TLS_MINIMUM_AVAILABLE) {
         rt_log_gap(RT_GAP_INJECT, RT_LOST_ACTIONS);
         return;
     }

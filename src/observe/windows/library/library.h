@@ -21,6 +21,9 @@ extern DWORD rt_thread_slot;
 /* Another slot: the new path while MoveFile runs in this thread. */
 extern DWORD rt_move_slot;
 
+/* And one for the batch file that this thread is about to start, see processes.c. */
+extern DWORD rt_script_slot;
+
 #define RT_QUIET 1u    /* our own code is running: report nothing at all */
 #define RT_CREATING 2u /* a process is being created: do not report it twice */
 #define RT_SHELL 4u    /* ShellExecute is running */

@@ -268,7 +268,7 @@ static rt_status start(run *r, const rt_run_options *options, const rt_command *
     }
     r->root.pid = info.dwProcessId;
     r->root.handle = info.hProcess;
-    const rt_start how = {false, NULL, RT_OWN_VARIABLES, NULL};
+    const rt_start how = {false, command->script, RT_OWN_VARIABLES, NULL};
     rt_child_adopt(info.hProcess, info.dwProcessId, 0, &how, &r->payload, r->inject);
     if (!r->port || !RegisterWaitForSingleObject(&r->wait, info.hProcess, on_ended, r, INFINITE,
                                                  WT_EXECUTEONLYONCE)) {
@@ -657,7 +657,7 @@ static void finish(run *r) {
 static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run_result *result,
                              rt_error *err) {
     static run r; /* too large for the stack; there is only one run at a time */
-    rt_command command = {NULL, NULL};
+    rt_command command = {NULL, NULL, NULL};
     rt_status status = rt_command_prepare(options->argv, &command, err);
     if (status != RT_OK) return status;
     status = prepare(&r, options, err);

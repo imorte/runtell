@@ -459,6 +459,8 @@ rt_status rt_command_prepare(const char *const *argv, rt_command *out, rt_error 
         status = missing(argv[0], name, extensions, other, err);
     } else if (has_extension(found, L".bat", L".cmd")) {
         status = batch_line(found, typed_command(argv), argv, out, err);
+        out->script = found;
+        found = NULL;
     } else if (has_extension(found, L".exe", L".com")) {
         out->program = found;
         found = NULL;
@@ -479,5 +481,6 @@ rt_status rt_command_prepare(const char *const *argv, rt_command *out, rt_error 
 void rt_command_free(rt_command *command) {
     free(command->program);
     free(command->line);
+    free(command->script);
     memset(command, 0, sizeof *command);
 }

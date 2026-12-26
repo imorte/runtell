@@ -1,5 +1,6 @@
 /* Hooks for everything that starts or ends a process. */
 #include "library.h"
+#include "paths.h"
 
 #include "detours.h"
 
@@ -52,16 +53,64 @@ static void adopt(HANDLE process, const rt_start *start) {
     rt_thread_leave(old);
 }
 
+/*
+ * CreateProcess first hands a batch file to the system like any other program. That is refused,
+ * and it starts cmd.exe instead. The refused attempt tells which file it is.
+ */
+#define NAME_OF_IMAGE 0x20005 /* an attribute of NtCreateUserProcess */
+
+typedef struct attributes {
+    SIZE_T size;
+    struct {
+        ULONG_PTR kind;
+        SIZE_T size;
+        wchar_t *value;
+        SIZE_T *returned;
+    } each[1];
+} attributes;
+
+static void remember_script(const attributes *given) {
+    void **slot = &NtCurrentTeb()->TlsSlots[rt_script_slot];
+    size_t count = (given->size - offsetof(attributes, each)) / sizeof *given->each;
+    for (size_t i = 0; i < count; i++) {
+        UNICODE_STRING name;
+        if (given->each[i].kind != NAME_OF_IMAGE) continue;
+        name.Buffer = given->each[i].value;
+        name.Length = name.MaximumLength = (USHORT)given->each[i].size;
+        const size_t length = name.Length / sizeof(wchar_t);
+        if (length < 4 || (!rt_starts_with(name.Buffer + length - 4, 4, L".bat") &&
+                           !rt_starts_with(name.Buffer + length - 4, 4, L".cmd"))) {
+            return;
+        }
+        rt_paths *p = *slot ? *slot : rt_paths_take();
+        if (!p) return;
+        bool known = rt_path_of_dos_name(p, &name);
+        if (known) p->wide[p->length] = L'\0';
+        else rt_paths_give(p);
+        *slot = known ? p : NULL;
+    }
+}
+
+/* To be given back with rt_paths_give, or NULL if this is not a batch file. */
+static rt_paths *take_script(void) {
+    void **slot = &NtCurrentTeb()->TlsSlots[rt_script_slot];
+    rt_paths *script = *slot;
+    *slot = NULL;
+    return script;
+}
+
 /* `old` is from begin. */
 static BOOL finish(BOOL ok, void *old, bool held, const PROCESS_INFORMATION *info) {
     DWORD error = GetLastError();
+    rt_paths *script = take_script();
     rt_thread_leave(old);
     if (ok) {
-        rt_start start = {held, NULL, RT_OWN_VARIABLES, NULL};
+        rt_start start = {held, script ? script->wide : NULL, RT_OWN_VARIABLES, NULL};
         InterlockedIncrement(&rt_processes_created);
         adopt(info->hProcess, &start);
         if (!held) ResumeThread(info->hThread);
     }
+    if (script) rt_paths_give(script);
     if (!held) rt_log_creating(-1);
     SetLastError(error);
     return ok;
@@ -143,11 +192,17 @@ static NTSTATUS NTAPI on_create_user_process(HANDLE *process, HANDLE *thread,
                                              OBJECT_ATTRIBUTES *process_name,
                                              OBJECT_ATTRIBUTES *thread_name, ULONG process_flags,
                                              ULONG thread_flags, void *parameters,
-                                             void *create_info, void *attributes) {
+                                             void *create_info, void *list) {
     if (rt_thread_is(RT_QUIET | RT_CREATING) || rt_log_over()) {
-        return rt_nt.create_user_process(process, thread, process_access, thread_access,
-                                         process_name, thread_name, process_flags, thread_flags,
-                                         parameters, create_info, attributes);
+        NTSTATUS status = rt_nt.create_user_process(
+            process, thread, process_access, thread_access, process_name, thread_name,
+            process_flags, thread_flags, parameters, create_info, list);
+        if (!NT_SUCCESS(status) && list && rt_thread_is(RT_CREATING)) {
+            DWORD error = GetLastError();
+            remember_script(list);
+            SetLastError(error);
+        }
+        return status;
     }
     const ACCESS_MASK enough =
         THREAD_SUSPEND_RESUME | GENERIC_WRITE | GENERIC_ALL | MAXIMUM_ALLOWED;
@@ -156,8 +211,7 @@ static NTSTATUS NTAPI on_create_user_process(HANDLE *process, HANDLE *thread,
     if (!held) rt_log_creating(1);
     NTSTATUS status = rt_nt.create_user_process(
         process, thread, process_access, thread_access | added, process_name, thread_name,
-        process_flags, thread_flags | RT_THREAD_CREATE_SUSPENDED, parameters, create_info,
-        attributes);
+        process_flags, thread_flags | RT_THREAD_CREATE_SUSPENDED, parameters, create_info, list);
     /* This is the copy of a process that was just cloned. The original counts for itself. */
     if (status == STATUS_PROCESS_CLONED) return status;
     DWORD error = GetLastError();

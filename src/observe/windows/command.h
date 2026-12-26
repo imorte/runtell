@@ -9,6 +9,7 @@
 typedef struct rt_command {
     wchar_t *program; /* full path of the program, cmd.exe for a batch file */
     wchar_t *line;    /* command line, as it was typed if possible */
+    wchar_t *script;  /* full path of the batch file, or NULL */
 } rt_command;
 
 /*
