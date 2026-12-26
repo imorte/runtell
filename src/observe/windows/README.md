@@ -61,7 +61,7 @@ deleted at once. Older versions of Windows may refuse that until the command has
 
 | Reason | When |
 | --- | --- |
-| `protected` | The program lets in only libraries signed by Microsoft, as parts of browsers do; it may not read our library; or Windows does not let us into it |
+| `protected` | The program lets in only libraries signed by Microsoft, as parts of browsers do; it may not read our library; it refuses libraries from other computers or with a low integrity level, and ours is one; or Windows does not let us into it |
 | `protected`, only children lost | The program asked somebody else to start something, see below |
 | `arch` | There is no library for this processor |
 | `inject` | The library did not start for another reason, or could not hook everything |

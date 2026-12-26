@@ -384,24 +384,33 @@ static int spawn_native(wchar_t *self) {
     return 0;
 }
 
-/* A child that accepts only libraries signed by Microsoft, as browsers have them. */
-static int spawn_signed(void) {
+/* A child with rules about what may happen in it. */
+static int spawn_with_policy(DWORD64 first, DWORD64 second, wchar_t *line) {
     STARTUPINFOEXW startup;
     PROCESS_INFORMATION info;
-    DWORD64 policy = PROCESS_CREATION_MITIGATION_POLICY_BLOCK_NON_MICROSOFT_BINARIES_ALWAYS_ON;
+    DWORD64 policy[2] = {first, second};
     SIZE_T size = 0;
-    wchar_t line[] = L"C:\\Windows\\System32\\cmd.exe /c exit 19";
     memset(&startup, 0, sizeof startup);
     startup.StartupInfo.cb = sizeof startup;
     InitializeProcThreadAttributeList(NULL, 1, 0, &size);
     startup.lpAttributeList = malloc(size);
     if (!startup.lpAttributeList) return 1;
     InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size);
-    UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
-                              &policy, sizeof policy, NULL, NULL);
+    if (!UpdateProcThreadAttribute(startup.lpAttributeList, 0,
+                                   PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, policy, sizeof policy,
+                                   NULL, NULL)) {
+        return 1;
+    }
     return finish(CreateProcessW(NULL, line, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL,
                                  NULL, &startup.StartupInfo, &info),
                   &info);
+}
+
+/* It accepts only libraries signed by Microsoft, as the parts of browsers do. */
+static int spawn_signed(void) {
+    wchar_t line[] = L"C:\\Windows\\System32\\cmd.exe /c exit 19";
+    return spawn_with_policy(
+        PROCESS_CREATION_MITIGATION_POLICY_BLOCK_NON_MICROSOFT_BINARIES_ALWAYS_ON, 0, line);
 }
 
 /* Asks for administrator rights, as "Run as administrator" does. */
@@ -570,6 +579,10 @@ int wmain(int argc, wchar_t **argv) {
     if (wcscmp(action, L"spawn-limited") == 0) return spawn_limited(argv[0]);
     if (wcscmp(action, L"spawn-native") == 0) return spawn_native(argv[0]);
     if (wcscmp(action, L"spawn-signed") == 0) return spawn_signed();
+    if (wcscmp(action, L"policy") == 0 && argc > 4) {
+        return spawn_with_policy(wcstoull(argv[2], NULL, 0), wcstoull(argv[3], NULL, 0),
+                                 rest_of_line(4));
+    }
     if (wcscmp(action, L"spawn-elevated") == 0) return spawn_elevated(argv[0]);
     if (wcscmp(action, L"open") == 0 && argc > 2) return open_app(argv[2]);
     if (wcscmp(action, L"spawn-many") == 0 && argc > 2) return spawn_many(argv[0], _wtoi(argv[2]));

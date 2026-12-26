@@ -16,6 +16,10 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+# Programs that insist on Control Flow Guard accept only libraries that have it, too.
+add_compile_options(/guard:cf)
+add_link_options(/guard:cf)
+
 add_library(detours STATIC
   ${root}/third_party/detours/creatwth.cpp
   ${root}/third_party/detours/detours.cpp

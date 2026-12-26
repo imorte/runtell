@@ -9,9 +9,15 @@
 #include "detours.h"
 
 #include <string.h>
+#include <winioctl.h>
 
 const GUID RT_PAYLOAD_GUID = {
     0x4d0b7a0e, 0x6c1f, 0x4f0b, {0x9b, 0x57, 0x3e, 0x1c, 0x52, 0x8a, 0x77, 0x10}};
+
+#define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+
+/* FILE_REMOTE_DEVICE, which only the headers for drivers have. */
+#define REMOTE_DEVICE 0x10
 
 /* Taken from kernelbase.dll to not bring advapi32.dll into every program. */
 static struct {
@@ -39,31 +45,49 @@ void rt_inject_load(void) {
     find(base, "AccessCheck", &security.access_check);
 }
 
+/* Who may do what with a file, in one piece. */
+typedef union description {
+    SECURITY_DESCRIPTOR_RELATIVE head;
+    char space[4096];
+} description;
+
+static bool describe(const char *library, description *out) {
+    wchar_t path[RT_LIBRARY_MAX];
+    DWORD needed;
+    size_t i = 0;
+    do path[i] = (unsigned char)library[i];
+    while (library[i++]);
+    return security.get_file_security &&
+           security.get_file_security(path,
+                                      OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+                                          DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
+                                      out, sizeof *out, &needed);
+}
+
+/* Without a label a file counts as one of an ordinary program. */
+static bool has_low_label(const char *library) {
+    description file;
+    if (!describe(library, &file)) return true;
+    if (!file.head.Sacl) return false;
+    const ACL *list = (const ACL *)(const void *)(file.space + file.head.Sacl);
+    const SYSTEM_MANDATORY_LABEL_ACE *label = (const void *)(list + 1);
+    if (!list->AceCount || label->Header.AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) return false;
+    const SID *level = (const SID *)(const void *)&label->SidStart;
+    return level->SubAuthority[0] < (DWORD)SECURITY_MANDATORY_MEDIUM_RID;
+}
+
 /* Sandboxed processes often cannot read files outside a few directories. */
 static bool can_read(HANDLE process, const char *library) {
-    wchar_t path[RT_LIBRARY_MAX];
-    union {
-        SECURITY_DESCRIPTOR descriptor;
-        char space[4096];
-    } file;
+    description file;
     HANDLE primary, token;
     PRIVILEGE_SET privileges;
     GENERIC_MAPPING mapping = {FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE,
                                FILE_ALL_ACCESS};
-    DWORD size = sizeof privileges, needed, granted;
+    DWORD size = sizeof privileges, granted;
     BOOL allowed = FALSE;
-    size_t i = 0;
 
-    if (!security.open_process_token || !security.duplicate_token || !security.get_file_security ||
-        !security.access_check) {
-        return false;
-    }
-    do path[i] = (unsigned char)library[i];
-    while (library[i++]);
-    if (!security.get_file_security(path,
-                                    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
-                                        DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
-                                    &file, sizeof file, &needed)) {
+    if (!security.open_process_token || !security.duplicate_token || !security.access_check ||
+        !describe(library, &file)) {
         return false;
     }
     if (!security.open_process_token(process, TOKEN_QUERY | TOKEN_DUPLICATE, &primary)) {
@@ -85,6 +109,30 @@ static bool only_signed(HANDLE process) {
     PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY policy;
     return GetProcessMitigationPolicy(process, ProcessSignaturePolicy, &policy, sizeof policy) &&
            (policy.MicrosoftSignedOnly || policy.StoreSignedOnly);
+}
+
+/*
+ * A program can refuse libraries from another computer, and those that programs with few
+ * rights could have written. The second rule also refuses everything from other computers.
+ */
+static bool refuses_place(HANDLE process, const char *library) {
+    PROCESS_MITIGATION_IMAGE_LOAD_POLICY policy;
+    IO_STATUS_BLOCK io;
+    struct {
+        DEVICE_TYPE type;
+        ULONG characteristics;
+    } device = {0, 0};
+    if (!GetProcessMitigationPolicy(process, ProcessImageLoadPolicy, &policy, sizeof policy) ||
+        (!policy.NoRemoteImages && !policy.NoLowMandatoryLabelImages)) {
+        return false;
+    }
+    if (policy.NoLowMandatoryLabelImages && has_low_label(library)) return true;
+    HANDLE file = CreateFileA(library, FILE_READ_ATTRIBUTES, SHARE_ALL, NULL, OPEN_EXISTING, 0,
+                              NULL);
+    if (file == INVALID_HANDLE_VALUE) return true;
+    NTSTATUS status = rt_nt.query_volume(file, &io, &device, sizeof device, RT_INFO_DEVICE);
+    CloseHandle(file);
+    return !NT_SUCCESS(status) || device.characteristics & REMOTE_DEVICE;
 }
 
 static int failure(void) {
@@ -111,7 +159,9 @@ int rt_inject(HANDLE process, DWORD pid, const rt_payload *payload) {
         return RT_GAP_ARCH;
     }
     if (!library[0]) return RT_GAP_ARCH;
-    if (only_signed(process) || !can_read(process, library)) return RT_GAP_PROTECTED;
+    if (only_signed(process) || !can_read(process, library) || refuses_place(process, library)) {
+        return RT_GAP_PROTECTED;
+    }
 
     if (!DetourCopyPayloadToProcess(process, &RT_PAYLOAD_GUID, payload, sizeof *payload)) {
         return failure();

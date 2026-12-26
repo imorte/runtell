@@ -30,7 +30,7 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
       -DRUNTELL_WERROR=${RUNTELL_WERROR}
     BUILD_ALWAYS ON
     INSTALL_COMMAND "")
-  list(APPEND tests library restricted wow64)
+  list(APPEND tests library policies restricted wow64)
 endif()
 
 add_executable(test_windows

@@ -1412,6 +1412,59 @@ static void test_library(void) {
     release(&o);
 }
 
+/* Rules under which Windows would refuse our library, and the program with it. */
+static void test_policies(void) {
+    static const wchar_t *const shells[] = {L"C:\\Windows\\System32\\cmd.exe",
+                                            L"C:\\Windows\\SysWOW64\\cmd.exe"};
+    static const struct {
+        const char *name;
+        DWORD64 first, second;
+        bool remote, low; /* seen if the library is on another computer, or marked as low */
+    } each[] = {
+        {"no remote images",
+         PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON, 0, false, true},
+        {"no low label images",
+         PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON, 0, false, false},
+        {"strict control flow guard", 0, 1ull << 8, true, true},
+    };
+    const wchar_t *places[3] = {library_dir, NULL, copy_library(L"low")};
+    wchar_t remote[MAX_PATH], low[MAX_PATH];
+    wcscpy(low, places[2]);
+    places[2] = low;
+    set_access(join(low, L"*"), L"/setintegritylevel low");
+    swprintf(remote, MAX_PATH, L"\\\\localhost\\%lc$%ls", library_dir[0], library_dir + 2);
+    if (GetFileAttributesW(remote) != INVALID_FILE_ATTRIBUTES) places[1] = remote;
+    else printf("no shares\n");
+
+    for (size_t place = 0; place < COUNT(places); place++) {
+        if (!places[place]) continue;
+        library_dir = places[place];
+        for (size_t i = 0; i < COUNT(each) * COUNT(shells); i++) {
+            size_t policy = i / COUNT(shells);
+            const wchar_t *shell = shells[i % COUNT(shells)];
+            bool seen = place == 0 || (place == 1 ? each[policy].remote : each[policy].low);
+            wchar_t first[30], second[30];
+            char expected[400];
+            int before = failures;
+            swprintf(first, 30, L"0x%llx", each[policy].first);
+            swprintf(second, 30, L"0x%llx", each[policy].second);
+            outcome o = RUN(probe64, L"policy", first, second, shell, L"/c", L"exit", L"19");
+            CHECK(o.tool_code == 0 && o.record.code == 0 && o.left == 0);
+            CHECK(strcmp(o.output, "ended with 19\r\n") == 0);
+            snprintf(expected, sizeof expected,
+                     "probe64.exe policy %ls %ls cmd.exe /c exit 19 = 0\n"
+                     "  cmd.exe /c exit 19 = 19\n%s",
+                     first, second, seen ? "" : "gap protected 15\n");
+            check_tree(&o, expected);
+            if (failures != before) {
+                printf("%s, library in %ls\n", each[policy].name, library_dir);
+                dump(&o, 30);
+            }
+            release(&o);
+        }
+    }
+}
+
 /* ---- Real programs ---- */
 
 static void summary(const outcome *o) {
@@ -1569,6 +1622,7 @@ int wmain(int argc, wchar_t **argv) {
         {L"library", test_library},
         {L"lookup", test_lookup},
         {L"names", test_names},
+        {L"policies", test_policies},
         {L"processes", test_processes},
         {L"real", test_real},
         {L"relative", test_relative},
