@@ -77,7 +77,7 @@ typedef struct summary {
     size_t listed;
     size_t checked;
     size_t harmless; /* programs that could not be watched, but do nothing with files */
-    size_t variables;
+    rt_variables_rest variables_rest;
     rt_network_rest network_rest;
 } summary;
 
@@ -436,7 +436,7 @@ static void show_network(summary *s) {
 
 static void show_variables(summary *s) {
     rt_text text = {0};
-    rt_variables_show(s->record, s->options->all, &text, &s->variables);
+    rt_variables_show(s->record, s->options->all, &text, &s->variables_rest);
     if (text.length) heading(s, "Environment variables");
     rt_text_put(&s->out, rt_text_string(&text));
     if (text.failed) s->out.failed = true;
@@ -687,7 +687,8 @@ static void show_rest(summary *s) {
     bool first = true;
     if (!s->options->all && (s->system_files || s->cache_read || s->cache_opened ||
                              s->not_found || s->listed || s->checked || s->harmless ||
-                             s->variables || net->name_servers || net->services ||
+                             s->variables_rest.common || s->variables_rest.copied ||
+                             net->name_servers || net->services ||
                              net->looked_up || net->to_itself)) {
         rt_text_put(&s->out, s->options->color ? "\x1b[1mLeft out\x1b[0m" : "Left out");
         rt_text_put(&s->out, " (--all shows everything): ");
@@ -701,8 +702,10 @@ static void show_rest(summary *s) {
         add_rest(s, &first, s->checked, "file only checked", "files only checked");
         add_rest(s, &first, s->harmless, "harmless program not watched",
                  "harmless programs not watched");
-        add_rest(s, &first, s->variables, "common variable looked up",
+        add_rest(s, &first, s->variables_rest.common, "common variable looked up",
                  "common variables looked up");
+        add_rest(s, &first, s->variables_rest.copied, "variable read together with all others",
+                 "variables read all at once");
         add_rest(s, &first, net->looked_up, "host looked up only", "hosts looked up only");
         add_rest(s, &first, net->name_servers, "name server asked", "name servers asked");
         add_rest(s, &first, net->services, "service of the system used",

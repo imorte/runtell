@@ -14,6 +14,14 @@ static const struct {
     {"NSQ_HOST", RT_VARIABLE_OWN},
     {"SSH_KEY_FILE", RT_VARIABLE_OWN},
     {"PATHS", RT_VARIABLE_OWN},
+    {"NODE_PORT", RT_VARIABLE_OWN}, /* a server that somebody has written, not Node.js */
+    {"JAVA_SERVICE_URL", RT_VARIABLE_OWN},
+    {"CI_BUCKET", RT_VARIABLE_OWN},
+    {"GEM_STORE", RT_VARIABLE_OWN},
+    {"TERM_LIMIT", RT_VARIABLE_OWN},
+    {"PUBLIC", RT_VARIABLE_OWN},
+    {"MAIL", RT_VARIABLE_OWN},
+    {"ENV", RT_VARIABLE_OWN},
     {"", RT_VARIABLE_OWN},
     /* A tool may ask for it, but without it something will not work. */
     {"NPM_TOKEN", RT_VARIABLE_OWN},
@@ -21,6 +29,8 @@ static const struct {
     {"npm_config_password", RT_VARIABLE_OWN},
     {"NODE_OPTIONS", RT_VARIABLE_TOOL},
     {"NODE_ENV", RT_VARIABLE_TOOL},
+    {"NODE_DEBUG_NATIVE", RT_VARIABLE_TOOL},
+    {"BUNDLER_SETUP", RT_VARIABLE_TOOL},
     {"npm_config_cache", RT_VARIABLE_TOOL},
     {"GOFLAGS", RT_VARIABLE_TOOL},
     {"GITHUB_ACTIONS", RT_VARIABLE_TOOL},

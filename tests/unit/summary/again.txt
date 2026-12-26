@@ -1,0 +1,25 @@
+runtell: ./two.sh
+exit code 1 after 6 ms, 3 processes
+Changed
+  nothing
+Network
+  already in use 127.0.0.1:3000
+  refused by     10.0.0.1:6379  (after it had worked)
+  refused by     127.0.0.1:50001
+  connected to   127.0.0.1:5432
+  connected to   10.0.0.1:6379
+  connected to   10.0.0.2:6379  (2 times)
+  connected to   a.example.com:443
+  connected to   b.example.com:443
+  listened on    127.0.0.1:3000
+  listened on    127.0.0.1:50001
+Environment variables
+  set            APP_00, APP_01, APP_02, APP_03, APP_04, APP_05, APP_06, APP_07, APP_08, APP_09,
+                 DATABASE_URL, REDIS_URL, SMTP_HOST,
+                 NODE_ENV=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...
+  not set        NODE_PORT, ENV
+Programs started
+  two.sh  -> exit code 1
+    node server.js
+    node server.js  -> exit code 1
+Left out (--all shows everything): 2 common variables looked up, 5 variables read all at once

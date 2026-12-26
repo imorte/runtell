@@ -51,13 +51,15 @@ before. One that is listed as "changed" was there before, and maybe only its per
 are different now.
 
 The network section has one line for each host and port, with the best that came of all
-attempts. A host is shown by its name if Runtell saw the program look it up. What is sent and
+attempts. There is a second one if it did not stay like that: a server that worked at first and
+then refused, or a port that one program had and another one could not get. A host is shown by its name if Runtell saw the program look it up. What is sent and
 received is not recorded.
 
-The variables are those that a program asked for by name. Many programs read all of them at
-once instead, and then nobody can tell which ones they used, so a variable that is not listed
-may still have been used. What every program asks for, like `HOME`, is only counted; `--all`
-shows it, together with the names of all variables that the command was started with.
+The variables are those that a program asked for by name, and `NODE_ENV`, `CI` and `TZ`
+whenever they are set. Many programs read all variables at once instead, and then nobody can tell
+which ones they used, so a variable that is not listed may still have been used. What is asked for
+out of habit is only counted: `HOME` by every program, `DEBUG` or `GIT_DIR` by well-known tools.
+`--all` shows it, together with the names of all variables that the command was started with.
 
 Put `--` before the command if its name is `show` or `diff` or starts with a dash.
 

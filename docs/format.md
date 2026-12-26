@@ -84,7 +84,8 @@ the program.
 
 **`env`**: a program looked up an environment variable.
 `name` is the variable, `set` says whether it existed. `value` is present only for those in
-[Secrets](#secrets). A program is reported once per name. Many programs read all variables at
+[Secrets](#secrets). A program is reported once per name and
+answer. Many programs read all variables at
 once, so if a lookup is not here, the program may still have used the variable. On Windows,
 where `Path` and `PATH` are the same, all names are in upper case.
 

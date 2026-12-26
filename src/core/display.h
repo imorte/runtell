@@ -18,6 +18,9 @@ void rt_show_path(rt_text *out, const char *path, bool directory);
  */
 void rt_show_string(rt_text *out, const char *s);
 
+/* The same, cut off after `columns` characters. */
+void rt_show_shortened(rt_text *out, const char *s, size_t columns);
+
 /* The last name in a path. */
 const char *rt_base_name(const char *path);
 

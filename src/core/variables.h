@@ -20,11 +20,17 @@ typedef enum rt_variable_class {
 
 rt_variable_class rt_classify_variable(const char *name, size_t length);
 
+/* What was counted instead of shown. */
+typedef struct rt_variables_rest {
+    size_t common; /* looked up by every program or tool of its kind */
+    size_t copied; /* only looked up because a program has made a copy of all it has */
+} rt_variables_rest;
+
 /*
  * Shows the variables that were looked up and what is known about the four with a value. With
- * `all` nothing is left out, and it shows what each program was started with. Otherwise
- * `left_out` is how many were not worth showing. Appends nothing if there is nothing to show.
+ * `all` nothing is left out, and it shows what each program was started with. Appends nothing
+ * if there is nothing to show.
  */
-void rt_variables_show(const rt_record *record, bool all, rt_text *out, size_t *left_out);
+void rt_variables_show(const rt_record *record, bool all, rt_text *out, rt_variables_rest *rest);
 
 #endif

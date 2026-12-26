@@ -13,12 +13,13 @@
 static const char *const system_names[] = {
     /* The user and the computer */
     "HOME", "PATH", "PWD", "OLDPWD", "USER", "USERNAME", "LOGNAME", "SHELL", "SHLVL", "_", "TMPDIR",
-    "TMP", "TEMP", "HOSTNAME", "MAIL", "TERM", "TERM_*", "TERMINFO*", "TERMCAP", "COLORTERM",
-    "COLORFGBG", "COLUMNS", "LINES", "DISPLAY", "WAYLAND_*", "XDG_*", "DBUS_*", "SSH_AUTH_SOCK",
-    "SSH_AGENT_PID", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "TMUX_PANE", "STY",
-    "WT_SESSION", "MSYSTEM", "ITERM_*", "VTE_VERSION", "KONSOLE_*", "DOMTERM", "FORCE_HYPERLINK",
+    "TMP", "TEMP", "HOSTNAME", "TERM", "TERM_PROGRAM*", "TERM_SESSION_ID", "TERM_FEATURES",
+    "TERMINFO*", "TERMCAP", "COLORTERM", "COLORFGBG", "COLUMNS", "LINES", "DISPLAY", "WAYLAND_*",
+    "XDG_*", "DBUS_*", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY",
+    "TMUX", "TMUX_PANE", "STY", "WT_SESSION", "MSYSTEM", "ITERM_*", "VTE_VERSION", "KONSOLE_*",
+    "DOMTERM", "FORCE_HYPERLINK",
     /* Its libraries */
-    "LANG", "LANGUAGE", "LC_*", "TZ", "TZDIR", "TZFILE", "LD_*", "MALLOC_*", "GLIBC_*",
+    "LANG", "GETTEXT_*", "LANGUAGE", "LC_*", "TZ", "TZDIR", "TZFILE", "LD_*", "MALLOC_*", "GLIBC_*",
     "GCONV_PATH", "NLSPATH", "LOCPATH", "LOCALDOMAIN", "RES_OPTIONS", "RES_DEBUG", "RESOLV_*",
     "HOSTALIASES", "POSIXLY_CORRECT", "CHARSETALIASDIR", "ICU_*", "ICONV_*", "GLIBCXX_TUNABLES",
     "P11_KIT_*", "NETTLE_*", "GNUTLS_*", "__*",
@@ -31,38 +32,47 @@ static const char *const system_names[] = {
     "NSDeallocateZombies", "NSDebugEnabled", "NSDisable*", "NSObjC*", "NSString*", "NSSwift*",
     "NSUnbufferedIO", "NSZombieEnabled", "NEXT_ROOT", "APPLE_FRAMEWORKS_ROOT",
     "IPHONE_SIMULATOR_ROOT", "SYSINFO_CONF_ENABLE", "XBS_*", "OAKeepAllocationStatistics",
-    "CLASSIC_SUFFIX", "SCD_SERVER", "SCDontUseServer", "LSD_SERVICE_BASE", "LS_IN_PROCESS_*",
-    "LS_NO_*", "LS_PROCESS_WILL_BE_SANDBOXED", "PATH_I18NMODULE",
+    "CLASSIC_SUFFIX", "DIRHELPER_USER_DIR_SUFFIX", "SCD_SERVER", "SCDontUseServer",
+    "LSD_SERVICE_BASE", "LS_IN_PROCESS_*", "LS_NO_*", "LS_PROCESS_WILL_BE_SANDBOXED",
+    "PATH_I18NMODULE",
     /* Windows */
     "ALLUSERSPROFILE", "APPDATA", "LOCALAPPDATA", "COMMONPROGRAM*", "COMPUTERNAME", "COMSPEC",
     "DRIVERDATA", "HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "NUMBER_OF_PROCESSORS", "OS", "PATHEXT",
     "PROCESSOR_*", "PROGRAMDATA", "PROGRAMFILES*", "PROGRAMW6432", "PROMPT", "PSMODULEPATH",
-    "PUBLIC", "SESSIONNAME", "SYSTEMDRIVE", "SYSTEMROOT", "USERDOMAIN*", "USERPROFILE", "WINDIR",
-    "OANOCACHE", "OAPERUSERTLIBREG", "OACACHEPARAMS", "CRYPT_DEBUG_FORCE_FREE_LIBRARY",
-    "WAP_TEST_URI_CP_ACP", "MPCONFIG_*", "COMP_ENC_OPENSCOPE",
+    "SESSIONNAME", "SYSTEMDRIVE", "SYSTEMROOT", "USERDOMAIN*", "USERPROFILE", "WINDIR", "OANOCACHE",
+    "OAPERUSERTLIBREG", "OACACHEPARAMS", "CRYPT_DEBUG_FORCE_FREE_LIBRARY", "WAP_TEST_URI_CP_ACP",
+    "MPCONFIG_*", "COMP_ENC_OPENSCOPE",
 };
 
 static const char *const tool_names[] = {
     /* Node.js and npm */
-    "NODE", "NODE_*", "npm_*", "NPM_*", "UV_*", "INIT_CWD", "COLOR", "PREFIX", "DESTDIR", "NOPROXY",
-    "DEBUG", "DEBUG_NOPT", "NOPT_DEBUG", "ARBORIST_DEBUG", "GRACEFUL_FS_PLATFORM",
-    "TEST_GRACEFUL_FS_GLOBAL_PATCH", "TESTING_TAR_FAKE_PLATFORM", "_ISEXE_TEST_PLATFORM_",
-    "WATCH_REPORT_DEPENDENCIES", "READABLE_STREAM", "LAMBDA_TASK_ROOT", "NO_DEPRECATION",
-    "TRACE_DEPRECATION", "OSTYPE", "ELECTRON_*",
+    "NODE", "NODE_OPTIONS", "NODE_PATH", "NODE_DEBUG*", "NODE_DISABLE_*", "NODE_EXTRA_CA_CERTS",
+    "NODE_ICU_DATA", "NODE_NO_*", "NODE_PENDING_*", "NODE_PRESERVE_*", "NODE_REDIRECT_*",
+    "NODE_REPL_*", "NODE_SKIP_*", "NODE_TEST_*", "NODE_TLS_*", "NODE_USE_*", "NODE_V8_*",
+    "NODE_COMPILE_CACHE*", "NODE_CHANNEL_*", "NODE_UNIQUE_ID", "NODE_CLUSTER_*", "NODE_RUN_*",
+    "NODE_EXPERIMENTAL_*", "NODE_INSPECT_*", "NODE_WATCH*", "NODE_GYP_*", "NODE_VERSION", "npm_*",
+    "NPM_*", "UV_*", "INIT_CWD", "COLOR", "PREFIX", "DESTDIR", "NOPROXY", "DEBUG", "DEBUG_NOPT",
+    "NOPT_DEBUG", "ARBORIST_DEBUG", "GRACEFUL_FS_PLATFORM", "TEST_GRACEFUL_FS_GLOBAL_PATCH",
+    "TESTING_TAR_FAKE_PLATFORM", "_ISEXE_TEST_PLATFORM_", "WATCH_REPORT_DEPENDENCIES",
+    "READABLE_STREAM", "LAMBDA_TASK_ROOT", "NO_DEPRECATION", "TRACE_DEPRECATION", "OSTYPE",
+    "ELECTRON_*",
     /* Languages and compilers */
-    "PYTHON*", "PIP_*", "VIRTUAL_ENV", "RUBYOPT", "RUBYLIB", "RUBY_*", "GEM_*", "BUNDLE_*",
-    "PERL5*", "PERL_*", "PERLLIB", "PERLIO", "DPKG_*", "JAVA_*", "JDK_*", "CLASSPATH", "GOPATH",
-    "GOROOT", "GOBIN", "GOOS", "GOARCH", "GOARM*", "GOAMD64", "GOFLAGS", "GOENV", "GOCACHE*",
-    "GOMODCACHE", "GOTMPDIR", "GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUM*", "GOSUMDB",
-    "GOINSECURE", "GOTOOLCHAIN", "GOWORK", "GOEXPERIMENT", "GODEBUG", "GOGC", "GOMAXPROCS",
-    "GOMEMLIMIT", "GOTRACEBACK", "GOVCS", "GOAUTH", "GOTELEMETRY*", "GO111MODULE", "GCCGO", "CGO_*",
-    "DEBUG_HTTP2_GOROUTINES", "CARGO", "CARGO_*", "RUSTC*", "RUSTDOC*", "RUSTFLAGS", "RUSTUP_*",
-    "RUST_*", "DOTNET_*", "COMPLUS_*", "COREHOST_*", "CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS",
-    "LDFLAGS", "CPATH", "LIBRARY_PATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "GCC_*",
-    "COMPILER_PATH", "LPATH", "BINUTILS_ROOT", "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES",
-    "MAKEFLAGS", "MAKELEVEL", "MAKEFILES", "MAKE_TERM*", "MAKE_TMPDIR", "MFLAGS", "CMAKE_*",
-    "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "XCODE_*", "ASAN_*", "UBSAN_*",
-    "SOURCE_DATE_EPOCH",
+    "PYTHON*", "PIP_*", "VIRTUAL_ENV", "RUBYOPT", "RUBYLIB", "RUBY_*", "GEMRC", "RUBYGEMS_*",
+    "RUBYGEMS_CREDENTIAL_STORE", "BUNDLER_*", "THOR_*", "DEBUG_RESOLVER", "IPV4_FALLBACK_ENABLED",
+    "GEM_HOME", "GEM_PATH", "GEM_SPEC_CACHE", "GEM_SKIP", "GEM_REQUIRE*", "GEM_COMMAND", "BUNDLE_*",
+    "PERL5*", "PERL_*", "PERLLIB", "PERLIO", "DPKG_*", "_JAVA_*", "JAVA_LIBRARY_PATH", "JAVA_HOME",
+    "JAVA_OPTS", "JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JAVA_VERSION", "JAVA_LAUNCHER_*", "JAVACMD",
+    "JDK_*", "CLASSPATH", "GOPATH", "GOROOT", "GOBIN", "GOOS", "GOARCH", "GOARM*", "GOAMD64",
+    "GOFLAGS", "GOENV", "GOCACHE*", "GOMODCACHE", "GOTMPDIR", "GOPROXY", "GOPRIVATE", "GONOPROXY",
+    "GONOSUM*", "GOSUMDB", "GOINSECURE", "GOTOOLCHAIN", "GOWORK", "GOEXPERIMENT", "GODEBUG", "GOGC",
+    "GOMAXPROCS", "GOMEMLIMIT", "GOTRACEBACK", "GOVCS", "GOAUTH", "GOTELEMETRY*", "GO111MODULE",
+    "GCCGO", "CGO_*", "DEBUG_HTTP2_GOROUTINES", "CARGO", "CARGO_*", "RUSTC*", "RUSTDOC*",
+    "RUSTFLAGS", "RUSTUP_*", "RUST_*", "DOTNET_*", "COMPLUS_*", "COREHOST_*", "CC", "CXX", "CFLAGS",
+    "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CPATH", "LIBRARY_PATH", "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH", "GCC_*", "COMPILER_PATH", "LPATH", "BINUTILS_ROOT", "DEPENDENCIES_OUTPUT",
+    "SUNPRO_DEPENDENCIES", "MAKEFLAGS", "MAKELEVEL", "MAKEFILES", "MAKE_TERM*", "MAKE_TMPDIR",
+    "MFLAGS", "CMAKE_*", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "XCODE_*",
+    "ASAN_*", "UBSAN_*", "SOURCE_DATE_EPOCH",
     /* .NET */
     "COR_*", "CORECLR_*", "APPDOMAIN_MANAGER_*", "BINDINGCONFIGURATION", "ISOLATION_DELEGATION",
     "RELPATH", "HEAPVERIFY", "UNSUPPORTEDCOMPATSWITCHESENABLED", "USE_LEGACY_IDENTITY_FORMAT",
@@ -82,21 +92,21 @@ static const char *const tool_names[] = {
     "VISUAL", "PAGER", "LESS", "LESSOPEN", "LESSCHARSET", "MORE", "LV", "BROWSER", "NO_COLOR",
     "FORCE_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "LS_COLORS", "LSCOLORS", "BLOCKSIZE", "BLOCK_SIZE",
     "LS_BLOCK_SIZE", "LS_SAMESORT", "LS_COLWIDTHS", "QUOTING_STYLE", "TIME_STYLE", "GREP_*",
-    "BASH_*", "BASHOPTS", "ZDOTDIR", "HISTFILE", "HISTSIZE", "HISTCONTROL", "ENV", "IFS", "CDPATH",
-    "KEYS", "CYGWIN", "CYGWIN_TESTING", "MSYS", "EXEPATH", "PLINK_PROTOCOL", "GETTEXT_MUI",
-    "LIBCTF_DEBUG", "REQUEST_METHOD", "POWERSHELL_*", "PSMODULE*",
-    "PSDISABLEMODULEANALYSISCACHECLEANUP", "PSEXECUTIONPOLICYPREFERENCE", "MSHENABLETRACE",
+    "BASH_*", "BASHOPTS", "ZDOTDIR", "HISTFILE", "HISTSIZE", "HISTCONTROL", "IFS", "CDPATH",
+    "CYGWIN", "CYGWIN_TESTING", "MSYS", "EXEPATH", "PLINK_PROTOCOL", "LIBCTF_DEBUG",
+    "REQUEST_METHOD", "POWERSHELL_*", "PSMODULE*", "PSDISABLEMODULEANALYSISCACHECLEANUP",
+    "PSEXECUTIONPOLICYPREFERENCE", "MSHENABLETRACE",
     /* Which build server is this? */
-    "NODE_ENV", "CI", "CI_*", "CONTINUOUS_INTEGRATION", "BUILD_ID", "BUILD_NUMBER", "RUN_ID",
-    "TASK_ID", "AC_APPCIRCLE", "AGOLA_GIT_REF", "ALPIC_HOST", "APPCENTER_BUILD_ID", "APPVEYOR",
-    "BITBUCKET_COMMIT", "BITRISE_IO", "BUDDY_WORKSPACE_ID", "BUILDER_OUTPUT", "BUILDKITE",
-    "CF_BUILD_ID", "CF_PAGES", "CIRCLECI", "CIRRUS_CI", "CM_BUILD_ID", "CODEBUILD_BUILD_ARN",
-    "DRONE", "DSARI", "EARTHLY_CI", "EAS_BUILD", "GERRIT_PROJECT", "GITEA_ACTIONS",
-    "GITHUB_ACTIONS", "GITLAB_CI", "GO_PIPELINE_LABEL", "HARNESS_BUILD_ID", "HUDSON_URL",
-    "JENKINS_URL", "LAYERCI", "MAGNUM", "NETLIFY", "NEVERCODE", "NOW_BUILDER", "PROW_JOB_ID",
-    "RELEASE_BUILD_ID", "RENDER", "SAILCI", "SCREWDRIVER", "SEMAPHORE", "STRIDER",
-    "TEAMCITY_VERSION", "TF_BUILD", "TRAVIS", "VELA", "VERCEL", "WORKERS_CI", "XCS",
-    "bamboo_planKey", "BAMBOO_PLANKEY",
+    "NODE_ENV", "CI", "CI_NAME", "CI_APP_ID", "CI_BUILD_ID", "CI_BUILD_NUMBER", "CI_XCODE_*",
+    "CONTINUOUS_INTEGRATION", "BUILD_ID", "BUILD_NUMBER", "RUN_ID", "TASK_ID", "AC_APPCIRCLE",
+    "AGOLA_GIT_REF", "ALPIC_HOST", "APPCENTER_BUILD_ID", "APPVEYOR", "BITBUCKET_COMMIT",
+    "BITRISE_IO", "BUDDY_WORKSPACE_ID", "BUILDER_OUTPUT", "BUILDKITE", "CF_BUILD_ID", "CF_PAGES",
+    "CIRCLECI", "CIRRUS_CI", "CM_BUILD_ID", "CODEBUILD_BUILD_ARN", "DRONE", "DSARI", "EARTHLY_CI",
+    "EAS_BUILD", "GERRIT_PROJECT", "GITEA_ACTIONS", "GITHUB_ACTIONS", "GITLAB_CI",
+    "GO_PIPELINE_LABEL", "HARNESS_BUILD_ID", "HUDSON_URL", "JENKINS_URL", "LAYERCI", "MAGNUM",
+    "NETLIFY", "NEVERCODE", "NOW_BUILDER", "PROW_JOB_ID", "RELEASE_BUILD_ID", "RENDER", "SAILCI",
+    "SCREWDRIVER", "SEMAPHORE", "STRIDER", "TEAMCITY_VERSION", "TF_BUILD", "TRAVIS", "VELA",
+    "VERCEL", "WORKERS_CI", "XCS", "bamboo_planKey", "BAMBOO_PLANKEY",
 };
 
 static bool is_among(const char *const *names, size_t count, const char *name, size_t length,
@@ -130,6 +140,7 @@ typedef struct variable {
     size_t length; /* there can be a `=` after it */
     const char *value; /* or NULL */
     bool set, missing; /* both if programs got different answers */
+    bool copied;
 } variable;
 
 typedef struct variables {
@@ -140,8 +151,10 @@ typedef struct variables {
     bool failed;
 } variables;
 
+typedef enum lookup_kind { LOOKUP_SET, LOOKUP_MISSING, LOOKUP_COPIED } lookup_kind;
+
 static void add_variable(variables *v, const char *name, size_t length, const char *value,
-                         bool is_set) {
+                         lookup_kind kind) {
     /* Two programs can have different values, and that can be the point. */
     uint64_t key = rt_hash(0, name, length);
     if (value) key = rt_hash(key, value, strlen(value) + 1);
@@ -161,38 +174,63 @@ static void add_variable(variables *v, const char *name, size_t length, const ch
             v->list = list;
             v->capacity = bigger;
         }
-        variable new_one = {name, length, value, false, false};
+        variable new_one = {name, length, value, false, false, false};
         v->list[v->count++] = new_one;
     }
     variable *known = &v->list[*slot];
-    if (is_set) known->set = true;
-    else known->missing = true;
+    if (kind == LOOKUP_SET) known->set = true;
+    if (kind == LOOKUP_MISSING) known->missing = true;
+    if (kind == LOOKUP_COPIED) known->copied = true;
 }
 
 /*
  * Node.js looks up each variable it has when it starts a program, to make a copy. That does not
  * mean that it cares about any of them. Such a copy is a long series of lookups with nothing
- * else in between, in a program that has asked for nearly everything it was started with.
+ * else in between, and at its end the program has asked for everything it was started with. One
+ * in twenty may be missing: a program can take variables away.
  */
 #define SHORTEST_COPY 8
-
-/* What a process has looked up since its program started. */
-typedef struct asker {
-    size_t given;  /* how many variables it was started with, 0 if unknown */
-    size_t found;  /* lookups with an answer */
-    size_t series; /* where the current series starts, or NONE */
-} asker;
+#define MISSING_IN_COPY 20
 
 #define NONE SIZE_MAX
 
+/* What a process has looked up since its program started. */
+typedef struct asker {
+    size_t start;  /* the event that says what it was started with, or NONE */
+    size_t given;  /* how many variables that were */
+    size_t found;  /* how many of them it has looked up */
+    size_t series; /* where the current series starts, or NONE */
+} asker;
+
+/* For a lookup with an answer. All but `first` counts only for the first one of a series. */
+typedef struct lookup {
+    size_t first;
+    size_t length;
+    bool is_copy;
+    bool has_begun; /* the copy, see is_copied */
+} lookup;
+
 typedef struct askers {
     rt_map by_process; /* -> index in `list` */
+    rt_map given;      /* hash of a start and a name */
+    rt_map found;      /* hash of an asker and a name */
     asker *list;       /* one for each program */
     size_t count;
     size_t capacity;
 } askers;
 
-static asker *add_asker(askers *a, uint64_t process, size_t given) {
+static uint64_t hash_name(size_t owner, const char *name) {
+    return rt_hash(rt_hash(0, &owner, sizeof owner), name, strcspn(name, "="));
+}
+
+/* Adds the name. Returns 1 if it is a new one, 0 if not, and -1 if out of memory. */
+static int add_name(rt_map *names, size_t owner, const char *name) {
+    size_t before = names->count;
+    if (!rt_map_add(names, hash_name(owner, name), 0)) return -1;
+    return names->count > before;
+}
+
+static asker *add_asker(askers *a, uint64_t process, asker new_one) {
     if (a->count == a->capacity) {
         size_t bigger = a->capacity ? a->capacity * 2 : 32;
         asker *list = realloc(a->list, bigger * sizeof *list);
@@ -203,83 +241,106 @@ static asker *add_asker(askers *a, uint64_t process, size_t given) {
     size_t *slot = rt_map_add(&a->by_process, process, a->count);
     if (!slot) return NULL;
     *slot = a->count;
-    asker new_one = {given, 0, NONE};
     a->list[a->count] = new_one;
     return &a->list[a->count++];
 }
 
-/* A program that has just started, with the number of variables it got. */
-static bool add_program(askers *a, const rt_event *e) {
-    size_t given = 0;
+static const asker unknown_asker = {NONE, 0, 0, NONE};
+
+/* A program that has just started. */
+static bool add_program(askers *a, const rt_event *e, size_t index) {
+    asker new_one = unknown_asker;
     if (e->u.process.env) {
-        while (e->u.process.env[given]) given++;
+        new_one.start = index;
+        for (size_t i = 0; e->u.process.env[i]; i++) {
+            int added = add_name(&a->given, index, e->u.process.env[i]);
+            if (added < 0) return false;
+            new_one.given += (size_t)added;
+        }
     } else if (e->u.process.same_env) {
         const size_t *before = rt_map_find(&a->by_process, e->proc);
         if (!before) before = rt_map_find(&a->by_process, e->u.process.parent);
-        if (before) given = a->list[*before].given;
+        if (before) {
+            new_one.start = a->list[*before].start;
+            new_one.given = a->list[*before].given;
+        }
     }
-    return add_asker(a, e->proc, given) != NULL;
+    return add_asker(a, e->proc, new_one) != NULL;
 }
 
-/*
- * A lookup with an answer. `length` is only counted for the first one of a series, where
- * `first` leads; `owner` is the program.
- */
-typedef struct lookup {
-    size_t first;
-    size_t length;
-    size_t owner;
-} lookup;
+static bool add_lookup(askers *a, asker *who, const rt_event *e, lookup *lookups, size_t index) {
+    if (who->series == NONE) who->series = index;
+    if (rt_map_find(&a->given, hash_name(who->start, e->u.env.name))) {
+        int added = add_name(&a->found, (size_t)(who - a->list), e->u.env.name);
+        if (added < 0) return false;
+        who->found += (size_t)added;
+    }
+    lookups[index].first = who->series;
+    lookup *series = &lookups[who->series];
+    series->length++;
+    series->is_copy = series->length >= SHORTEST_COPY && who->given &&
+                      who->given - who->found <= who->given / MISSING_IN_COPY;
+    return true;
+}
 
-static bool find_series(const rt_record *record, askers *a, lookup *lookups) {
+static bool find_copies(const rt_record *record, askers *a, lookup *lookups) {
     for (size_t i = 0; i < record->count; i++) {
         const rt_event *e = &record->events[i];
         if (e->type == RT_EVENT_PROCESS) {
-            if (!add_program(a, e)) return false;
+            if (!add_program(a, e, i)) return false;
             continue;
         }
         const size_t *index = rt_map_find(&a->by_process, e->proc);
-        asker *who = index ? &a->list[*index] : NULL;
-        if (!who && !(who = add_asker(a, e->proc, 0))) return false;
-        if (e->type != RT_EVENT_ENV || !e->u.env.is_set) {
-            who->series = NONE;
-            continue;
-        }
-        if (who->series == NONE) who->series = i;
-        lookups[i].first = who->series;
-        lookups[i].owner = (size_t)(who - a->list);
-        lookups[who->series].length++;
-        who->found++;
+        asker *who = index ? &a->list[*index] : add_asker(a, e->proc, unknown_asker);
+        if (!who) return false;
+        if (e->type != RT_EVENT_ENV || !e->u.env.is_set) who->series = NONE;
+        else if (!add_lookup(a, who, e, lookups, i)) return false;
     }
     return true;
 }
 
-static bool is_copy(const askers *a, const lookup *lookups, size_t i) {
-    const asker *who = &a->list[lookups[i].owner];
-    return lookups[lookups[i].first].length >= SHORTEST_COPY && who->given &&
-           who->found >= who->given - who->given / 10;
+/*
+ * Right before the copy the program can have asked for something that it needs. Nobody can tell
+ * exactly where that ends, but a copy soon comes to HOME or PATH.
+ */
+static bool is_copied(lookup *lookups, size_t index, const rt_event *e) {
+    lookup *series = &lookups[lookups[index].first];
+    if (!series->is_copy) return false;
+    if (!series->has_begun && !e->u.env.value) {
+        series->has_begun =
+            rt_classify_variable(e->u.env.name, strlen(e->u.env.name)) != RT_VARIABLE_OWN;
+    }
+    return series->has_begun;
 }
 
 static void collect(variables *v, const rt_record *record, bool all) {
     askers a;
     memset(&a, 0, sizeof a);
     lookup *lookups = record->count ? calloc(record->count, sizeof *lookups) : NULL;
-    if (record->count && (!lookups || !find_series(record, &a, lookups))) v->failed = true;
+    if (record->count && (!lookups || !find_copies(record, &a, lookups))) v->failed = true;
     for (size_t i = 0; i < record->count && !v->failed; i++) {
         const rt_event *e = &record->events[i];
         if (e->type != RT_EVENT_ENV) continue;
-        if (!all && e->u.env.is_set && is_copy(&a, lookups, i)) continue;
-        add_variable(v, e->u.env.name, strlen(e->u.env.name), e->u.env.value, e->u.env.is_set);
+        const char *name = e->u.env.name;
+        if (!all && e->u.env.is_set && is_copied(lookups, i, e)) {
+            add_variable(v, name, strlen(name), NULL, LOOKUP_COPIED);
+        } else {
+            add_variable(v, name, strlen(name), e->u.env.value,
+                         e->u.env.is_set ? LOOKUP_SET : LOOKUP_MISSING);
+        }
     }
     free(lookups);
     free(a.list);
     rt_map_free(&a.by_process);
+    rt_map_free(&a.given);
+    rt_map_free(&a.found);
 }
 
 /* ---- Showing ---- */
 
 #define COLUMNS 100
 #define LINES 3
+#define LONGEST 60 /* one variable, with its value */
 
 /* Names after a title, several on each line. */
 typedef struct name_list {
@@ -298,7 +359,8 @@ static void put_name(name_list *l, const char *name, size_t length, const char *
         rt_text_putc(&raw, '=');
         rt_text_put(&raw, value);
     }
-    rt_show_string(&text, rt_text_string(&raw));
+    if (l->lines == RT_NO_LIMIT) rt_show_string(&text, rt_text_string(&raw));
+    else rt_show_shortened(&text, rt_text_string(&raw), LONGEST);
     if (raw.failed || text.failed) l->out->failed = true;
     rt_text_free(&raw);
     if (l->hidden || (l->used && l->column + text.length + 2 > COLUMNS && l->used == l->lines)) {
@@ -323,31 +385,33 @@ static void end_names(name_list *l) {
     if (l->used) rt_text_putc(l->out, '\n');
 }
 
-/* Did the command itself get this variable? If not, one of its programs has set it. */
-static bool was_given(const rt_record *record, const variable *v) {
+/* The variables that the command itself got, or NULL if nobody knows. */
+static const char *const *first_environment(const rt_record *record) {
     for (size_t i = 0; i < record->count; i++) {
         const rt_event *e = &record->events[i];
-        if (e->type != RT_EVENT_PROCESS) continue;
-        if (!e->u.process.env) return true; /* nobody knows */
-        for (size_t k = 0; e->u.process.env[k]; k++) {
-            const char *name = e->u.process.env[k];
-            if (strncmp(name, v->name, v->length) != 0) continue;
-            if (!name[v->length] || name[v->length] == '=') return true;
-        }
-        return false;
+        if (e->type == RT_EVENT_PROCESS) return e->u.process.env;
     }
-    return true;
+    return NULL;
+}
+
+/* If the command did not get this variable, one of its programs has set it. */
+static bool was_given(const char *const *env, const variable *v) {
+    for (size_t i = 0; env && env[i]; i++) {
+        if (strncmp(env[i], v->name, v->length) != 0) continue;
+        if (!env[i][v->length] || env[i][v->length] == '=') return true;
+    }
+    return !env;
 }
 
 /*
  * A tool that asks for its settings is no news, and neither are those that it makes for itself,
  * as npm does by the dozen. But one that the user has set matters.
  */
-static bool is_worth_showing(const rt_record *record, const variable *v, bool set) {
+static bool is_worth_showing(const char *const *env, const variable *v, bool set) {
     if (v->value && set) return !(v->length == 4 && strncmp(v->name, "LANG", 4) == 0);
     rt_variable_class class = rt_classify_variable(v->name, v->length);
     return class == RT_VARIABLE_OWN ||
-           (class == RT_VARIABLE_TOOL && set && was_given(record, v));
+           (class == RT_VARIABLE_TOOL && set && was_given(env, v));
 }
 
 /* The ones with a value are worth it even if no lookup was seen, but LANG is everywhere. */
@@ -358,21 +422,22 @@ static void add_values(variables *v, const rt_record *record) {
         for (size_t k = 0; e->u.process.env[k]; k++) {
             const char *name = e->u.process.env[k], *equals = strchr(name, '=');
             if (!equals || strncmp(name, "LANG=", 5) == 0) continue;
-            add_variable(v, name, (size_t)(equals - name), equals + 1, true);
+            add_variable(v, name, (size_t)(equals - name), equals + 1, LOOKUP_SET);
         }
     }
 }
 
 static void show_lookups(const rt_record *record, const variables *v, bool all, bool set,
-                         rt_text *out, size_t *left_out) {
+                         rt_text *out, rt_variables_rest *rest) {
+    const char *const *env = first_environment(record);
     name_list names = {out, set ? "set" : "not set", all ? RT_NO_LIMIT : LINES, 0, 0, 0};
     for (size_t i = 0; i < v->count; i++) {
         const variable *one = &v->list[i];
         if (set ? !one->set : !one->missing) continue;
-        if (all || is_worth_showing(record, one, set)) {
+        if (all || is_worth_showing(env, one, set)) {
             put_name(&names, one->name, one->length, set ? one->value : NULL);
         } else {
-            ++*left_out;
+            rest->common++;
         }
     }
     end_names(&names);
@@ -427,14 +492,18 @@ static void show_starts(const rt_record *record, rt_text *out) {
     rt_map_free(&current);
 }
 
-void rt_variables_show(const rt_record *record, bool all, rt_text *out, size_t *left_out) {
+void rt_variables_show(const rt_record *record, bool all, rt_text *out, rt_variables_rest *rest) {
     variables v;
     memset(&v, 0, sizeof v);
-    *left_out = 0;
+    memset(rest, 0, sizeof *rest);
     collect(&v, record, all);
     if (!all) add_values(&v, record);
-    show_lookups(record, &v, all, true, out, left_out);
-    show_lookups(record, &v, all, false, out, left_out);
+    show_lookups(record, &v, all, true, out, rest);
+    show_lookups(record, &v, all, false, out, rest);
+    for (size_t i = 0; i < v.count; i++) {
+        const variable *one = &v.list[i];
+        rest->copied += one->copied && !one->set && !one->missing;
+    }
     if (all) show_starts(record, out);
     if (v.failed) out->failed = true;
     free(v.list);

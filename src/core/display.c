@@ -68,6 +68,12 @@ static void limit(rt_text *t, size_t start, size_t columns) {
     rt_text_put(t, dots);
 }
 
+void rt_show_shortened(rt_text *out, const char *s, size_t columns) {
+    size_t start = out->length;
+    rt_show_string(out, s); /* all of it: nobody would recognise a part of a secret */
+    limit(out, start, columns);
+}
+
 static void show_argument(rt_text *out, const char *argument) {
     bool plain = argument[0] && !strpbrk(argument, " \t\r\n\"';&|<>()`");
     char quote = strchr(argument, '"') && !strchr(argument, '\'') ? '\'' : '"';
