@@ -23,6 +23,7 @@ typedef enum rt_call_kind {
     RT_CALL_PROBE,
     RT_CALL_CHDIR,
     RT_CALL_CREATE, /* makes something new, and fails if something is there */
+    RT_CALL_BIND,   /* the same, if it is for a socket with a path */
     RT_CALL_CHANGE, /* something that is there */
     RT_CALL_MKDIR,
     RT_CALL_DELETE,

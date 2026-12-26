@@ -15,15 +15,18 @@
 #include <sched.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -259,6 +262,28 @@ static int own_root(void) {
     check(chdir(args[-1]) == 0 && touch("same/again"), "touch again");
     return 0;
 }
+
+/* What looks like a change to a file, but is none. */
+static int no_files(void) {
+    struct sockaddr_un address = {.sun_family = AF_UNIX};
+    const socklen_t family_only = sizeof address.sun_family;
+    int s[2];
+    /* Sockets without a file: the system chooses the name, or it starts with a NUL. */
+    check(bind(socket(AF_UNIX, SOCK_DGRAM, 0), (void *)&address, family_only) == 0, "bind");
+    snprintf(address.sun_path + 1, sizeof address.sun_path - 1, "runtell-test-%d", (int)getpid());
+    check(bind(socket(AF_UNIX, SOCK_DGRAM, 0), (void *)&address, sizeof address) == 0, "bind");
+    struct sockaddr_storage other = {.ss_family = AF_INET};
+    check(bind(socket(AF_INET, SOCK_STREAM, 0), (void *)&other, sizeof other) == 0, "bind");
+    /* The name of a socket may be cut off without a NUL. */
+    memset(address.sun_path, 's', sizeof address.sun_path);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    check(bind(fd, (void *)&address, family_only + 6) == 0, "bind");
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    check(bind(fd, (void *)&address, family_only + 6) < 0 && errno == EADDRINUSE, "bind again");
+    return 0;
+}
+
+/* ---- Files again ---- */
 
 static int denied(void) {
     check(touch("locked") && chmod("locked", 0) == 0, "chmod");
@@ -663,6 +688,7 @@ static const struct {
     {"files", files},
     {"descriptors", descriptors},
     {"existed", existed},
+    {"no-files", no_files},
     {"addresses", addresses},
     {"deep", deep},
     {"own-root", own_root},

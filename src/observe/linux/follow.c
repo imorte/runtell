@@ -8,11 +8,14 @@
 #include <linux/io_uring.h>
 #include <linux/ptrace.h>
 #include <linux/sched.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/un.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -25,7 +28,7 @@ static const char *program_path(const rt_process *process) {
     return process->program ? process->program->path : "/unknown";
 }
 
-static void send(rt_tracer *t, const rt_process *process, rt_event *e) {
+static void send_event(rt_tracer *t, const rt_process *process, rt_event *e) {
     e->proc = (uint64_t)process->pid;
     e->time_us = rt_shared_now(t->shared);
     rt_queue_event(&t->queue, e);
@@ -37,7 +40,7 @@ static void send_gap(rt_tracer *t, rt_process *process, rt_gap_reason reason, un
     e.u.gap.reason = reason;
     e.u.gap.lost = lost;
     e.u.gap.what = program_path(process);
-    send(t, process, &e);
+    send_event(t, process, &e);
 }
 
 /*
@@ -53,7 +56,7 @@ static void announce(rt_tracer *t, rt_process *process) {
     e.u.process.parent = (uint64_t)process->parent;
     e.u.process.path = program_path(process);
     e.u.process.argv = process->program ? process->program->argv : NULL;
-    send(t, process, &e);
+    send_event(t, process, &e);
     if (process->program && process->program->foreign) {
         send_gap(t, process, RT_GAP_ARCH, RT_LOST_FILES);
     }
@@ -136,15 +139,10 @@ static void report_hidden(rt_tracer *t, rt_process *process, int error) {
  * descriptor itself, which the program has opened before. If `look` is set,
  * `task->existed` tells whether something is there.
  */
-static char *argument(rt_task *task, uint64_t address, int dir, bool below_dir, bool look) {
-    char path[PATH_MAX], base[RT_LINK_SIZE] = "", descriptor[24];
+static char *absolute_path(rt_task *task, const char *path, int dir, bool below_dir, bool look) {
+    char base[RT_LINK_SIZE] = "", descriptor[24];
     const char *start = "cwd"; /* where the path starts, in /proc */
     bool own_view = task->process->own_view;
-    if (address == 0) return NULL;
-    if (!rt_remote_path(task->tid, address, path)) {
-        task->hidden = errno;
-        return NULL;
-    }
     if (path[0] == '\0') return NULL;
     bool absolute = path[0] == '/' && !below_dir;
     if (absolute) {
@@ -165,6 +163,31 @@ static char *argument(rt_task *task, uint64_t address, int dir, bool below_dir, 
     char *joined = join(base, path);
     if (!joined) task->hidden = ENOMEM;
     return joined;
+}
+
+static char *argument(rt_task *task, uint64_t address, int dir, bool below_dir, bool look) {
+    char path[PATH_MAX];
+    if (address == 0) return NULL;
+    if (!rt_remote_path(task->tid, address, path)) {
+        task->hidden = errno;
+        return NULL;
+    }
+    return absolute_path(task, path, dir, below_dir, look);
+}
+
+/* Not every socket has a path: some have a name that is no file, and starts with a NUL. */
+static char *socket_path(rt_task *task, uint64_t address, unsigned size) {
+    struct sockaddr_un socket;
+    char path[sizeof socket.sun_path + 1] = "";
+    const size_t start = offsetof(struct sockaddr_un, sun_path);
+    if (size <= start || size > sizeof socket) return NULL;
+    if (!rt_remote_read(task->tid, address, &socket, size)) {
+        task->hidden = errno;
+        return NULL;
+    }
+    if (socket.sun_family != AF_UNIX) return NULL;
+    memcpy(path, socket.sun_path, size - start); /* may come without a NUL at the end */
+    return absolute_path(task, path, AT_FDCWD, false, false);
 }
 
 /* The file behind a descriptor. False if there is none to report. */
@@ -284,6 +307,13 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call, const uin
             return false;
         }
         break;
+    case RT_CALL_BIND:
+        task->path = socket_path(task, args[1], (unsigned)args[2]);
+        if (!task->path) {
+            report_hidden(t, process, task->hidden);
+            return false;
+        }
+        break;
     default:
         break;
     }
@@ -396,6 +426,7 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         if (result != RT_RESULT_OK) file(t, process, RT_FILE_PROBE, result, task->path);
         break;
     case RT_CALL_CREATE:
+    case RT_CALL_BIND:
         change(t, process, RT_FILE_WRITE, result, task->path, NULL, RT_EXISTED_NO);
         break;
     case RT_CALL_CHANGE:
@@ -464,6 +495,7 @@ static bool may_write(const rt_call *call, uint64_t flags) {
     case RT_CALL_OPEN_HANDLE:
         return !(flags & O_PATH) && (flags & (O_ACCMODE | O_CREAT | O_TRUNC)) != O_RDONLY;
     case RT_CALL_CREATE:
+    case RT_CALL_BIND:
     case RT_CALL_CHANGE:
     case RT_CALL_MKDIR:
     case RT_CALL_DELETE:
@@ -577,7 +609,7 @@ void rt_follow_exit(rt_tracer *t, rt_process *process, int64_t code, int signal)
     rt_event e = {.type = RT_EVENT_EXIT};
     e.u.exit.code = code;
     e.u.exit.signal = signal;
-    send(t, process, &e);
+    send_event(t, process, &e);
 }
 
 void rt_follow_abandon(rt_tracer *t, rt_process *process) {

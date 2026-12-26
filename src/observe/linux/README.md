@@ -41,7 +41,7 @@ program has ended, even if Runtell is killed.
 - A process that was forked is reported when it does something itself. Usually it starts
   another program right away, and only that one is reported.
 - Opening a directory is `list`. Changing a file by its path (`chmod`, `chown`,
-  `utimensat`, extended attributes) is `write`, and so is a new link.
+  `utimensat`, extended attributes) is `write`, and so is a new link or a socket with a path.
 - `existed` is looked up right before the call, unless its result tells it anyway. It is
   about the path itself: a link that leads nowhere is there. Left open if we may not look,
   or if the path leads each process to its own files, like `/dev/fd/3`.

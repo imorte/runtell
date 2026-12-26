@@ -443,6 +443,13 @@ static void test_existed(void) {
     }
 }
 
+static void test_no_files(void) {
+    play("no-files", "1 start actor by 0: actor no-files @\n"
+                     "1 write ok @/ssssss new\n"
+                     "1 write error @/ssssss\n"
+                     "1 exit 0\n");
+}
+
 static void test_addresses(void) {
     run(NULL, COMMAND(actor, "addresses", scene));
     show();
@@ -1240,6 +1247,7 @@ static const struct {
     {"static", test_static},
     {"descriptors", test_descriptors},
     {"existed", test_existed},
+    {"no-files", test_no_files},
     {"addresses", test_addresses},
     {"deep", test_deep},
     {"own-root", test_own_root},

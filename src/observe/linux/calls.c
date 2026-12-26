@@ -61,6 +61,7 @@ static const rt_call calls[] = {
     AT(linkat, CREATE, 2, 3), /* a second name for a file */
     AT(symlinkat, CREATE, 1, 2),
     AT(mknodat, CREATE, 0, 1),
+    OTHER(bind, BIND),
     PATH(truncate, CHANGE, 0),
     PATH(setxattr, CHANGE, 0),
     PATH(lsetxattr, CHANGE, 0),
