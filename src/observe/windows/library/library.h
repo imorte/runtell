@@ -48,24 +48,26 @@ LONG rt_processes_attach(void);
 /* Reports the libraries that are loaded already and, from now on, every other one. */
 void rt_modules_start(HINSTANCE self);
 
-/* A function of a library that the program may load later or never. */
+/* A function of a library that the program may load later, more than once or never. */
 typedef struct rt_late_hook {
     const char *name;
-    void **original;
+    void **original; /* NULL as long as the library is not there */
     void *hook;
 } rt_late_hook;
 
-/*
- * Hooks these functions if `module` is the library called `wanted`, in lower case. They
- * all have to do with new processes, so if this fails it reports a gap for children.
- */
-void rt_attach_exports(HMODULE module, const UNICODE_STRING *name, const wchar_t *wanted,
-                       const rt_late_hook *hooks, size_t count);
+/* The functions all have to do with new processes: if hooking fails, those are the gap. */
+typedef struct rt_late_library {
+    const wchar_t *name; /* in lower case */
+    const rt_late_hook *hooks;
+    size_t count;
+    void *base; /* where the library is with our hooks in it, or NULL */
+} rt_late_library;
 
-/* Called for the program and every library that appears: some have functions to hook. */
-void rt_processes_found_module(HMODULE module, const UNICODE_STRING *name);
-void rt_services_found_module(HMODULE module, const UNICODE_STRING *path,
-                              const UNICODE_STRING *name);
+/* modules.c takes care of them. */
+extern rt_late_library rt_logon, rt_service_control, rt_rpc, rt_shell;
+
+/* Called for the program and every library that appears: some tell what is going to happen. */
+void rt_services_found_module(const UNICODE_STRING *path);
 
 /* How many processes this one has created. */
 extern volatile LONG rt_processes_created;

@@ -7,6 +7,7 @@
 #include <string.h>
 
 #define LDR_LOADED 1
+#define LDR_UNLOADED 2
 
 static void report(const UNICODE_STRING *name) {
     rt_paths *p = rt_paths_take();
@@ -20,36 +21,34 @@ static void report(const UNICODE_STRING *name) {
 
 /* ---- Hooks for libraries that may come later ---- */
 
-typedef struct search {
-    const rt_late_hook *hooks;
-    size_t count;
-} search;
+static rt_late_library *const late[] = {&rt_logon, &rt_service_control, &rt_rpc, &rt_shell};
+#define LATE (sizeof late / sizeof *late)
 
 /* GetProcAddress could make the loader do more than look up a name. */
 static BOOL CALLBACK find_export(void *context, ULONG ordinal, const char *name, void *code) {
-    const search *s = context;
+    const rt_late_library *library = context;
     (void)ordinal;
-    for (size_t i = 0; name && code && i < s->count; i++) {
-        if (strcmp(name, s->hooks[i].name) == 0) *s->hooks[i].original = code;
+    for (size_t i = 0; name && code && i < library->count; i++) {
+        if (strcmp(name, library->hooks[i].name) == 0) *library->hooks[i].original = code;
     }
     return TRUE;
 }
 
-void rt_attach_exports(HMODULE module, const UNICODE_STRING *name, const wchar_t *wanted,
-                       const rt_late_hook *hooks, size_t count) {
-    size_t length = wcslen(wanted);
-    if (name->Length != length * sizeof(wchar_t) || *hooks[0].original ||
-        !rt_starts_with(name->Buffer, length, wanted)) {
+static void attach(rt_late_library *library, void *base, const UNICODE_STRING *name) {
+    size_t length = wcslen(library->name);
+    if (name->Length != length * sizeof(wchar_t) || library->base ||
+        !rt_starts_with(name->Buffer, length, library->name)) {
         return;
     }
-    search s = {hooks, count};
+    const rt_late_hook *hooks = library->hooks;
     bool missing = false;
-    DetourEnumerateExports(module, &s, find_export);
+    library->base = base;
+    DetourEnumerateExports(base, library, find_export);
     /* No other thread can be running this code: the loader has only just mapped it. */
     LONG error = DetourTransactionBegin();
     if (!error) {
         DetourUpdateThread(GetCurrentThread());
-        for (size_t i = 0; i < count; i++) {
+        for (size_t i = 0; i < library->count; i++) {
             if (*hooks[i].original) DetourAttach(hooks[i].original, hooks[i].hook);
             else missing = true;
         }
@@ -58,16 +57,29 @@ void rt_attach_exports(HMODULE module, const UNICODE_STRING *name, const wchar_t
     if (error || missing) rt_log_gap(RT_GAP_INJECT, RT_LOST_CHILDREN);
 }
 
+/* The hooks go with the library. If it comes back, it is hooked again. */
+static void forget(rt_late_library *library) {
+    for (size_t i = 0; i < library->count; i++) *library->hooks[i].original = NULL;
+    library->base = NULL;
+}
+
 /* ---- */
+
+static void found(void *base, const UNICODE_STRING *path, const UNICODE_STRING *name) {
+    for (size_t i = 0; i < LATE; i++) attach(late[i], base, name);
+    rt_services_found_module(path);
+}
 
 /* Called while the loader holds its lock, so nothing here may wait for anything. */
 static void CALLBACK on_loaded(ULONG reason, const rt_dll_loaded *data, void *context) {
     (void)context;
+    for (size_t i = 0; reason == LDR_UNLOADED && i < LATE; i++) {
+        if (late[i]->base == data->base) forget(late[i]);
+    }
     if (reason != LDR_LOADED) return;
     DWORD error = GetLastError();
     report(data->full_name);
-    rt_processes_found_module(data->base, data->base_name);
-    rt_services_found_module(data->base, data->full_name, data->base_name);
+    found(data->base, data->full_name, data->base_name);
     SetLastError(error);
 }
 
@@ -87,8 +99,7 @@ void rt_modules_start(HINSTANCE self) {
             /* The base name comes right after the full name. */
             const UNICODE_STRING *name = &entry->FullDllName + 1;
             if (!program) report(&entry->FullDllName);
-            rt_processes_found_module(entry->DllBase, name);
-            rt_services_found_module(entry->DllBase, &entry->FullDllName, name);
+            found(entry->DllBase, &entry->FullDllName, name);
         }
         program = false;
     }

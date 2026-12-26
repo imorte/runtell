@@ -139,6 +139,26 @@ static HINSTANCE WINAPI on_shell_execute_a(HWND window, const char *verb, const 
 
 /* ---- */
 
+static const rt_late_hook service_control[] = {
+    {"StartServiceW", (void **)&start_service_w, on_start_service_w},
+    {"StartServiceA", (void **)&start_service_a, on_start_service_a},
+};
+rt_late_library rt_service_control = {L"sechost.dll", service_control, 2, NULL};
+
+static const rt_late_hook rpc[] = {
+    {"I_RpcSendReceive", (void **)&send_receive, on_send_receive},
+    {"I_RpcSend", (void **)&send, on_send},
+};
+rt_late_library rt_rpc = {L"rpcrt4.dll", rpc, 2, NULL};
+
+static const rt_late_hook shell[] = {
+    {"ShellExecuteExW", (void **)&shell_execute_ex_w, on_shell_execute_ex_w},
+    {"ShellExecuteExA", (void **)&shell_execute_ex_a, on_shell_execute_ex_a},
+    {"ShellExecuteW", (void **)&shell_execute_w, on_shell_execute_w},
+    {"ShellExecuteA", (void **)&shell_execute_a, on_shell_execute_a},
+};
+rt_late_library rt_shell = {L"shell32.dll", shell, 4, NULL};
+
 /*
  * These cannot be caught when they ask for something, but having them in a process means
  * that it is about to. taskschd.dll is the Task Scheduler, the others belong to WSL.
@@ -146,26 +166,7 @@ static HINSTANCE WINAPI on_shell_execute_a(HWND window, const char *verb, const 
 static const wchar_t *const helpers[] = {L"\\taskschd.dll", L"\\wslapi.dll", L"\\wsl.exe",
                                          L"\\system32\\bash.exe"};
 
-void rt_services_found_module(HMODULE module, const UNICODE_STRING *path,
-                              const UNICODE_STRING *name) {
-    static const rt_late_hook services[] = {
-        {"StartServiceW", (void **)&start_service_w, on_start_service_w},
-        {"StartServiceA", (void **)&start_service_a, on_start_service_a},
-    };
-    static const rt_late_hook rpc[] = {
-        {"I_RpcSendReceive", (void **)&send_receive, on_send_receive},
-        {"I_RpcSend", (void **)&send, on_send},
-    };
-    static const rt_late_hook shell[] = {
-        {"ShellExecuteExW", (void **)&shell_execute_ex_w, on_shell_execute_ex_w},
-        {"ShellExecuteExA", (void **)&shell_execute_ex_a, on_shell_execute_ex_a},
-        {"ShellExecuteW", (void **)&shell_execute_w, on_shell_execute_w},
-        {"ShellExecuteA", (void **)&shell_execute_a, on_shell_execute_a},
-    };
-    rt_attach_exports(module, name, L"sechost.dll", services, sizeof services / sizeof *services);
-    rt_attach_exports(module, name, L"rpcrt4.dll", rpc, sizeof rpc / sizeof *rpc);
-    rt_attach_exports(module, name, L"shell32.dll", shell, sizeof shell / sizeof *shell);
-
+void rt_services_found_module(const UNICODE_STRING *path) {
     size_t length = path->Length / sizeof(wchar_t);
     for (size_t i = 0; i < sizeof helpers / sizeof *helpers; i++) {
         size_t n = wcslen(helpers[i]);

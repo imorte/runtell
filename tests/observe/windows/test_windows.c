@@ -1021,10 +1021,12 @@ static void check_unseen(outcome o, size_t expected) {
 
 /* Services start programs that we cannot see. Asking them must not go unnoticed. */
 static void test_services(void) {
-    static const wchar_t *const each[] = {L"C:\\Windows\\System32\\sc.exe",
-                                          L"C:\\Windows\\SysWOW64\\sc.exe"};
+    wchar_t reload[MAX_PATH]; /* also asks for a service, but only the second advapi32.dll */
+    const wchar_t *each[] = {L"C:\\Windows\\System32\\sc.exe", L"C:\\Windows\\SysWOW64\\sc.exe",
+                             reload};
     static const wchar_t service[] = L"seclogon"; /* harmless and usually not running */
     outcome o;
+    wcscpy(wcsrchr(wcscpy(reload, probe64), L'\\') + 1, L"reload64.exe");
     for (size_t i = 0; i < COUNT(each); i++) {
         bool started = false;
         check_unseen(RUN(each[i], L"query", service), 0);
