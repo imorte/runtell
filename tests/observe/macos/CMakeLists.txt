@@ -39,7 +39,7 @@ add_custom_command(OUTPUT ${programs}/actor-setuid
 get_property(signed GLOBAL PROPERTY runtell_signed)
 add_custom_target(runtell_signed_programs ALL DEPENDS ${signed} ${programs}/actor-setuid)
 
-add_executable(test_macos_observe test_observe.c)
+add_executable(test_macos_observe test_observe.c harness.c)
 target_link_libraries(test_macos_observe PRIVATE runtell_core)
 foreach(name
     open probe list change copy existed every-call newer-calls syscall deep load
