@@ -44,12 +44,12 @@ same. Tools with special rights are never copied. `make`, `git`, `python3` and `
 | `program.c` | Reads from a file whether our library can be loaded into it |
 | `copy.c`, `copy_make.c` | Copies of system tools |
 | `support.c`, `channel.h` | Used by Runtell and the library |
-| `library/` | The library: setup, files, processes, `syscall()` |
+| `library/` | The library: setup, files, processes, sockets, host names, variables, `syscall()` |
 
 ## What is reported
 
 - Paths are absolute, but otherwise as the program wrote them: `..` and symbolic links
-  stay. For a script the path is the script, not the interpreter.
+  stay. For a script the path is the interpreter, as it is written after `#!`.
 - A fork that does nothing but start another program is not reported by itself. Any other
   fork is a process with the path and the arguments of its parent.
 - Opening for reading and writing is a `write` and a `read`. Changing what is known about a
@@ -66,6 +66,21 @@ same. Tools with special rights are never copied. `make`, `git`, `python3` and `
 - `chdir` is reported only if it fails. A failed attempt to start a program is a `probe`, a
   failed `dlopen` a `load`.
 - Libraries of macOS itself come out of a shared cache, not out of files, and are left out.
+- A connection that takes a while is `pending`. The outcome follows when the program asks for
+  it with `getsockopt` or a second `connect`. If it does not ask, we look when it closes the
+  socket or ends, but only whether there is a connection: the reason of a failure can be read
+  just once, and that is up to the program. So `pending` can be the last word.
+- If the program ends while it waits in `connect`, that is `pending` too. If it ends while it
+  looks up a host name, or leaves the lookup with `longjmp`, a gap says so.
+- Datagrams are a `connect`, once for each process, address and result. A socket for them is a
+  `listen` if the program chose its port or path.
+- What a lookup of a host name does by itself is left out, but only for the functions that
+  give a `resolve`. Looking for the name of an address is not one of them: it shows up as a
+  connection to `/var/run/mDNSResponder`.
+- The variables of a program come from the program itself if our library is in it, else from
+  its parent. Those that start with `DYLD_` are missing for programs of macOS and others that
+  are protected, because these do not get them.
+- What a forked process looks up before it starts another program counts for its parent.
 
 ## Processes that outlive the command
 
@@ -80,7 +95,7 @@ and returns. They keep running, without being recorded.
 | `arch` | A program for an architecture that the library was not built for |
 | `static` | A program that does not use dyld |
 | `inject` | The library should have loaded but did not report, for example because a sandbox keeps the program away from the session directory |
-| `dropped` | An event could not be written or read, for one because `ulimit -f` does not allow files of 1 MB; the program is in a directory whose path is longer than 1024 bytes; it used a rare call through `syscall()`; it was in the middle of a call that changes files when it ended; it could not load a library whose name starts with `@`; it was killed and nobody was there to see it |
+| `dropped` | An event could not be written or read, for one because `ulimit -f` does not allow files of 1 MB; the program is in a directory whose path is longer than 1024 bytes; it used a rare call through `syscall()`; it was in the middle of a call that changes files, or of looking up a host name, when it ended; a framework of Apple used the network without sockets or looked up a name in its own way; a program sent datagrams to more than about 4000 addresses; it could not load a library whose name starts with `@`; it was killed and nobody was there to see it |
 | `running` | The process outlived the command |
 
 ## Limits
@@ -98,6 +113,15 @@ and returns. They keep running, without being recorded.
   own search in `PATH`.
 - What a program does before its libraries are set up is not recorded, except for the
   libraries themselves.
+- Without a name server macOS says that a host does not exist, so the result is `missing` and
+  not `unreachable`.
+- Network.framework and URLSession can use the network without sockets. If they do, there is a
+  gap for the network and nothing else. Not tried so far: it does not happen on the same
+  computer, where these connections are recorded like any other.
+- If a program cannot be observed but passes our variables on, we see that it started an
+  interpreter, but not that it was for a script.
+- Of a relative path of a unix socket we assume that the program has not changed its directory
+  between `bind` and `listen`.
 
 ## What is different for the command
 
@@ -106,7 +130,8 @@ and returns. They keep running, without being recorded.
   different ones takes about 0.1 seconds longer. If a Mac has never seen the copy of a tool
   before, it needs about 0.1 seconds more, once. After that, every start costs about 3
   milliseconds: a `configure` script of 7.5 seconds that starts file tools 480 times takes 1
-  to 2 seconds longer.
+  to 2 seconds longer. Looking up a variable takes 0.00002 milliseconds longer, a `connect`
+  that waits 0.005.
 - **Visible traces.** Our variables are taken out of the environment before the program
   begins, but `ps -E` still shows them, and tools that look up the file of a running shell,
   like `lsof`, find the copy.
