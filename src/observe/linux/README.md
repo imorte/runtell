@@ -110,7 +110,8 @@ It must fit every program and not be noticed.
   entry is taken out of the copy.
 - **Programs that restrict themselves** with seccomp could be ended for a call that they do not
   expect. The tracer sees the filter coming and tells the library to be quiet, and the library
-  asks right before every report.
+  asks right before every report. A child has the memory of its parent after `vfork`: the parent
+  may talk again when the child starts its program or ends.
 
 ## Processes that outlive the command
 

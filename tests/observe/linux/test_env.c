@@ -356,6 +356,17 @@ static void test_filters(void) {
                      "1 exit 0\n");
 }
 
+static void test_vforks(void) {
+    use_actor(program);
+    run_scene(usual, "vforks", NULL);
+    for (int i = 0; i < 4; i++) {
+        char line[64];
+        snprintf(line, sizeof line, "1 env TEST_%d unset\n", i);
+        if (count_lines(line) != 1) fail("got:\n%s", out);
+    }
+    if (count_lines("TEST_NOT") != 0) fail("the child was not quiet:\n%s", out);
+}
+
 static void test_restricted(void) {
     char command[9000];
     variables = usual;
@@ -389,6 +400,7 @@ static void test_musl(void) {
     test_levels();
     test_clean();
     test_filters();
+    test_vforks();
 }
 
 /* ---- Places where the library cannot be read ---- */
@@ -475,6 +487,7 @@ static const test tests[] = {
     {"same", test_same},
     {"early", test_early},
     {"filters", test_filters},
+    {"vforks", test_vforks},
     {"restricted", test_restricted},
     {"sanitizer", test_sanitizer},
     {"musl", test_musl},

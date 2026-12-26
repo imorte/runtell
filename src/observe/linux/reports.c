@@ -16,11 +16,41 @@
 /* More addresses than any name has. */
 #define ADDRESSES 4096
 
-void rt_report_silence(const rt_process *process, bool quiet) {
-    uint64_t value = quiet;
-    if (!process->library) return;
+static void set_quiet(const rt_process *process, uint64_t value) {
     rt_remote_write(process->pid, process->library + offsetof(rt_library_note, quiet), &value,
                     sizeof value);
+}
+
+static bool is_quiet(const rt_process *process) {
+    uint64_t value;
+    return rt_remote_read(process->pid, process->library + offsetof(rt_library_note, quiet),
+                          &value, sizeof value) && value;
+}
+
+void rt_report_silence(rt_tracer *t, rt_process *process, bool quiet) {
+    if (!process->library) return;
+    if (!quiet && process->borrows) {
+        rt_report_give_back(t, process);
+        return;
+    }
+    set_quiet(process, quiet);
+    const rt_process *parent = rt_tasks_process(&t->tasks, process->parent);
+    /* Has this reached the parent as well? */
+    process->borrows = quiet && process->forked && parent && !parent->filtered &&
+                       parent->library == process->library && is_quiet(parent);
+}
+
+void rt_report_give_back(rt_tracer *t, rt_process *process) {
+    if (!process->borrows) return;
+    process->borrows = false;
+    /* Another thread of the parent can have such a child as well, and it still needs this. */
+    for (size_t i = 0; i < RT_BUCKETS; i++) {
+        for (const rt_process *p = t->tasks.processes[i]; p; p = p->next) {
+            if (p->borrows && p->library == process->library) return;
+        }
+    }
+    const rt_process *parent = rt_tasks_process(&t->tasks, process->parent);
+    if (parent && !parent->filtered) set_quiet(parent, 0);
 }
 
 /*

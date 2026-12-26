@@ -287,6 +287,59 @@ static int filters(void) {
     return start("asks-more", environ);
 }
 
+static volatile int first_ready, second_done;
+
+static void *vfork_first(void *context) {
+    int status;
+    pid_t pid = vfork();
+    if (pid == 0) {
+        allow_no_prctl();
+        first_ready = 1;
+        while (!second_done) usleep(1000);
+        _exit(is("TEST_NOT", NULL) ? 0 : 1);
+    }
+    check(waitpid(pid, &status, 0) == pid && status == 0, "the first child");
+    return context;
+}
+
+/* Two of them at once. The end of one does not allow the other one anything. */
+static void vfork_twice(void) {
+    pthread_t thread;
+    int status;
+    pthread_create(&thread, NULL, vfork_first, NULL);
+    while (!first_ready) usleep(1000);
+    pid_t pid = vfork();
+    if (pid == 0) {
+        allow_no_prctl();
+        _exit(0);
+    }
+    check(waitpid(pid, &status, 0) == pid && status == 0, "the second child");
+    second_done = 1;
+    pthread_join(thread, NULL);
+    check(is("TEST_3", NULL), "getenv");
+}
+
+/* After vfork the child has the memory of the parent, and with it our library. */
+static int vforks(void) {
+    char *argv[] = {"env_actor", "nothing", ".", NULL}, name[] = "TEST_0";
+    for (volatile int i = 0; i < 3; i++) {
+        int status;
+        pid_t pid = vfork();
+        if (pid == 0) {
+            allow_no_prctl();
+            if (i == 0) execv(self, argv);
+            if (i == 1 && execv("/nonexistent", argv) != 0 && !is("TEST_NOT", NULL)) _exit(1);
+            _exit(0);
+        }
+        /* The parent runs again at once, and it is still allowed everything. */
+        name[5] = (char)('0' + i);
+        check(is(name, NULL), "getenv");
+        check(waitpid(pid, &status, 0) == pid && status == 0, "the child");
+    }
+    vfork_twice();
+    return 0;
+}
+
 /* The new program can read everything but the directory of our library. */
 static int restricts(void) {
     const unsigned long long reading = 1 << 2 | 1 << 3; /* files and directories */
@@ -338,6 +391,7 @@ static const struct {
     {"clean-later", clean_later},
     {"clean-before", clean_before},
     {"filters", filters},
+    {"vforks", vforks},
     {"restricts", restricts},
     {"asks-more", asks_more},
 };

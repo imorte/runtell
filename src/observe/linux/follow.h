@@ -43,6 +43,12 @@ bool rt_report_is_lookup(rt_tracer *t, rt_task *task);
 void rt_report_end(rt_tracer *t, rt_task *task);
 
 /* From now on a call of our library could be the end of the program, or not any more. */
-void rt_report_silence(const rt_process *process, bool quiet);
+void rt_report_silence(rt_tracer *t, rt_process *process, bool quiet);
+
+/*
+ * The process starts another program or ends. If it had the memory of its parent since vfork,
+ * the parent may talk again.
+ */
+void rt_report_give_back(rt_tracer *t, rt_process *process);
 
 #endif

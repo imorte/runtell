@@ -315,10 +315,10 @@ static bool must_look(const rt_call *call, uint64_t flags) {
 }
 
 /* The filter may forbid what our library does, and even end the program for it. */
-static void filters_itself(rt_task *task, bool on) {
+static void filters_itself(rt_tracer *t, rt_task *task, bool on) {
     if (task->process->filtered == on) return;
     task->process->filtered = task->silenced = on;
-    rt_report_silence(task->process, on);
+    rt_report_silence(t, task->process, on);
 }
 
 bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call) {
@@ -371,7 +371,7 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call) {
         if ((unsigned)args[0] > SECCOMP_SET_MODE_FILTER) return false; /* only asks */
         task->flags = args[1];
         task->call = call;
-        filters_itself(task, true);
+        filters_itself(t, task, true);
         return true;
     case RT_CALL_PRCTL:
         if ((unsigned)args[0] != PR_SET_SECCOMP) {
@@ -379,7 +379,7 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call) {
             return false;
         }
         task->call = call;
-        filters_itself(task, true);
+        filters_itself(t, task, true);
         return true;
     case RT_CALL_CONNECT:
     case RT_CALL_BIND:
@@ -406,7 +406,10 @@ bool rt_follow_enter(rt_tracer *t, rt_task *task, const rt_call *call) {
         if (descriptor_path(t, task, name, path)) task->path = strdup(path);
     }
     if (is_our_library(t, task)) return false;
-    if (call->kind == RT_CALL_EXEC) return true; /* if it works, the program will be known */
+    if (call->kind == RT_CALL_EXEC) {
+        rt_report_give_back(t, process); /* afterwards the parent would already be running */
+        return true; /* if it works, the program will be known */
+    }
     report_hidden(t, process, task->hidden);
     if (call->kind == RT_CALL_CHANGE && call->dir >= 0 && !task->path && !task->hidden) {
         task->fd = dir;
@@ -556,6 +559,7 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         if (result == RT_RESULT_OK) process->own_view = true;
         break;
     case RT_CALL_EXEC: /* it failed, or the thread would not have come back */
+        if (process->filtered) rt_report_silence(t, process, true);
         report_hidden(t, process, task->hidden);
         file(t, process, RT_FILE_PROBE, result, task->path);
         break;
@@ -592,7 +596,7 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
         break;
     case RT_CALL_PRCTL:
     case RT_CALL_SECCOMP: /* stays with everything that it starts */
-        if (value < 0 && task->silenced) filters_itself(task, false);
+        if (value < 0 && task->silenced) filters_itself(t, task, false);
         if (value < 0 || !(task->flags & SECCOMP_FILTER_FLAG_NEW_LISTENER)) break;
         process->supervised = true;
         rt_follow_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
@@ -611,6 +615,7 @@ void rt_follow_leave(rt_tracer *t, rt_task *task, int64_t value) {
 
 void rt_follow_ending(rt_tracer *t, rt_task *task) {
     rt_task_set_ending(task, true);
+    if (task->process->threads == 0) rt_report_give_back(t, task->process);
     rt_report_end(t, task);
     rt_net_settle(t, task);
 }

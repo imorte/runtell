@@ -60,6 +60,7 @@ typedef struct rt_process {
     bool restricted; /* the same for files */
     char *script;    /* the command is a script that names no program to run it */
     uint64_t library; /* the rt_library_note for our library, or 0 */
+    bool borrows;     /* its note is that of its parent, which is quiet because of it */
     enum { RT_LOADED, RT_ADDED, RT_OPENED_LIBRARY } loading; /* what the loader does with it */
     rt_reported reported;
     size_t threads; /* that are not ending */
