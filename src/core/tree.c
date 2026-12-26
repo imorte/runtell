@@ -123,6 +123,14 @@ rt_node *rt_tree_find(const rt_tree *tree, const char *path) {
     }
 }
 
+const rt_node *rt_tree_step(const rt_tree *tree, const rt_node *parent, const char **path,
+                            size_t depth) {
+    size_t n = name_length(*path, depth);
+    const rt_node *child = find_child(tree, parent, *path, n);
+    if (child) *path += n;
+    return child;
+}
+
 rt_node *rt_tree_add(rt_tree *tree, const char *path) {
     rt_node *node = &tree->top;
     for (size_t depth = 1;; depth++) {

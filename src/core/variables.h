@@ -5,6 +5,7 @@
 #ifndef RUNTELL_VARIABLES_H
 #define RUNTELL_VARIABLES_H
 
+#include "map.h"
 #include "text.h"
 
 #include "runtell/record.h"
@@ -19,6 +20,28 @@ typedef enum rt_variable_class {
 } rt_variable_class;
 
 rt_variable_class rt_classify_variable(const char *name, size_t length);
+
+/* What programs have asked for. The same name appears once for each value that is known. */
+typedef struct rt_variable {
+    const char *name;
+    size_t length; /* there can be a `=` after it */
+    const char *value; /* or NULL */
+    bool set, missing; /* both if programs got different answers */
+    bool copied; /* a program that makes a copy of all variables has read it, too */
+} rt_variable;
+
+typedef struct rt_variables {
+    rt_map by_name; /* hash of the name and the value -> index in `list` */
+    rt_variable *list; /* in order of appearance */
+    size_t count;
+    size_t capacity;
+    const char *const *given; /* to the command itself, or NULL if nobody knows */
+    bool failed;
+} rt_variables;
+
+/* With `all` a copy counts as asking for each of them. Free it even if this fails. */
+rt_status rt_variables_collect(rt_variables *v, const rt_record *record, bool all, rt_error *err);
+void rt_variables_free(rt_variables *v);
 
 /* What was counted instead of shown. */
 typedef struct rt_variables_rest {

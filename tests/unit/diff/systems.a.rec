@@ -1,0 +1,11 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["node","app.js"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/node","argv":["node","app.js"],"env":["HOME","LANG=C","PATH"]}
+{"type":"file","proc":1,"t":200,"op":"load","result":"ok","path":"/usr/lib/libc.so.6"}
+{"type":"file","proc":1,"t":300,"op":"read","result":"ok","path":"/usr/share/zoneinfo/UTC"}
+{"type":"file","proc":1,"t":400,"op":"read","result":"ok","path":"$PROJECT/config.json"}
+{"type":"process","proc":2,"t":500,"parent":1,"path":"/usr/bin/python3","argv":["python3","x.py"],"same_env":true}
+{"type":"exit","proc":2,"t":600,"code":0}
+{"type":"exit","proc":1,"t":700,"code":0}
+{"type":"content","path":"/usr/bin/node","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"content","path":"$PROJECT/config.json","size":10,"hash":"1111111111111111"}
+{"type":"end","events":9,"code":0}

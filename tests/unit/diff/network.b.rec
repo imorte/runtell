@@ -1,0 +1,13 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["node","app.js"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/node","argv":["node","app.js"],"env":["HOME","LANG=C","PATH"]}
+{"type":"net","proc":1,"t":200,"op":"resolve","result":"ok","host":"db.example.com","addrs":["10.0.0.9"]}
+{"type":"net","proc":1,"t":300,"op":"connect","proto":"tcp","result":"timeout","addr":"10.0.0.9","port":5432}
+{"type":"net","proc":1,"t":400,"op":"resolve","result":"missing","host":"api.example.com"}
+{"type":"net","proc":1,"t":500,"op":"listen","proto":"tcp","result":"in-use","addr":"127.0.0.1","port":3000}
+{"type":"net","proc":1,"t":600,"op":"connect","proto":"udp","result":"ok","addr":"10.0.0.54","port":53}
+{"type":"net","proc":1,"t":700,"op":"connect","proto":"tcp","result":"ok","addr":"127.0.0.1","port":6379}
+{"type":"net","proc":1,"t":800,"op":"listen","proto":"tcp","result":"ok","addr":"127.0.0.1","port":45999}
+{"type":"net","proc":1,"t":900,"op":"connect","proto":"tcp","result":"refused","addr":"::1","port":9000}
+{"type":"exit","proc":1,"t":1000,"code":1}
+{"type":"content","path":"/usr/bin/node","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"end","events":11,"code":1}

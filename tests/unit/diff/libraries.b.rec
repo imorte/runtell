@@ -1,0 +1,17 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["./app"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"$PROJECT/app","argv":["./app"],"env":["HOME","LANG=C","PATH"]}
+{"type":"file","proc":1,"t":200,"op":"load","result":"ok","path":"/usr/lib/libssl.so.3"}
+{"type":"file","proc":1,"t":300,"op":"load","result":"ok","path":"/usr/lib/libz.so.1"}
+{"type":"file","proc":1,"t":400,"op":"load","result":"missing","path":"/usr/lib/libonly.so"}
+{"type":"file","proc":1,"t":500,"op":"load","result":"ok","path":"/opt/lib/libmoved.so"}
+{"type":"file","proc":1,"t":600,"op":"load","result":"ok","path":"/usr/lib/libc.so.6"}
+{"type":"process","proc":2,"t":700,"parent":1,"path":"/usr/bin/extra","argv":["extra"],"same_env":true}
+{"type":"file","proc":2,"t":800,"op":"load","result":"ok","path":"/usr/lib/libextra.so"}
+{"type":"exit","proc":2,"t":900,"code":0}
+{"type":"exit","proc":1,"t":1000,"code":0,"signal":"SIGSEGV"}
+{"type":"content","path":"$PROJECT/app","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"content","path":"/usr/lib/libz.so.1","size":104000,"hash":"2222222222222222"}
+{"type":"content","path":"/opt/lib/libmoved.so","size":5000,"hash":"5555555555555555"}
+{"type":"content","path":"/usr/lib/libc.so.6","size":2000000,"hash":"6666666666666666"}
+{"type":"content","path":"/usr/lib/libssl.so.3","size":900000,"hash":"9999999999999999"}
+{"type":"end","events":15,"code":0,"signal":"SIGSEGV"}

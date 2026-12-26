@@ -1,0 +1,3 @@
+A  a.rec: node app.js  -> exit code 0 after less than 1 ms
+B  b.rec: node app.js  -> INCOMPLETE, the record was cut short after less than 1 ms
+exit code 1

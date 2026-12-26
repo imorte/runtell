@@ -135,25 +135,9 @@ rt_variable_class rt_classify_variable(const char *name, size_t length) {
 
 /* ---- Collecting ---- */
 
-typedef struct variable {
-    const char *name;
-    size_t length; /* there can be a `=` after it */
-    const char *value; /* or NULL */
-    bool set, missing; /* both if programs got different answers */
-    bool copied;
-} variable;
-
-typedef struct variables {
-    rt_map by_name; /* hash of the name and the value -> index in `list` */
-    variable *list; /* in order of appearance */
-    size_t count;
-    size_t capacity;
-    bool failed;
-} variables;
-
 typedef enum lookup_kind { LOOKUP_SET, LOOKUP_MISSING, LOOKUP_COPIED } lookup_kind;
 
-static void add_variable(variables *v, const char *name, size_t length, const char *value,
+static void add_variable(rt_variables *v, const char *name, size_t length, const char *value,
                          lookup_kind kind) {
     /* Two programs can have different values, and that can be the point. */
     uint64_t key = rt_hash(0, name, length);
@@ -166,7 +150,7 @@ static void add_variable(variables *v, const char *name, size_t length, const ch
     if (*slot == v->count) {
         if (v->count == v->capacity) {
             size_t bigger = v->capacity ? v->capacity * 2 : 64;
-            variable *list = realloc(v->list, bigger * sizeof *list);
+            rt_variable *list = realloc(v->list, bigger * sizeof *list);
             if (!list) {
                 v->failed = true;
                 return;
@@ -174,10 +158,10 @@ static void add_variable(variables *v, const char *name, size_t length, const ch
             v->list = list;
             v->capacity = bigger;
         }
-        variable new_one = {name, length, value, false, false, false};
+        rt_variable new_one = {name, length, value, false, false, false};
         v->list[v->count++] = new_one;
     }
-    variable *known = &v->list[*slot];
+    rt_variable *known = &v->list[*slot];
     if (kind == LOOKUP_SET) known->set = true;
     if (kind == LOOKUP_MISSING) known->missing = true;
     if (kind == LOOKUP_COPIED) known->copied = true;
@@ -313,9 +297,20 @@ static bool is_copied(lookup *lookups, size_t index, const rt_event *e) {
     return series->has_begun;
 }
 
-static void collect(variables *v, const rt_record *record, bool all) {
+/* The variables that the command itself got, or NULL if nobody knows. */
+static const char *const *first_environment(const rt_record *record) {
+    for (size_t i = 0; i < record->count; i++) {
+        const rt_event *e = &record->events[i];
+        if (e->type == RT_EVENT_PROCESS) return e->u.process.env;
+    }
+    return NULL;
+}
+
+rt_status rt_variables_collect(rt_variables *v, const rt_record *record, bool all, rt_error *err) {
     askers a;
+    memset(v, 0, sizeof *v);
     memset(&a, 0, sizeof a);
+    v->given = first_environment(record);
     lookup *lookups = record->count ? calloc(record->count, sizeof *lookups) : NULL;
     if (record->count && (!lookups || !find_copies(record, &a, lookups))) v->failed = true;
     for (size_t i = 0; i < record->count && !v->failed; i++) {
@@ -334,6 +329,13 @@ static void collect(variables *v, const rt_record *record, bool all) {
     rt_map_free(&a.by_process);
     rt_map_free(&a.given);
     rt_map_free(&a.found);
+    return v->failed ? rt_fail(err, RT_ERR_NOMEM, 0, "out of memory") : RT_OK;
+}
+
+void rt_variables_free(rt_variables *v) {
+    free(v->list);
+    rt_map_free(&v->by_name);
+    memset(v, 0, sizeof *v);
 }
 
 /* ---- Showing ---- */
@@ -385,17 +387,8 @@ static void end_names(name_list *l) {
     if (l->used) rt_text_putc(l->out, '\n');
 }
 
-/* The variables that the command itself got, or NULL if nobody knows. */
-static const char *const *first_environment(const rt_record *record) {
-    for (size_t i = 0; i < record->count; i++) {
-        const rt_event *e = &record->events[i];
-        if (e->type == RT_EVENT_PROCESS) return e->u.process.env;
-    }
-    return NULL;
-}
-
 /* If the command did not get this variable, one of its programs has set it. */
-static bool was_given(const char *const *env, const variable *v) {
+static bool was_given(const char *const *env, const rt_variable *v) {
     for (size_t i = 0; env && env[i]; i++) {
         if (strncmp(env[i], v->name, v->length) != 0) continue;
         if (!env[i][v->length] || env[i][v->length] == '=') return true;
@@ -407,7 +400,7 @@ static bool was_given(const char *const *env, const variable *v) {
  * A tool that asks for its settings is no news, and neither are those that it makes for itself,
  * as npm does by the dozen. But one that the user has set matters.
  */
-static bool is_worth_showing(const char *const *env, const variable *v, bool set) {
+static bool is_worth_showing(const char *const *env, const rt_variable *v, bool set) {
     if (v->value && set) return !(v->length == 4 && strncmp(v->name, "LANG", 4) == 0);
     rt_variable_class class = rt_classify_variable(v->name, v->length);
     return class == RT_VARIABLE_OWN ||
@@ -415,7 +408,7 @@ static bool is_worth_showing(const char *const *env, const variable *v, bool set
 }
 
 /* The ones with a value are worth it even if no lookup was seen, but LANG is everywhere. */
-static void add_values(variables *v, const rt_record *record) {
+static void add_values(rt_variables *v, const rt_record *record) {
     for (size_t i = 0; i < record->count && !v->failed; i++) {
         const rt_event *e = &record->events[i];
         if (e->type != RT_EVENT_PROCESS || !e->u.process.env) continue;
@@ -427,12 +420,12 @@ static void add_values(variables *v, const rt_record *record) {
     }
 }
 
-static void show_lookups(const rt_record *record, const variables *v, bool all, bool set,
+static void show_lookups(const rt_variables *v, bool all, bool set,
                          rt_text *out, rt_variables_rest *rest) {
-    const char *const *env = first_environment(record);
+    const char *const *env = v->given;
     name_list names = {out, set ? "set" : "not set", all ? RT_NO_LIMIT : LINES, 0, 0, 0};
     for (size_t i = 0; i < v->count; i++) {
-        const variable *one = &v->list[i];
+        const rt_variable *one = &v->list[i];
         if (set ? !one->set : !one->missing) continue;
         if (all || is_worth_showing(env, one, set)) {
             put_name(&names, one->name, one->length, set ? one->value : NULL);
@@ -493,19 +486,18 @@ static void show_starts(const rt_record *record, rt_text *out) {
 }
 
 void rt_variables_show(const rt_record *record, bool all, rt_text *out, rt_variables_rest *rest) {
-    variables v;
-    memset(&v, 0, sizeof v);
+    rt_variables v;
+    rt_error err;
     memset(rest, 0, sizeof *rest);
-    collect(&v, record, all);
+    rt_variables_collect(&v, record, all, &err);
     if (!all) add_values(&v, record);
-    show_lookups(record, &v, all, true, out, rest);
-    show_lookups(record, &v, all, false, out, rest);
+    show_lookups(&v, all, true, out, rest);
+    show_lookups(&v, all, false, out, rest);
     for (size_t i = 0; i < v.count; i++) {
-        const variable *one = &v.list[i];
+        const rt_variable *one = &v.list[i];
         rest->copied += one->copied && !one->set && !one->missing;
     }
     if (all) show_starts(record, out);
     if (v.failed) out->failed = true;
-    free(v.list);
-    rt_map_free(&v.by_name);
+    rt_variables_free(&v);
 }

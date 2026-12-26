@@ -53,6 +53,13 @@ rt_node *rt_tree_add(rt_tree *tree, const char *path);
 rt_node *rt_tree_find(const rt_tree *tree, const char *path);
 
 /*
+ * The child of `parent` that has the first name of `path`, which then starts behind that name.
+ * `depth` is 1 for the first name of a path. NULL if there is none.
+ */
+const rt_node *rt_tree_step(const rt_tree *tree, const rt_node *parent, const char **path,
+                            size_t depth);
+
+/*
  * Puts `from` with everything below it in the place of `to`, whose old contents are
  * forgotten. Returns false and changes nothing if that is impossible, because `to` is
  * inside `from` or the result would be too deep.

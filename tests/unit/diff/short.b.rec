@@ -1,0 +1,4 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["node","app.js"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/node","argv":["node","app.js"],"env":["HOME","LANG=C","PATH"]}
+{"type":"file","proc":1,"t":200,"op":"read","result":"ok","path":"$PROJECT/a"}
+{"type":"content","path":"/usr/bin/node","size":1000,"hash":"aaaaaaaaaaaaaaaa"}

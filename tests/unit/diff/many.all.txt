@@ -1,0 +1,129 @@
+A  a.rec: make  -> exit code 0 after 9 ms
+B  b.rec: make  -> exit code 0 after 12 ms
+Settings
+  ./conf/aa.yaml  read in A, not found in B
+  ./conf/ba.yaml  read in A, not found in B
+  ./conf/ca.yaml  read in A, not found in B
+  ./conf/da.yaml  read in A, not found in B
+  ./conf/ea.yaml  read in A, not found in B
+  ./conf/fa.yaml  read in A, not found in B
+  ./conf/ga.yaml  read in A, not found in B
+  ./conf/ha.yaml  read in A, not found in B
+  ./conf/ia.yaml  read in A, not found in B
+  ./conf/ja.yaml  read in A, not found in B
+  ./conf/ka.yaml  read in A, not found in B
+  ./conf/la.yaml  read in A, not found in B
+  ./conf/ma.yaml  read in A, not found in B
+  ./conf/na.yaml  read in A, not found in B
+  ./conf/oa.yaml  read in A, not found in B
+  ./conf/pa.yaml  read in A, not found in B
+  ./conf/qa.yaml  read in A, not found in B
+  ./conf/ra.yaml  read in A, not found in B
+  ./conf/sa.yaml  read in A, not found in B
+  ./conf/ta.yaml  read in A, not found in B
+  ./conf/ua.yaml  read in A, not found in B
+  ./conf/va.yaml  read in A, not found in B
+  ./conf/wa.yaml  read in A, not found in B
+  ./conf/xa.yaml  read in A, not found in B
+  ./conf/ya.yaml  read in A, not found in B
+  ./conf/za.yaml  read in A, not found in B
+  ./conf/ab.yaml  read in A, not found in B
+  ./conf/bb.yaml  read in A, not found in B
+  ./conf/cb.yaml  read in A, not found in B
+  ./conf/db.yaml  read in A, not found in B
+Environment variables
+  OWN_AA  set in A, not set in B
+  OWN_BA  set in A, not set in B
+  OWN_CA  set in A, not set in B
+  OWN_DA  set in A, not set in B
+  OWN_EA  set in A, not set in B
+  OWN_FA  set in A, not set in B
+  OWN_GA  set in A, not set in B
+  OWN_HA  set in A, not set in B
+  OWN_IA  set in A, not set in B
+  OWN_JA  set in A, not set in B
+  OWN_KA  set in A, not set in B
+  OWN_LA  set in A, not set in B
+  OWN_MA  set in A, not set in B
+  OWN_NA  set in A, not set in B
+  OWN_OA  set in A, not set in B
+  OWN_PA  set in A, not set in B
+  OWN_QA  set in A, not set in B
+  OWN_RA  set in A, not set in B
+  OWN_SA  set in A, not set in B
+  OWN_TA  set in A, not set in B
+  OWN_UA  set in A, not set in B
+  OWN_VA  set in A, not set in B
+  OWN_WA  set in A, not set in B
+  OWN_XA  set in A, not set in B
+  OWN_YA  set in A, not set in B
+  OWN_ZA  set in A, not set in B
+  OWN_AB  set in A, not set in B
+  OWN_BB  set in A, not set in B
+  OWN_CB  set in A, not set in B
+  OWN_DB  set in A, not set in B
+Files
+  ./\x1b[2J\nX.json  read in A, not found in B
+What programs did
+  cc aa.c  ran only in B
+  cc ba.c  ran only in B
+  cc ca.c  ran only in B
+  cc da.c  ran only in B
+  cc ea.c  ran only in B
+  cc fa.c  ran only in B
+  cc ga.c  ran only in B
+  cc ha.c  ran only in B
+  cc ia.c  ran only in B
+  cc ja.c  ran only in B
+  cc ka.c  ran only in B
+  cc la.c  ran only in B
+  cc ma.c  ran only in B
+  cc na.c  ran only in B
+  cc oa.c  ran only in B
+  cc pa.c  ran only in B
+  cc qa.c  ran only in B
+  cc ra.c  ran only in B
+  cc sa.c  ran only in B
+  cc ta.c  ran only in B
+  cc ua.c  ran only in B
+  cc va.c  ran only in B
+  cc wa.c  ran only in B
+  cc xa.c  ran only in B
+  cc ya.c  ran only in B
+  cc za.c  ran only in B
+  cc ab.c  ran only in B
+  cc bb.c  ran only in B
+  cc cb.c  ran only in B
+  cc db.c  ran only in B
+Other files read
+  only in A  ./in/aa/x
+  only in A  ./in/ba/x
+  only in A  ./in/ca/x
+  only in A  ./in/da/x
+  only in A  ./in/ea/x
+  only in A  ./in/fa/x
+  only in A  ./in/ga/x
+  only in A  ./in/ha/x
+  only in A  ./in/ia/x
+  only in A  ./in/ja/x
+  only in A  ./in/ka/x
+  only in A  ./in/la/x
+  only in A  ./in/ma/x
+  only in A  ./in/na/x
+  only in A  ./in/oa/x
+  only in A  ./in/pa/x
+  only in A  ./in/qa/x
+  only in A  ./in/ra/x
+  only in A  ./in/sa/x
+  only in A  ./in/ta/x
+  only in A  ./in/ua/x
+  only in A  ./in/va/x
+  only in A  ./in/wa/x
+  only in A  ./in/xa/x
+  only in A  ./in/ya/x
+  only in A  ./in/za/x
+  only in A  ./in/ab/x
+  only in A  ./in/bb/x
+  only in A  ./in/cb/x
+  only in A  ./in/db/x
+exit code 1

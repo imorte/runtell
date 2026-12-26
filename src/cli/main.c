@@ -1,6 +1,5 @@
 #include "run.h"
 
-#include "display.h"
 #include "platform.h"
 #include "secrets.h"
 #include "text.h"
@@ -14,6 +13,7 @@ static const char help[] =
     "Usage:\n"
     "  runtell [-o FILE] [--all] [--] <command> [arguments]\n"
     "  runtell show FILE [--all]\n"
+    "  runtell diff FILE FILE [--all]\n"
     "\n"
     "Options:\n"
     "  -o FILE        Save a record of the run to a file\n"
@@ -28,7 +28,8 @@ static const char help[] =
     "command's own exit code. If the command was not run, the code is 125, 126 if it cannot\n"
     "be started, 127 if it does not exist.\n"
     "\n"
-    "This is an early version. Comparing two records is still to come.\n";
+    "diff compares two records. Its exit code is 0 if there are no differences that matter,\n"
+    "1 if there are some, and 125 if the records cannot be compared.\n";
 
 static int complain(const char *message, const char *what) {
     rt_mask_state state = {0};
@@ -52,16 +53,22 @@ static int show(int argc, char **argv, bool all) {
     return rt_show(file, all);
 }
 
-/* People who type this want either of two things, and get neither. */
-static int diff(char **argv) {
-    rt_text command = {0};
-    rt_show_command(&command, NULL, (const char *const *)argv, 200);
-    fprintf(stderr,
-            "runtell: comparing two records does not work yet, a later version will do it.\n"
-            "To run the diff command of your system: runtell -- %s\n",
-            rt_text_string(&command));
-    rt_text_free(&command);
-    return RT_EXIT_FAILED;
+static int diff(int argc, char **argv, bool all) {
+    const char *files[2] = {NULL, NULL};
+    size_t count = 0;
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--all") == 0) {
+            all = true;
+        } else if (argv[i][0] == '-' && argv[i][1]) {
+            fputs("To run the diff command of your system: runtell -- diff ...\n", stderr);
+            return complain("unknown option ", argv[i]);
+        } else {
+            if (count < 2) files[count] = argv[i];
+            count++;
+        }
+    }
+    if (count != 2) return complain("diff needs two records", "");
+    return rt_diff(files[0], files[1], all);
 }
 
 int main(int argc, char **argv) {
@@ -104,6 +111,9 @@ int main(int argc, char **argv) {
         if (output) return complain("show has no option -o", "");
         return show(argc - i - 1, argv + i + 1, all);
     }
-    if (!dashes && strcmp(argv[i], "diff") == 0) return diff(argv + i);
+    if (!dashes && strcmp(argv[i], "diff") == 0) {
+        if (output) return complain("diff has no option -o", "");
+        return diff(argc - i - 1, argv + i + 1, all);
+    }
     return rt_run((const char *const *)(argv + i), output, all);
 }

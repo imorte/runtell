@@ -4,6 +4,7 @@
 #include "platform.h"
 #include "secrets.h"
 #include "summary.h"
+#include "diff.h"
 #include "text.h"
 
 #include "runtell/observer.h"
@@ -198,30 +199,58 @@ int rt_run(const char *const *argv, const char *output_path, bool all) {
 
 /* ---- Showing ---- */
 
+/* `command` is what the user has typed, in case they meant a program of that name. */
+static bool read_file(const char *path, const char *command, rt_record *record) {
+    rt_error err = {RT_OK, 0, ""};
+    FILE *in = fopen(path, "rb");
+    if (!in) {
+        complain_about_file(path, strerror(errno));
+        return false;
+    }
+    rt_status status = rt_record_read(in, record, &err);
+    fclose(in);
+    if (status == RT_OK) return true;
+    if (!err.line) {
+        complain_about_file(path, err.message);
+        return false;
+    }
+    rt_text message = {0};
+    if (err.line == 1 && status == RT_ERR_FORMAT) {
+        rt_text_format(&message, "this is not a Runtell record (line 1: %s)", err.message);
+        complain_about_file(path, message.failed ? err.message : rt_text_string(&message));
+        fprintf(stderr,
+                "To make one: runtell -o FILE <command>\n"
+                "To run a command that is called %s: runtell -- %s ...\n", command, command);
+    } else {
+        rt_text_format(&message, "%s:%zu", path, err.line);
+        complain_about_file(message.failed ? path : rt_text_string(&message), err.message);
+    }
+    rt_text_free(&message);
+    return false;
+}
+
 int rt_show(const char *path, bool all) {
     rt_error err = {RT_OK, 0, ""};
     rt_record record;
-    FILE *in = fopen(path, "rb");
-    if (!in) return complain_about_file(path, strerror(errno));
-    rt_status status = rt_record_read(in, &record, &err);
-    fclose(in);
-    if (status != RT_OK) {
-        if (!err.line) return complain_about_file(path, err.message);
-        rt_text message = {0};
-        if (err.line == 1 && status == RT_ERR_FORMAT) {
-            rt_text_format(&message, "this is not a Runtell record (line 1: %s)", err.message);
-            complain_about_file(path, message.failed ? err.message : rt_text_string(&message));
-            rt_text_free(&message);
-            fputs("To make one: runtell -o FILE <command>\n"
-                  "To run a command that is called show: runtell -- show ...\n", stderr);
-            return RT_EXIT_FAILED;
-        }
-        rt_text_format(&message, "%s:%zu", path, err.line);
-        complain_about_file(message.failed ? path : rt_text_string(&message), err.message);
-        rt_text_free(&message);
-        return RT_EXIT_FAILED;
-    }
-    status = show_summary(&record, all, NULL, stdout, &err);
+    if (!read_file(path, "show", &record)) return RT_EXIT_FAILED;
+    rt_status status = show_summary(&record, all, NULL, stdout, &err);
     rt_record_free(&record);
     return status == RT_OK ? 0 : complain(err.message);
+}
+
+int rt_diff(const char *a, const char *b, bool all) {
+    rt_error err = {RT_OK, 0, ""};
+    rt_record first, second;
+    bool differs = false;
+    if (!read_file(a, "diff", &first)) return RT_EXIT_FAILED;
+    if (!read_file(b, "diff", &second)) {
+        rt_record_free(&first);
+        return RT_EXIT_FAILED;
+    }
+    rt_diff_options options = {all, rt_terminal_begin(stdout), {a, b}};
+    rt_status status = rt_diff_print(&first, &second, &options, stdout, &differs, &err);
+    rt_terminal_end();
+    rt_record_free(&first);
+    rt_record_free(&second);
+    return status != RT_OK ? complain(err.message) : differs ? 1 : 0;
 }

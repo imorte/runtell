@@ -1,0 +1,13 @@
+A  a.rec: npm test  -> exit code 0 after 1 ms
+B  b.rec: npm test  -> exit code 2 after 1 ms
+Programs
+  python3.13     /usr/bin/python3.12 in A, /usr/local/bin/python3.13 in B
+  /usr/bin/tool  other contents: 500 bytes in A, 620 bytes in B
+  python3.13     started by way of /home/tools/python3.13 only in B
+What programs did
+  cc -O0 -g main.c  exit code 0 in A, exit code 1 in B
+  cc                -O2 in A, -O0 -g in B
+  lint .            ran only in A
+  true              ran only in A
+  retry cc          ran only in B -> killed by SIGKILL  (x2)
+exit code 1

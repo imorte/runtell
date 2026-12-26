@@ -51,6 +51,21 @@ void rt_programs_free(rt_programs *p);
 /* The path of the program the process ran last, or NULL if it was not seen. */
 const char *rt_programs_path(const rt_programs *p, uint64_t process);
 
+/* What the user has typed or would type: for a script not the shell that runs it. Can be NULL. */
+const char *const *rt_program_arguments(const rt_event *process);
+
+/* The name the user knows it by: `sh`, even if that is a link to dash. */
+const char *rt_program_path(const rt_event *process);
+
+/* The program a gap is about. */
+const char *rt_gap_name(const rt_programs *p, const rt_event *gap);
+
+/*
+ * Whether something could be missing in the lists because of a gap. Programs such as `date` do
+ * nothing that would be in them, and `env` only starts another program.
+ */
+bool rt_gap_matters(const rt_programs *p, const rt_event *gap);
+
 /*
  * Shows who started what, one line per process, or fewer than `lines` lines with
  * similar processes put together. With RT_NO_LIMIT nothing is left out.

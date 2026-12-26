@@ -1,0 +1,11 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["npm","test"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/npm","argv":["npm","test"],"env":["HOME","LANG=C","PATH"]}
+{"type":"process","proc":2,"t":200,"parent":1,"path":"/usr/bin/dash","argv":["sh","-c","node test.js"],"same_env":true}
+{"type":"process","proc":3,"t":300,"parent":2,"path":"/usr/bin/node","argv":["node","test.js"],"same_env":true}
+{"type":"process","proc":4,"t":400,"parent":3,"path":"/usr/bin/node","argv":["node","child.js"],"same_env":true}
+{"type":"exit","proc":4,"t":500,"code":0}
+{"type":"exit","proc":3,"t":600,"code":0}
+{"type":"exit","proc":2,"t":700,"code":0}
+{"type":"exit","proc":1,"t":800,"code":0}
+{"type":"content","path":"/usr/bin/npm","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"end","events":9,"code":0}

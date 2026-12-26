@@ -3,10 +3,11 @@ target_link_libraries(test_record PRIVATE runtell_core)
 target_include_directories(test_record PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 add_test(NAME record COMMAND test_record ${CMAKE_CURRENT_SOURCE_DIR}/fixtures)
 
-foreach(name shell secrets leaks paths clean classify contents tree variables summary)
+foreach(name shell secrets leaks paths clean classify contents tree variables summary diff made)
   add_executable(test_${name} unit/test_${name}.c)
   target_link_libraries(test_${name} PRIVATE runtell_core)
-  target_include_directories(test_${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+  target_include_directories(test_${name} PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/src/diff)
 endforeach()
 add_test(NAME shell COMMAND test_shell)
 add_test(NAME secrets COMMAND test_secrets)
@@ -20,7 +21,10 @@ add_test(NAME variables COMMAND test_variables)
 # To accept a new look of the summary, run test_summary with --update at the end.
 add_test(NAME summary COMMAND test_summary
   ${CMAKE_CURRENT_SOURCE_DIR}/fixtures ${CMAKE_CURRENT_SOURCE_DIR}/unit/summary)
-set_tests_properties(summary PROPERTIES TIMEOUT 60)
+add_test(NAME diff COMMAND test_diff
+  ${CMAKE_CURRENT_SOURCE_DIR}/unit/diff ${CMAKE_CURRENT_SOURCE_DIR}/unit/summary)
+set_tests_properties(summary diff PROPERTIES TIMEOUT 60)
+add_test(NAME made COMMAND test_made)
 
 add_test(NAME cli COMMAND ${CMAKE_COMMAND}
   -DRUNTELL=$<TARGET_FILE:runtell> -DVERSION=${PROJECT_VERSION}

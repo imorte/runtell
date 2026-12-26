@@ -75,7 +75,12 @@ add_test(NAME runtell.show COMMAND ${CMAKE_COMMAND}
   -DFIXTURES=${PROJECT_SOURCE_DIR}/tests/fixtures
   -DROOT=${run_dir}/runtell.show
   -P ${CMAKE_CURRENT_SOURCE_DIR}/show.cmake)
-set_tests_properties(runtell.contract runtell.show PROPERTIES
+add_test(NAME runtell.diff COMMAND ${CMAKE_COMMAND}
+  -DTOOL=$<TARGET_FILE:runtell>
+  -DROOT=${run_dir}/runtell.diff
+  -DOBSERVER_BUILT=${observer_built}
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/diff.cmake)
+set_tests_properties(runtell.contract runtell.show runtell.diff PROPERTIES
   SKIP_REGULAR_EXPRESSION RUNTELL-TEST-SKIPPED TIMEOUT 60)
 
 add_subdirectory(real)

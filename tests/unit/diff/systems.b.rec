@@ -1,0 +1,10 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"windows","arch":"x64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["node","app.js"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"C:/Program Files/nodejs/node.exe","argv":["node","app.js"],"env":["LANG=C","PATH","USERPROFILE"]}
+{"type":"file","proc":1,"t":200,"op":"load","result":"ok","path":"C:/Windows/System32/ntdll.dll"}
+{"type":"file","proc":1,"t":300,"op":"read","result":"ok","path":"$PROJECT/config.json"}
+{"type":"process","proc":2,"t":400,"parent":1,"path":"C:/Python312/python.exe","argv":["python.exe","x.py"],"same_env":true}
+{"type":"exit","proc":2,"t":500,"code":1}
+{"type":"exit","proc":1,"t":600,"code":1}
+{"type":"content","path":"C:/Program Files/nodejs/node.exe","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"content","path":"$PROJECT/config.json","size":11,"hash":"2222222222222222"}
+{"type":"end","events":8,"code":1}

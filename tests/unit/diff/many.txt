@@ -1,0 +1,33 @@
+A  a.rec: make  -> exit code 0 after 9 ms
+B  b.rec: make  -> exit code 0 after 12 ms
+Settings
+  ./conf/aa.yaml  read in A, not found in B
+  ./conf/ba.yaml  read in A, not found in B
+  ./conf/ca.yaml  read in A, not found in B
+  ./conf/da.yaml  read in A, not found in B
+  ./conf/ea.yaml  read in A, not found in B
+  ./conf/fa.yaml  read in A, not found in B
+  ./conf/ga.yaml  read in A, not found in B
+  and 23 more
+Environment variables
+  OWN_AA  set in A, not set in B
+  OWN_BA  set in A, not set in B
+  OWN_CA  set in A, not set in B
+  OWN_DA  set in A, not set in B
+  OWN_EA  set in A, not set in B
+  OWN_FA  set in A, not set in B
+  and 24 more
+Files
+  ./\x1b[2J\nX.json  read in A, not found in B
+What programs did
+  cc aa.c  ran only in B
+  cc ba.c  ran only in B
+  cc ca.c  ran only in B
+  cc da.c  ran only in B
+  cc ea.c  ran only in B
+  cc fa.c  ran only in B
+  cc ga.c  ran only in B
+  and 23 more
+Other files read
+  only in A  ./in/ (30 files)
+exit code 1

@@ -64,6 +64,18 @@ rt_status rt_network_collect(rt_network *n, const rt_record *record, bool by_add
                              rt_error *err);
 void rt_network_free(rt_network *n);
 
+/* The best result: a second address that works makes up for the first. */
+rt_result rt_network_outcome(const rt_peer *peer);
+
+/* False for what every program does, such as asking a name server. */
+bool rt_network_matters(const rt_network *n, const rt_peer *peer);
+
+/* "connected to", "refused by" */
+const char *rt_network_verb(const rt_peer *peer, rt_result result);
+
+/* "example.com:443" */
+void rt_network_show_place(rt_text *out, const rt_peer *peer);
+
 /*
  * Shows at most `lines` lines for each kind, those that failed first if `failed` says that the
  * command did. With RT_NO_LIMIT nothing is left out, and each result of a peer has a line.

@@ -1,0 +1,14 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["./app"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"$PROJECT/app","argv":["./app"],"env":["HOME","LANG=C","PATH"]}
+{"type":"file","proc":1,"t":200,"op":"load","result":"ok","path":"/usr/lib/libssl.so.1.1"}
+{"type":"file","proc":1,"t":300,"op":"load","result":"ok","path":"/usr/lib/libz.so.1"}
+{"type":"file","proc":1,"t":400,"op":"load","result":"ok","path":"/usr/lib/libonly.so"}
+{"type":"file","proc":1,"t":500,"op":"load","result":"ok","path":"/usr/lib/libmoved.so"}
+{"type":"file","proc":1,"t":600,"op":"load","result":"ok","path":"/usr/lib/libc.so.6"}
+{"type":"exit","proc":1,"t":700,"code":0}
+{"type":"content","path":"$PROJECT/app","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"content","path":"/usr/lib/libz.so.1","size":100000,"hash":"1111111111111111"}
+{"type":"content","path":"/usr/lib/libmoved.so","size":5000,"hash":"5555555555555555"}
+{"type":"content","path":"/usr/lib/libc.so.6","size":2000000,"hash":"6666666666666666"}
+{"type":"content","path":"/usr/lib/libssl.so.1.1","size":400000,"hash":"8888888888888888"}
+{"type":"end","events":12,"code":0}

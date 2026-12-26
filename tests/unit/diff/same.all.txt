@@ -1,0 +1,4 @@
+A  a.rec: node test.js  -> exit code 0 after 3 ms
+B  b.rec: node test.js  -> exit code 0 after 3 ms
+No differences that matter
+exit code 0

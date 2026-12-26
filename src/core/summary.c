@@ -508,33 +508,6 @@ static unsigned lost_by(const summary *s, const rt_event *gap) {
     return gap->u.gap.lost & s->record->header.watched;
 }
 
-static const char *name_of_gap(const summary *s, const rt_event *e) {
-    const char *what = e->u.gap.what;
-    if (!what) what = rt_programs_path(&s->programs, e->proc);
-    return what ? what : "an unknown program";
-}
-
-/*
- * Whether something could be missing in the lists. Programs such as `date` do nothing that
- * would be in them, and `env` only starts another program.
- */
-static bool hides_something(const summary *s, const rt_event *e) {
-    static const char *const harmless[] = {
-        "arch",   "basename", "clear",   "date",  "dirname", "echo",    "expr",     "false",
-        "getconf", "groups",  "hostname", "id",   "locale",  "logname", "printenv", "printf",
-        "pwd",    "seq",      "sleep",   "sw_vers", "sysctl", "tput",   "true",     "tty",
-        "uname",  "uptime",   "vm_stat", "whoami", "yes",
-    };
-    const char *path = name_of_gap(s, e);
-    if (rt_classify(path) != RT_CLASS_SYSTEM) return true;
-    const char *name = rt_base_name(path);
-    if (strcmp(name, "env") == 0) return (e->u.gap.lost & RT_LOST_CHILDREN) != 0;
-    for (size_t i = 0; i < sizeof harmless / sizeof *harmless; i++) {
-        if (strcmp(name, harmless[i]) == 0) return false;
-    }
-    return true;
-}
-
 static void show_gap_name(summary *s, const rt_node *node) {
     rt_text name = {0};
     rt_tree_path(node, &name);
@@ -553,7 +526,7 @@ static void show_warning(summary *s) {
         const rt_event *e = &s->record->events[i];
         if (e->type != RT_EVENT_GAP || !lost_by(s, e)) continue;
         bool running = e->u.gap.reason == RT_GAP_RUNNING;
-        if (!running && !hides_something(s, e)) {
+        if (!running && !rt_gap_matters(&s->programs, e)) {
             s->harmless++;
             continue;
         }
@@ -561,7 +534,7 @@ static void show_warning(summary *s) {
         if (running) continue; /* until the command ended it was seen like all others */
         /* The whole path, because without what is before it `user:x` looks harmless. */
         rt_text_clear(&masked);
-        rt_mask_string(name_of_gap(s, e), &masked);
+        rt_mask_string(rt_gap_name(&s->programs, e), &masked);
         add_gap(&list, rt_base_name(rt_text_string(&masked)), lost_by(s, e));
     }
     if (masked.failed) s->out.failed = true;
@@ -625,8 +598,8 @@ static void show_gaps_of(summary *s, rt_gap_reason reason, bool *first) {
     for (size_t i = 0; i < s->record->count; i++) {
         const rt_event *e = &s->record->events[i];
         if (e->type != RT_EVENT_GAP || e->u.gap.reason != reason || !lost_by(s, e)) continue;
-        if (s->options->all || reason == RT_GAP_RUNNING || hides_something(s, e)) {
-            add_gap(&list, name_of_gap(s, e), lost_by(s, e));
+        if (s->options->all || reason == RT_GAP_RUNNING || rt_gap_matters(&s->programs, e)) {
+            add_gap(&list, rt_gap_name(&s->programs, e), lost_by(s, e));
         }
     }
     if (sort_gaps(s, &list)) {

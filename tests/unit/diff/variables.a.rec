@@ -1,0 +1,14 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["node","app.js"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/node","argv":["node","app.js"],"env":["CI=true","DATABASE_URL","HOME","LANG=C","NODE_OPTIONS","PATH","UNASKED_ONE"]}
+{"type":"env","proc":1,"t":200,"name":"DATABASE_URL","set":true}
+{"type":"env","proc":1,"t":300,"name":"CI","set":true,"value":"true"}
+{"type":"env","proc":1,"t":400,"name":"NODE_ENV","set":false}
+{"type":"env","proc":1,"t":500,"name":"NODE_OPTIONS","set":true}
+{"type":"env","proc":1,"t":600,"name":"HOME","set":true}
+{"type":"env","proc":1,"t":700,"name":"LC_ALL","set":false}
+{"type":"env","proc":1,"t":800,"name":"LANG","set":true,"value":"C"}
+{"type":"env","proc":1,"t":900,"name":"API_KEY","set":true}
+{"type":"env","proc":1,"t":1000,"name":"LATE_KEY","set":true}
+{"type":"exit","proc":1,"t":1100,"code":0}
+{"type":"content","path":"/usr/bin/node","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"end","events":12,"code":0}

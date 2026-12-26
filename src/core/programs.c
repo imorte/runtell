@@ -1,5 +1,6 @@
 #include "programs.h"
 
+#include "classify.h"
 #include "display.h"
 #include "secrets.h"
 
@@ -145,6 +146,31 @@ const char *rt_programs_path(const rt_programs *p, uint64_t process) {
     return p->list[*index].last->event->u.process.path;
 }
 
+/* ---- What could not be seen ---- */
+
+const char *rt_gap_name(const rt_programs *p, const rt_event *e) {
+    const char *what = e->u.gap.what;
+    if (!what) what = rt_programs_path(p, e->proc);
+    return what ? what : "an unknown program";
+}
+
+bool rt_gap_matters(const rt_programs *p, const rt_event *e) {
+    static const char *const harmless[] = {
+        "arch",   "basename", "clear",   "date",  "dirname", "echo",    "expr",     "false",
+        "getconf", "groups",  "hostname", "id",   "locale",  "logname", "printenv", "printf",
+        "pwd",    "seq",      "sleep",   "sw_vers", "sysctl", "tput",   "true",     "tty",
+        "uname",  "uptime",   "vm_stat", "whoami", "yes",
+    };
+    const char *path = rt_gap_name(p, e);
+    if (rt_classify(path) != RT_CLASS_SYSTEM) return true;
+    const char *name = rt_base_name(path);
+    if (strcmp(name, "env") == 0) return (e->u.gap.lost & RT_LOST_CHILDREN) != 0;
+    for (size_t i = 0; i < sizeof harmless / sizeof *harmless; i++) {
+        if (strcmp(name, harmless[i]) == 0) return false;
+    }
+    return true;
+}
+
 /* ---- Showing ---- */
 
 /* Where in the arguments of an interpreter the script begins, or NULL. */
@@ -155,28 +181,26 @@ static const char *const *find_script(const char *script, const char *const *arg
     return NULL;
 }
 
-/* What the user has typed or would type: for a script not the shell that runs it. */
-static const char *const *arguments_of(const rt_event *e) {
+const char *const *rt_program_arguments(const rt_event *e) {
     const char *const *argv = e->u.process.argv;
     const char *const *script = find_script(e->u.process.script, argv);
     return script ? script : argv;
 }
 
-/* The name the user knows it by: `sh`, even if that is a link to dash. */
-static const char *path_of(const rt_event *e) {
-    const char *const *argv = arguments_of(e);
+const char *rt_program_path(const rt_event *e) {
+    const char *const *argv = rt_program_arguments(e);
     if (e->u.process.script && argv == e->u.process.argv) return e->u.process.script;
     return argv && argv[0] && argv[0][0] ? argv[0] : e->u.process.path;
 }
 
 static const char *name_of(const rt_event *e) {
-    return rt_base_name(path_of(e));
+    return rt_base_name(rt_program_path(e));
 }
 
 /* Hides secrets in the whole path: without what is before it, `user:x` looks harmless. */
 static void show_name(rt_text *out, const rt_event *e, const char *const *argv) {
     rt_text masked = {0};
-    rt_mask_string(path_of(e), &masked);
+    rt_mask_string(rt_program_path(e), &masked);
     rt_show_command(out, rt_base_name(rt_text_string(&masked)), argv, MAX_COLUMNS);
     if (masked.failed) out->failed = true;
     rt_text_free(&masked);
@@ -206,7 +230,7 @@ static void show_process(rt_text *out, const rt_process *process, bool all) {
         if (!process->first) rt_text_put(out, "(a program whose start was not seen)");
     } else {
         const rt_event *first = process->first->event, *last = process->last->event;
-        show_name(out, last, arguments_of(last));
+        show_name(out, last, rt_program_arguments(last));
         /* `#!/usr/bin/env node`: that the script came by way of `env` is no news. */
         if (first != last && !find_script(first->u.process.script, last->u.process.argv)) {
             rt_text_put(out, "  (via ");
@@ -353,7 +377,7 @@ static void show_groups(rt_text *out, const group *first, leftover *rest) {
                 show_process(out, it->process, false);
             } else {
                 const rt_event *e = it->process->last->event;
-                show_name(out, e, it->identical ? arguments_of(e) : NULL);
+                show_name(out, e, it->identical ? rt_program_arguments(e) : NULL);
                 rt_text_format(out, "  x%zu%s", it->count, it->failed ? "  -> failed" : "");
             }
             rt_text_putc(out, '\n');

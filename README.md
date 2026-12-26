@@ -4,14 +4,16 @@ Runtell runs a command and tells you what it did: which files it read, changed o
 for in vain, whom it talked to, which environment variables it asked for, and which programs
 it started.
 
-> **Early development.** Still to come: comparing two records to find out why something works
-> on one machine and fails on another.
+It can also compare two runs and show why something works on one machine and fails on another.
+
+> **Early development.**
 
 ```sh
 runtell npm install              # see what a command does
 runtell -o local.rec npm test    # the same, and save a record
 runtell show local.rec           # the summary of a saved record
 runtell show local.rec --all     # every single file and program
+runtell diff local.rec ci.rec    # what was different in another run
 ```
 
 The command runs as usual, with its own output and exit code. When it has ended, a
@@ -63,12 +65,53 @@ out of habit is only counted: `HOME` by every program, `DEBUG` or `GIT_DIR` by w
 
 Put `--` before the command if its name is `show` or `diff` or starts with a dash.
 
+## Comparing two runs
+
+Save a record where it works and another one where it does not, and compare them:
+
+```
+$ runtell diff local.rec ci.rec
+A  local.rec: npm test  -> exit code 0 after 812 ms
+B  ci.rec: npm test  -> exit code 1 after 514 ms
+Settings
+  ./.env         read in A, not found in B
+  ./config.json  other contents: 2.1 kB in A, 2.4 kB in B
+Environment variables
+  DATABASE_URL  set in A, not set in B
+Programs
+  node  /usr/bin/node in A, /usr/local/bin/node in B
+What programs did
+  node test.js  exit code 0 in A, exit code 1 in B
+Left out, because it hardly ever matters: 9 files only looked for in one run, 2 variables
+```
+
+What can be the reason comes first: settings, variables, programs, libraries, files that are
+missing or have other contents, connections. What follows from it comes last. Two runs that did
+the same give "No differences that matter", although temporary files, logs, ports and process
+numbers are never the same: Runtell recognises names that a run has made up. Caches and the files of
+tools are only counted, `--all` shows more of them.
+
+The records can be from different systems. Then the programs, libraries and files that belong to
+the systems are not compared.
+
+The exit code is 0 if there is no difference that matters, 1 if there is one, and 125 if the records
+cannot be compared.
+
+What it cannot tell you: which value a variable had, except for the four named below, and what is
+different in a file. If a file with secrets such as `.env` still has the same size, a change in it
+goes unnoticed.
+
 ## Records and secrets
 
 A record says which files a person has and which programs they run, so only you can read
 the file that `-o` creates. Passwords and tokens in command lines and paths are replaced by
-`***`, the home, project and temporary directories by `~`, `$PROJECT` and `$TMP`. File
-contents are never recorded.
+`***`, the home, project and temporary directories by `~`, `$PROJECT` and `$TMP`.
+
+File contents are never recorded. Of programs, libraries, settings and the files of the project
+the record has the size and a [fingerprint](docs/format.md#contents), to notice that two files
+with the same path are not the same. Nobody can get a file back from it, only check whether they
+have the same one. Of files that keep passwords or keys, such as `.env` and `.npmrc`, it has only
+the size.
 
 Of environment variables only the names are recorded. Four have their value, too, because it
 is harmless and often explains a difference: `NODE_ENV`, `CI`, `LANG` and `TZ`.

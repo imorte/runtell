@@ -1,0 +1,6 @@
+A  a.rec: node app.js  -> exit code 0 after less than 1 ms
+B  b.rec: node app.js  -> exit code 0 after less than 1 ms
+No differences that matter
+Careful: in A Runtell could not see everything that these did: tool
+What was in the files is unknown: both records are from before Runtell 0.3
+exit code 0

@@ -280,8 +280,7 @@ static const rt_result best_first[] = {
 };
 #define RESULTS (sizeof best_first / sizeof *best_first)
 
-/* The best result: a second address that works makes up for the first. */
-static rt_result outcome(const rt_peer *peer) {
+rt_result rt_network_outcome(const rt_peer *peer) {
     for (size_t i = 0; i < RESULTS; i++) {
         if (peer->results[best_first[i]]) return best_first[i];
     }
@@ -303,7 +302,7 @@ static bool is_hidden(const rt_network *n, const rt_peer *peer, rt_network_rest 
     }
     if (peer->op == RT_NET_LISTEN) return false;
     if (peer->op == RT_NET_RESOLVE) {
-        if (outcome(peer) != RT_RESULT_OK) return false;
+        if (rt_network_outcome(peer) != RT_RESULT_OK) return false;
         rest->looked_up += !peer->used;
         return true;
     }
@@ -341,7 +340,7 @@ static bool add_lines(line_list *l, const rt_network *n, const rt_peer *peer, bo
         }
         return ok;
     }
-    rt_result best = outcome(peer);
+    rt_result best = rt_network_outcome(peer);
     const bool hidden = is_hidden(n, peer, rest);
     if (!hidden) ok = add_line(l, peer, best, peer->results[best], false);
     /* That a port is taken matters even if the rest is of no interest. */
@@ -353,7 +352,7 @@ static bool add_lines(line_list *l, const rt_network *n, const rt_peer *peer, bo
 
 /* ---- Showing ---- */
 
-static const char *verb_of(const rt_peer *peer, rt_result result) {
+const char *rt_network_verb(const rt_peer *peer, rt_result result) {
     if (peer->op == RT_NET_RESOLVE) {
         return result == RT_RESULT_OK        ? "looked up"
                : result == RT_RESULT_MISSING ? "no such host"
@@ -410,10 +409,19 @@ static void show_place(rt_text *out, const rt_peer *peer, rt_result result, bool
     }
 }
 
+void rt_network_show_place(rt_text *out, const rt_peer *peer) {
+    show_place(out, peer, RT_RESULT_ERROR, false);
+}
+
+bool rt_network_matters(const rt_network *n, const rt_peer *peer) {
+    rt_network_rest rest = {0, 0, 0, 0};
+    return !is_hidden(n, peer, &rest);
+}
+
 static void show_line(rt_text *out, const line *l, bool all) {
     const rt_peer *peer = l->peer;
     const rt_result result = l->result;
-    rt_text_format(out, "  %-15s", verb_of(peer, result));
+    rt_text_format(out, "  %-15s", rt_network_verb(peer, result));
     show_place(out, peer, result, all);
     if (peer->proto == RT_PROTO_UDP && peer->op == RT_NET_LISTEN) rt_text_put(out, " (udp)");
     if (result == RT_RESULT_PENDING) rt_text_put(out, "  (nobody asked for the outcome)");

@@ -1,0 +1,10 @@
+A  a.rec: node app.js  -> exit code 0 after 1 ms
+B  b.rec: node app.js  -> exit code 1 after 1 ms
+Network
+  db.example.com:5432  connected to in A, no answer from in B
+  api.example.com      looked up in A, no such host in B
+  127.0.0.1:3000       listened on in A, already in use in B
+  [::1]:9000           refused by only in B
+  api.example.com:443  connected to only in A
+Left out, because it hardly ever matters: 2 connections
+exit code 1

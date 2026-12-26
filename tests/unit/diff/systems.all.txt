@@ -1,0 +1,11 @@
+A  a.rec: node app.js  -> exit code 0 after less than 1 ms
+B  b.rec: node app.js  -> exit code 1 after less than 1 ms
+Different systems, linux arm64 and windows x64: their own programs, libraries and files are not compared
+Settings
+  ./config.json  other contents: 10 bytes in A, 11 bytes in B
+What programs did
+  python.exe x.py  exit code 0 in A, exit code 1 in B
+Files of tools and the system
+  only in A  /usr/share/zoneinfo/UTC
+Left out, because it hardly ever matters: 2 variables
+exit code 1

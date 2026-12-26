@@ -68,8 +68,15 @@ add_library(runtell_core STATIC
   src/core/text.c
   src/core/tree.c
   src/core/utf8.c
-  src/core/variables.c)
+  src/core/variables.c
+  src/diff/compare.c
+  src/diff/files.c
+  src/diff/made.c
+  src/diff/names.c
+  src/diff/processes.c
+  src/diff/rows.c)
 target_link_libraries(runtell_core PUBLIC runtell_options)
+target_include_directories(runtell_core PRIVATE src/core)
 
 # The program looks for the libraries it loads into other programs in
 # ../lib/runtell, both here and once installed. $<1:> keeps Visual Studio from
@@ -102,7 +109,7 @@ endif()
 # Everything of the program except the observer, so that tests can bring their own.
 add_library(runtell_cli STATIC src/cli/run.c
   $<IF:$<BOOL:${WIN32}>,src/cli/platform_windows.c,src/cli/platform_unix.c>)
-target_include_directories(runtell_cli PUBLIC src/cli src/core)
+target_include_directories(runtell_cli PUBLIC src/cli src/core src/diff)
 target_link_libraries(runtell_cli PUBLIC runtell_core)
 target_compile_definitions(runtell_cli PUBLIC RUNTELL_VERSION="${PROJECT_VERSION}")
 if(WIN32)

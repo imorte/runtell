@@ -1,0 +1,12 @@
+A  a.rec: node app.js  -> exit code 0 after 1 ms
+B  b.rec: node app.js  -> exit code 1 after 1 ms
+Environment variables
+  DATABASE_URL  set in A, not set in B
+  API_KEY       set by a program of the run itself in A, set from outside in B
+  LATE_KEY      set in A, not set in B
+  CI            "true" in A, not set in B
+  LANG          "C" in A, "ru_RU.UTF-8" in B
+  NODE_OPTIONS  set in A, not set in B
+  NODE_ENV      not set in A, "production" in B
+Left out, because it hardly ever matters: 2 variables
+exit code 1

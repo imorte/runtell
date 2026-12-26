@@ -1,0 +1,16 @@
+{"type":"header","format":2,"tool":"0.3.0","os":"linux","arch":"arm64","started":"2026-12-26T10:00:00Z","cwd":"$PROJECT","argv":["node","app.js"],"watched":["files","net","env","children"]}
+{"type":"process","proc":1,"t":100,"parent":0,"path":"/usr/bin/node","argv":["node","app.js"],"env":["HOME","LANG=C","PATH"]}
+{"type":"file","proc":1,"t":200,"op":"probe","result":"missing","path":"$PROJECT/.env"}
+{"type":"file","proc":1,"t":300,"op":"read","result":"missing","path":"$PROJECT/.env.production"}
+{"type":"file","proc":1,"t":400,"op":"read","result":"ok","path":"$PROJECT/config.json"}
+{"type":"file","proc":1,"t":500,"op":"read","result":"ok","path":"~/.npmrc"}
+{"type":"file","proc":1,"t":600,"op":"read","result":"ok","path":"$PROJECT/package.json"}
+{"type":"file","proc":1,"t":700,"op":"read","result":"ok","path":"/etc/app.conf"}
+{"type":"file","proc":1,"t":800,"op":"read","result":"missing","path":"/usr/share/doc/x"}
+{"type":"exit","proc":1,"t":900,"code":1}
+{"type":"content","path":"/usr/bin/node","size":1000,"hash":"aaaaaaaaaaaaaaaa"}
+{"type":"content","path":"$PROJECT/config.json","size":2350,"hash":"2222222222222222"}
+{"type":"content","path":"~/.npmrc","size":52}
+{"type":"content","path":"$PROJECT/package.json","size":400,"hash":"4444444444444444"}
+{"type":"content","path":"/etc/app.conf","size":10,"hash":"5555555555555555"}
+{"type":"end","events":14,"code":1}
