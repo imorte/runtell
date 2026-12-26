@@ -111,6 +111,7 @@ typedef struct opening {
     NTSTATUS status;
     HANDLE file;      /* if it worked */
     ULONG_PTR action; /* FILE_OPENED, FILE_CREATED, ... if it worked */
+    bool searches;    /* it may be FindFirstFile, which uses NtOpenFile */
 } opening;
 
 static bool is_directory(HANDLE file) {
@@ -150,8 +151,11 @@ static void report_directory(rt_paths *p, const opening *o) {
     if (ok ? o->action == FILE_CREATED : o->disposition != FILE_OPEN) {
         report(p, RT_FILE_MKDIR, o->status);
     } else if (o->access & LISTS) {
-        /* If it is open, wait: it is reported when the entries are read. */
-        if (!ok) report(p, RT_FILE_LIST, o->status);
+        /*
+         * FindFirstFile opens the directory even if it is asked for a single file. So wait until
+         * the entries are read. Everybody else has opened it to read it.
+         */
+        if (!ok || (!o->searches && mark(listed, o->file))) report(p, RT_FILE_LIST, o->status);
     } else if (o->access & DELETE) {
         if (!ok) report_change_failed(p, o);
     } else {
@@ -233,7 +237,7 @@ static NTSTATUS NTAPI on_create_file(HANDLE *file, ACCESS_MASK access, OBJECT_AT
                                         disposition, options, ea, ea_size);
     if (!rt_quiet()) {
         DWORD error = GetLastError();
-        opening o = {access, disposition, options, status, NULL, FILE_OPENED};
+        opening o = {access, disposition, options, status, NULL, FILE_OPENED, false};
         if (NT_SUCCESS(status)) {
             o.file = *file;
             o.action = io->Information;
@@ -249,7 +253,7 @@ static NTSTATUS NTAPI on_open_file(HANDLE *file, ACCESS_MASK access, OBJECT_ATTR
     NTSTATUS status = rt_nt.open_file(file, access, name, io, share, options);
     if (!rt_quiet()) {
         DWORD error = GetLastError();
-        opening o = {access, FILE_OPEN, options, status, NULL, FILE_OPENED};
+        opening o = {access, FILE_OPEN, options, status, NULL, FILE_OPENED, true};
         if (NT_SUCCESS(status)) o.file = *file;
         opened(name, &o);
         SetLastError(error);

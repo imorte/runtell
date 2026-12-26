@@ -60,6 +60,9 @@ full path of the batch file.
 - Pipes, consoles and devices such as `NUL` are not files and are not reported.
 - `CopyFile` is a `read` of one file and a `write` of the other.
 - New permissions, another owner, other attributes and another short name are a `write`.
+- A directory counts as listed when a program opens it to read it. Only `FindFirstFile` is
+  different: it opens the directory even to look for a single file, so it counts when the first
+  entries are read.
 - A batch file is run by `cmd.exe`, so that is the program that is reported.
 
 ## Processes that outlive the command

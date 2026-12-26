@@ -186,7 +186,7 @@ static void test_watching(void) {
     int before = failures;
     outcome o = compare_action(L"watching");
     CHECK(strncmp(o.output, "opened 00000000 c0000034\r\nstill waiting\r\n", 41) == 0);
-    check_files(&o, "read ok list\\one.txt\nread missing list\\six.txt\n"
+    check_files(&o, "list ok list\nread ok list\\one.txt\nread missing list\\six.txt\n"
                     "write ok list\\change.txt\n");
     if (failures != before) dump(&o, 100);
     release(&o);
