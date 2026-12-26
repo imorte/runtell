@@ -184,12 +184,16 @@ static rt_program inspect_fat(int fd, uint32_t magic, uint32_t count, rt_scratch
     return worst;
 }
 
-/* The kernel splits the line at blanks. */
-static void split_script_line(char *line, rt_scratch *memory, rt_program *out) {
+/*
+ * For the kernel the line ends where it ends or where a comment begins, and it splits the rest
+ * at blanks. It refuses a file without such an end in its first bytes.
+ */
+static void split_script_line(char *line, size_t size, rt_scratch *memory, rt_program *out) {
     char **words = rt_scratch_alloc(memory, (SCRIPT_LINE / 2 + 1) * sizeof *words);
-    size_t count = 0;
-    if (!words) return;
-    line[strcspn(line, "\n")] = '\0';
+    size_t count = 0, end = 2;
+    while (end < size && line[end] != '\n' && line[end] != '#') end++;
+    if (!words || end == size) return;
+    line[end] = '\0';
     for (char *p = line + 2;;) {
         p += strspn(p, " \t");
         if (!*p) break;
@@ -211,7 +215,7 @@ static void inspect_file(int fd, rt_scratch *memory, rt_program *out) {
     if (n < 4) return;
     head[n] = '\0';
     if (head[0] == '#' && head[1] == '!') {
-        split_script_line(head, memory, out);
+        split_script_line(head, (size_t)n, memory, out);
         return;
     }
     uint32_t magic, count;
