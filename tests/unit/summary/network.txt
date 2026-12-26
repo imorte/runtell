@@ -20,9 +20,9 @@ Network
   listened on    127.0.0.1:9229
   listened on    127.0.0.1:5000 (udp)
 Environment variables
-  set            API_TOKEN, NODE_EXTRA_CA_CERTS, RETRIES, CI=, NODE_ENV=production, NODE_ENV=test
+  set            API_TOKEN, RETRIES, CI=, NODE_ENV=production, NODE_ENV=test
   not set        DATABASE_URL, RETRIES
 Programs started
   deploy.sh --fast  -> exit code 1
     node ./bin/tool up  -> exit code 1
-Left out (--all shows everything): 4 common variables looked up, 1 host looked up only, 1 name server asked, 1 service of the system used
+Left out (--all shows everything): 5 common variables looked up, 1 host looked up only, 1 name server asked, 1 service of the system used

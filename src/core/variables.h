@@ -14,7 +14,7 @@
 /* Who cares about a variable, judged by its name alone. */
 typedef enum rt_variable_class {
     RT_VARIABLE_OWN,   /* of this project or a program few people know */
-    RT_VARIABLE_TOOL,  /* of a well-known tool, which asks for it every time */
+    RT_VARIABLE_TOOL,  /* a setting of a well-known tool, which asks for it every time */
     RT_VARIABLE_SYSTEM /* HOME, PATH, LC_ALL: there on every computer, or asked for by libc */
 } rt_variable_class;
 

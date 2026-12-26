@@ -2,133 +2,104 @@
 
 #include "display.h"
 #include "map.h"
+#include "secret_names.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 /* ---- Classes ---- */
 
-typedef struct pattern {
-    const char *name; /* with a `*` at the end all that start like this */
-    rt_variable_class class;
-} pattern;
-
-static const pattern patterns[] = {
+/* With a `*` at the end all names that start like this. */
+static const char *const system_names[] = {
     /* The user and the computer */
-    {"HOME", RT_VARIABLE_SYSTEM},       {"PATH", RT_VARIABLE_SYSTEM},
-    {"PWD", RT_VARIABLE_SYSTEM},        {"OLDPWD", RT_VARIABLE_SYSTEM},
-    {"USER", RT_VARIABLE_SYSTEM},       {"USERNAME", RT_VARIABLE_SYSTEM},
-    {"LOGNAME", RT_VARIABLE_SYSTEM},    {"SHELL", RT_VARIABLE_SYSTEM},
-    {"SHLVL", RT_VARIABLE_SYSTEM},      {"_", RT_VARIABLE_SYSTEM},
-    {"TMPDIR", RT_VARIABLE_SYSTEM},     {"TMP", RT_VARIABLE_SYSTEM},
-    {"TEMP", RT_VARIABLE_SYSTEM},       {"HOSTNAME", RT_VARIABLE_SYSTEM},
-    {"MAIL", RT_VARIABLE_SYSTEM},       {"TERM*", RT_VARIABLE_SYSTEM},
-    {"COLORTERM", RT_VARIABLE_SYSTEM},  {"COLORFGBG", RT_VARIABLE_SYSTEM},
-    {"COLUMNS", RT_VARIABLE_SYSTEM},    {"LINES", RT_VARIABLE_SYSTEM},
-    {"DISPLAY", RT_VARIABLE_SYSTEM},    {"WAYLAND_*", RT_VARIABLE_SYSTEM},
-    {"XDG_*", RT_VARIABLE_SYSTEM},      {"DBUS_*", RT_VARIABLE_SYSTEM},
-    {"SSH_*", RT_VARIABLE_SYSTEM},      {"TMUX*", RT_VARIABLE_SYSTEM},
-    {"STY", RT_VARIABLE_SYSTEM},        {"WT_SESSION", RT_VARIABLE_SYSTEM},
-    {"MSYSTEM", RT_VARIABLE_SYSTEM},    {"ITERM_*", RT_VARIABLE_SYSTEM},
-    /* Libraries of the system */
-    {"LANG", RT_VARIABLE_SYSTEM},       {"LANGUAGE", RT_VARIABLE_SYSTEM},
-    {"LC_*", RT_VARIABLE_SYSTEM},       {"TZ", RT_VARIABLE_SYSTEM},
-    {"TZDIR", RT_VARIABLE_SYSTEM},      {"LD_*", RT_VARIABLE_SYSTEM},
-    {"DYLD_*", RT_VARIABLE_SYSTEM},     {"MALLOC*", RT_VARIABLE_SYSTEM},
-    {"Malloc*", RT_VARIABLE_SYSTEM},    {"GLIBC_*", RT_VARIABLE_SYSTEM},
-    {"GCONV_PATH", RT_VARIABLE_SYSTEM}, {"NLSPATH", RT_VARIABLE_SYSTEM},
-    {"LOCPATH", RT_VARIABLE_SYSTEM},    {"LOCALDOMAIN", RT_VARIABLE_SYSTEM},
-    {"RES_*", RT_VARIABLE_SYSTEM},      {"RESOLV_*", RT_VARIABLE_SYSTEM},
-    {"HOSTALIASES", RT_VARIABLE_SYSTEM}, {"POSIXLY_CORRECT", RT_VARIABLE_SYSTEM},
-    {"CMD_ENV", RT_VARIABLE_SYSTEM},    {"COMMAND_MODE", RT_VARIABLE_SYSTEM},
-    {"__*", RT_VARIABLE_SYSTEM},        {"XPC_*", RT_VARIABLE_SYSTEM},
-    {"OS_ACTIVITY*", RT_VARIABLE_SYSTEM}, {"OBJC_*", RT_VARIABLE_SYSTEM},
-    {"CFNETWORK_*", RT_VARIABLE_SYSTEM}, {"CF*", RT_VARIABLE_SYSTEM},
-    {"NS*", RT_VARIABLE_SYSTEM},        {"LIBDISPATCH_*", RT_VARIABLE_SYSTEM},
-    {"LIBXPC_*", RT_VARIABLE_SYSTEM},   {"PTHREAD_*", RT_VARIABLE_SYSTEM},
-    {"ASL_*", RT_VARIABLE_SYSTEM},      {"COREFOUNDATION_*", RT_VARIABLE_SYSTEM},
-    {"SECURITYSESSIONID", RT_VARIABLE_SYSTEM},
-    /* Libraries of macOS */
-    {"TZFILE", RT_VARIABLE_SYSTEM}, {"NEXT_ROOT", RT_VARIABLE_SYSTEM},
-    {"APPLE_FRAMEWORKS_ROOT", RT_VARIABLE_SYSTEM}, {"IPHONE_SIMULATOR_ROOT", RT_VARIABLE_SYSTEM},
-    {"SYSINFO_CONF_ENABLE", RT_VARIABLE_SYSTEM}, {"XBS_DISABLE_LIBINFO", RT_VARIABLE_SYSTEM},
-    {"FEATUREFLAGS_*", RT_VARIABLE_SYSTEM}, {"OSLogRateLimit", RT_VARIABLE_SYSTEM},
-    {"OS_LOG_*", RT_VARIABLE_SYSTEM}, {"ACTIVITY_LOG_STDERR", RT_VARIABLE_SYSTEM},
-    {"LIBTRACE_*", RT_VARIABLE_SYSTEM}, {"OAKeepAllocationStatistics", RT_VARIABLE_SYSTEM},
-    {"CLASSIC_SUFFIX", RT_VARIABLE_SYSTEM}, {"SCD_SERVER", RT_VARIABLE_SYSTEM},
-    {"SCDontUseServer", RT_VARIABLE_SYSTEM}, {"LSD_SERVICE_BASE", RT_VARIABLE_SYSTEM},
-    {"LS_IN_PROCESS_*", RT_VARIABLE_SYSTEM}, {"LS_NO_*", RT_VARIABLE_SYSTEM},
-    {"LS_PROCESS_WILL_BE_SANDBOXED", RT_VARIABLE_SYSTEM}, {"ICU_*", RT_VARIABLE_SYSTEM},
-    {"CHARSETALIASDIR", RT_VARIABLE_SYSTEM}, {"PATH_I18NMODULE", RT_VARIABLE_SYSTEM},
-    {"ICONV_*", RT_VARIABLE_SYSTEM},
+    "HOME", "PATH", "PWD", "OLDPWD", "USER", "USERNAME", "LOGNAME", "SHELL", "SHLVL", "_", "TMPDIR",
+    "TMP", "TEMP", "HOSTNAME", "MAIL", "TERM", "TERM_*", "TERMINFO*", "TERMCAP", "COLORTERM",
+    "COLORFGBG", "COLUMNS", "LINES", "DISPLAY", "WAYLAND_*", "XDG_*", "DBUS_*", "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "TMUX_PANE", "STY",
+    "WT_SESSION", "MSYSTEM", "ITERM_*", "VTE_VERSION", "KONSOLE_*", "DOMTERM", "FORCE_HYPERLINK",
+    /* Its libraries */
+    "LANG", "LANGUAGE", "LC_*", "TZ", "TZDIR", "TZFILE", "LD_*", "MALLOC_*", "GLIBC_*",
+    "GCONV_PATH", "NLSPATH", "LOCPATH", "LOCALDOMAIN", "RES_OPTIONS", "RES_DEBUG", "RESOLV_*",
+    "HOSTALIASES", "POSIXLY_CORRECT", "CHARSETALIASDIR", "ICU_*", "ICONV_*", "__*",
+    /* macOS */
+    "DYLD_*", "Malloc*", "CMD_ENV", "COMMAND_MODE", "XPC_*", "LIBXPC_*", "LIBDISPATCH_*",
+    "LIBTRACE_*", "PTHREAD_*", "ASL_*", "OBJC_*", "OS_ACTIVITY*", "OS_LOG_*", "OSLogRateLimit",
+    "ACTIVITY_LOG_STDERR", "FEATUREFLAGS_*", "SECURITYSESSIONID", "CFNETWORK_*", "CFBundle*",
+    "CFFIXED_USER_HOME", "CFLOG*", "CFNumber*", "CFPREFERENCES_*", "CFProcessPath",
+    "CFPropertyList*", "CFString*", "CFZombieLevel", "CF_CHARSET_PATH", "NSDO*",
+    "NSDeallocateZombies", "NSDebugEnabled", "NSDisable*", "NSObjC*", "NSString*", "NSSwift*",
+    "NSUnbufferedIO", "NSZombieEnabled", "NEXT_ROOT", "APPLE_FRAMEWORKS_ROOT",
+    "IPHONE_SIMULATOR_ROOT", "SYSINFO_CONF_ENABLE", "XBS_*", "OAKeepAllocationStatistics",
+    "CLASSIC_SUFFIX", "SCD_SERVER", "SCDontUseServer", "LSD_SERVICE_BASE", "LS_IN_PROCESS_*",
+    "LS_NO_*", "LS_PROCESS_WILL_BE_SANDBOXED", "PATH_I18NMODULE",
     /* Windows */
-    {"ALLUSERSPROFILE", RT_VARIABLE_SYSTEM}, {"APPDATA", RT_VARIABLE_SYSTEM},
-    {"LOCALAPPDATA", RT_VARIABLE_SYSTEM}, {"COMMONPROGRAM*", RT_VARIABLE_SYSTEM},
-    {"COMPUTERNAME", RT_VARIABLE_SYSTEM}, {"COMSPEC", RT_VARIABLE_SYSTEM},
-    {"DRIVERDATA", RT_VARIABLE_SYSTEM}, {"HOMEDRIVE", RT_VARIABLE_SYSTEM},
-    {"HOMEPATH", RT_VARIABLE_SYSTEM},   {"LOGONSERVER", RT_VARIABLE_SYSTEM},
-    {"NUMBER_OF_PROCESSORS", RT_VARIABLE_SYSTEM}, {"OS", RT_VARIABLE_SYSTEM},
-    {"PATHEXT", RT_VARIABLE_SYSTEM},    {"PROCESSOR_*", RT_VARIABLE_SYSTEM},
-    {"PROGRAMDATA", RT_VARIABLE_SYSTEM}, {"PROGRAMFILES*", RT_VARIABLE_SYSTEM},
-    {"PROGRAMW6432", RT_VARIABLE_SYSTEM}, {"PROMPT", RT_VARIABLE_SYSTEM},
-    {"PSMODULEPATH", RT_VARIABLE_SYSTEM}, {"PUBLIC", RT_VARIABLE_SYSTEM},
-    {"SESSIONNAME", RT_VARIABLE_SYSTEM}, {"SYSTEMDRIVE", RT_VARIABLE_SYSTEM},
-    {"SYSTEMROOT", RT_VARIABLE_SYSTEM}, {"USERDOMAIN*", RT_VARIABLE_SYSTEM},
-    {"USERPROFILE", RT_VARIABLE_SYSTEM}, {"WINDIR", RT_VARIABLE_SYSTEM},
-    /* Tools */
-    {"NODE_ENV", RT_VARIABLE_OWN},      {"NODE*", RT_VARIABLE_TOOL},
-    {"npm_*", RT_VARIABLE_TOOL},        {"NPM_*", RT_VARIABLE_TOOL},
-    {"UV_*", RT_VARIABLE_TOOL},         {"SSL_CERT_*", RT_VARIABLE_TOOL},
-    {"OPENSSL_*", RT_VARIABLE_TOOL},    {"GIT_*", RT_VARIABLE_TOOL},
-    {"PYTHON*", RT_VARIABLE_TOOL},      {"PIP_*", RT_VARIABLE_TOOL},
-    {"VIRTUAL_ENV", RT_VARIABLE_TOOL},  {"RUBY*", RT_VARIABLE_TOOL},
-    {"GEM_*", RT_VARIABLE_TOOL},        {"BUNDLE_*", RT_VARIABLE_TOOL},
-    {"PERL*", RT_VARIABLE_TOOL},        {"JAVA_*", RT_VARIABLE_TOOL},
-    {"JDK_*", RT_VARIABLE_TOOL},        {"CLASSPATH", RT_VARIABLE_TOOL},
-    {"GO*", RT_VARIABLE_TOOL},          {"CGO_*", RT_VARIABLE_TOOL},
-    {"CARGO*", RT_VARIABLE_TOOL},       {"RUST*", RT_VARIABLE_TOOL},
-    {"CC", RT_VARIABLE_TOOL},           {"CXX", RT_VARIABLE_TOOL},
-    {"CFLAGS", RT_VARIABLE_TOOL},       {"CXXFLAGS", RT_VARIABLE_TOOL},
-    {"CPPFLAGS", RT_VARIABLE_TOOL},     {"LDFLAGS", RT_VARIABLE_TOOL},
-    {"CPATH", RT_VARIABLE_TOOL},        {"LIBRARY_PATH", RT_VARIABLE_TOOL},
-    {"MAKE*", RT_VARIABLE_TOOL},        {"MFLAGS", RT_VARIABLE_TOOL},
-    {"CMAKE_*", RT_VARIABLE_TOOL},      {"SDKROOT", RT_VARIABLE_TOOL},
-    {"DEVELOPER_DIR", RT_VARIABLE_TOOL}, {"MACOSX_DEPLOYMENT_TARGET", RT_VARIABLE_TOOL},
-    {"XCODE_*", RT_VARIABLE_TOOL},      {"HOMEBREW_*", RT_VARIABLE_TOOL},
-    {"CURL_*", RT_VARIABLE_TOOL},       {"NETRC", RT_VARIABLE_TOOL},
-    {"HTTP_PROXY", RT_VARIABLE_TOOL},   {"HTTPS_PROXY", RT_VARIABLE_TOOL},
-    {"ALL_PROXY", RT_VARIABLE_TOOL},    {"NO_PROXY", RT_VARIABLE_TOOL},
-    {"http_proxy", RT_VARIABLE_TOOL},   {"https_proxy", RT_VARIABLE_TOOL},
-    {"all_proxy", RT_VARIABLE_TOOL},    {"no_proxy", RT_VARIABLE_TOOL},
-    {"EDITOR", RT_VARIABLE_TOOL},       {"VISUAL", RT_VARIABLE_TOOL},
-    {"PAGER", RT_VARIABLE_TOOL},        {"LESS*", RT_VARIABLE_TOOL},
-    {"MORE", RT_VARIABLE_TOOL},         {"LV", RT_VARIABLE_TOOL},
-    {"BROWSER", RT_VARIABLE_TOOL},      {"NO_COLOR", RT_VARIABLE_TOOL},
-    {"FORCE_COLOR", RT_VARIABLE_TOOL},  {"CLICOLOR*", RT_VARIABLE_TOOL},
-    {"LS_COLORS", RT_VARIABLE_TOOL},    {"LSCOLORS", RT_VARIABLE_TOOL},
-    {"BLOCKSIZE", RT_VARIABLE_TOOL},    {"BLOCK_SIZE", RT_VARIABLE_TOOL},
-    {"GREP_*", RT_VARIABLE_TOOL},       {"BASH*", RT_VARIABLE_TOOL},
-    {"ZDOTDIR", RT_VARIABLE_TOOL},      {"HIST*", RT_VARIABLE_TOOL},
-    {"ENV", RT_VARIABLE_TOOL},          {"IFS", RT_VARIABLE_TOOL},
-    {"CDPATH", RT_VARIABLE_TOOL},       {"GCM_*", RT_VARIABLE_TOOL},
-    {"DOCKER_*", RT_VARIABLE_TOOL},     {"GNUPGHOME", RT_VARIABLE_TOOL},
-    {"DOTNET_*", RT_VARIABLE_TOOL},     {"COMPLUS_*", RT_VARIABLE_TOOL},
-    {"COREHOST_*", RT_VARIABLE_TOOL},   {"ELECTRON_*", RT_VARIABLE_TOOL},
-    {"DEBUG_FD", RT_VARIABLE_TOOL},     {"SOURCE_DATE_EPOCH", RT_VARIABLE_TOOL},
-    {"ASAN_*", RT_VARIABLE_TOOL},       {"UBSAN_*", RT_VARIABLE_TOOL},
+    "ALLUSERSPROFILE", "APPDATA", "LOCALAPPDATA", "COMMONPROGRAM*", "COMPUTERNAME", "COMSPEC",
+    "DRIVERDATA", "HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "NUMBER_OF_PROCESSORS", "OS", "PATHEXT",
+    "PROCESSOR_*", "PROGRAMDATA", "PROGRAMFILES*", "PROGRAMW6432", "PROMPT", "PSMODULEPATH",
+    "PUBLIC", "SESSIONNAME", "SYSTEMDRIVE", "SYSTEMROOT", "USERDOMAIN*", "USERPROFILE", "WINDIR",
 };
 
-static bool matches(const char *wanted, const char *name, size_t length) {
-    size_t n = strlen(wanted);
-    if (wanted[n - 1] == '*') return length >= n - 1 && strncmp(name, wanted, n - 1) == 0;
-    return length == n && strncmp(name, wanted, n) == 0;
+static const char *const tool_names[] = {
+    /* Node.js and npm */
+    "NODE", "NODE_*", "npm_*", "NPM_*", "UV_*", "INIT_CWD", "COLOR", "PREFIX", "DESTDIR", "NOPROXY",
+    "DEBUG", "DEBUG_NOPT", "NOPT_DEBUG", "ARBORIST_DEBUG", "GRACEFUL_FS_PLATFORM",
+    "TEST_GRACEFUL_FS_GLOBAL_PATCH", "TESTING_TAR_FAKE_PLATFORM", "_ISEXE_TEST_PLATFORM_",
+    "WATCH_REPORT_DEPENDENCIES", "ELECTRON_*",
+    /* Languages and compilers */
+    "PYTHON*", "PIP_*", "VIRTUAL_ENV", "RUBYOPT", "RUBYLIB", "RUBY_*", "GEM_*", "BUNDLE_*",
+    "PERL5*", "PERL_*", "JAVA_*", "JDK_*", "CLASSPATH", "GOPATH", "GOROOT", "GOBIN", "GOOS",
+    "GOARCH", "GOARM*", "GOAMD64", "GOFLAGS", "GOENV", "GOCACHE*", "GOMODCACHE", "GOTMPDIR",
+    "GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUM*", "GOSUMDB", "GOINSECURE", "GOTOOLCHAIN",
+    "GOWORK", "GOEXPERIMENT", "GODEBUG", "GOGC", "GOMAXPROCS", "GOMEMLIMIT", "GOTRACEBACK", "GOVCS",
+    "GOAUTH", "GOTELEMETRY*", "GO111MODULE", "GCCGO", "CGO_*", "CARGO", "CARGO_*", "RUSTC*",
+    "RUSTDOC*", "RUSTFLAGS", "RUSTUP_*", "RUST_*", "DOTNET_*", "COMPLUS_*", "COREHOST_*", "CC",
+    "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CPATH", "LIBRARY_PATH", "MAKEFLAGS",
+    "MAKELEVEL", "MAKEFILES", "MAKE_TERM*", "MFLAGS", "CMAKE_*", "SDKROOT", "DEVELOPER_DIR",
+    "MACOSX_DEPLOYMENT_TARGET", "XCODE_*", "ASAN_*", "UBSAN_*", "SOURCE_DATE_EPOCH",
+    /* Other tools */
+    "GIT_ASKPASS", "GIT_*", "GCM_*", "HOMEBREW_*", "CURL_*", "NETRC", "OPENSSL_*", "SSL_CERT_*",
+    "SSLKEYLOGFILE",
+    "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GNUPGHOME", "DOCKER_HOST", "DOCKER_CONFIG",
+    "DOCKER_CONTEXT", "DOCKER_CERT_PATH", "DOCKER_TLS*", "DOCKER_BUILDKIT", "DOCKER_API_VERSION",
+    "DOCKER_CLI_*", "DOCKER_DEFAULT_PLATFORM", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy", "EDITOR", "VISUAL", "PAGER", "LESS",
+    "LESSOPEN", "LESSCHARSET", "MORE", "LV", "BROWSER", "NO_COLOR", "FORCE_COLOR", "CLICOLOR",
+    "CLICOLOR_FORCE", "LS_COLORS", "LSCOLORS", "BLOCKSIZE", "BLOCK_SIZE", "GREP_*", "BASH_*",
+    "BASHOPTS", "ZDOTDIR", "HISTFILE", "HISTSIZE", "HISTCONTROL", "ENV", "IFS", "CDPATH",
+    /* Which build server is this? */
+    "NODE_ENV", "CI", "CI_*", "CONTINUOUS_INTEGRATION", "BUILD_ID", "BUILD_NUMBER", "RUN_ID",
+    "TASK_ID", "AC_APPCIRCLE", "AGOLA_GIT_REF", "ALPIC_HOST", "APPCENTER_BUILD_ID", "APPVEYOR",
+    "BITBUCKET_COMMIT", "BITRISE_IO", "BUDDY_WORKSPACE_ID", "BUILDER_OUTPUT", "BUILDKITE",
+    "CF_BUILD_ID", "CF_PAGES", "CIRCLECI", "CIRRUS_CI", "CM_BUILD_ID", "CODEBUILD_BUILD_ARN",
+    "DRONE", "DSARI", "EARTHLY_CI", "EAS_BUILD", "GERRIT_PROJECT", "GITEA_ACTIONS",
+    "GITHUB_ACTIONS", "GITLAB_CI", "GO_PIPELINE_LABEL", "HARNESS_BUILD_ID", "HUDSON_URL",
+    "JENKINS_URL", "LAYERCI", "MAGNUM", "NETLIFY", "NEVERCODE", "NOW_BUILDER", "PROW_JOB_ID",
+    "RELEASE_BUILD_ID", "RENDER", "SAILCI", "SCREWDRIVER", "SEMAPHORE", "STRIDER",
+    "TEAMCITY_VERSION", "TF_BUILD", "TRAVIS", "VELA", "VERCEL", "WORKERS_CI", "XCS",
+    "bamboo_planKey",
+};
+
+static bool is_among(const char *const *names, size_t count, const char *name, size_t length,
+                     bool exactly) {
+    for (size_t i = 0; i < count; i++) {
+        size_t n = strlen(names[i]);
+        bool start_only = names[i][n - 1] == '*';
+        if (start_only == exactly) continue;
+        if (start_only ? length < n - 1 : length != n) continue;
+        if (strncmp(name, names[i], start_only ? n - 1 : n) == 0) return true;
+    }
+    return false;
 }
 
-/* The first pattern that fits decides. */
 rt_variable_class rt_classify_variable(const char *name, size_t length) {
-    for (size_t i = 0; i < sizeof patterns / sizeof *patterns; i++) {
-        if (matches(patterns[i].name, name, length)) return patterns[i].class;
-    }
+    static const size_t system_count = sizeof system_names / sizeof *system_names;
+    static const size_t tool_count = sizeof tool_names / sizeof *tool_names;
+    if (is_among(system_names, system_count, name, length, true)) return RT_VARIABLE_SYSTEM;
+    if (is_among(tool_names, tool_count, name, length, true)) return RT_VARIABLE_TOOL;
+    /* A password matters whoever asks for it: NPM_TOKEN is not one of npm's many settings. */
+    if (rt_name_secrecy(name, name + length) == RT_SECRET) return RT_VARIABLE_OWN;
+    if (is_among(system_names, system_count, name, length, false)) return RT_VARIABLE_SYSTEM;
+    if (is_among(tool_names, tool_count, name, length, false)) return RT_VARIABLE_TOOL;
     return RT_VARIABLE_OWN;
 }
 
@@ -233,11 +204,31 @@ static void end_names(name_list *l) {
     if (l->used) rt_text_putc(l->out, '\n');
 }
 
-/* A tool that asks for its own settings is no news, but if there is one, it matters. */
-static bool is_worth_showing(const variable *v, bool set) {
+/* Did the command itself get this variable? If not, one of its programs has set it. */
+static bool was_given(const rt_record *record, const variable *v) {
+    for (size_t i = 0; i < record->count; i++) {
+        const rt_event *e = &record->events[i];
+        if (e->type != RT_EVENT_PROCESS) continue;
+        if (!e->u.process.env) return true; /* nobody knows */
+        for (size_t k = 0; e->u.process.env[k]; k++) {
+            const char *name = e->u.process.env[k];
+            if (strncmp(name, v->name, v->length) != 0) continue;
+            if (!name[v->length] || name[v->length] == '=') return true;
+        }
+        return false;
+    }
+    return true;
+}
+
+/*
+ * A tool that asks for its settings is no news, and neither are those that it makes for itself,
+ * as npm does by the dozen. But one that the user has set matters.
+ */
+static bool is_worth_showing(const rt_record *record, const variable *v, bool set) {
     if (v->value && set) return !(v->length == 4 && strncmp(v->name, "LANG", 4) == 0);
     rt_variable_class class = rt_classify_variable(v->name, v->length);
-    return class == RT_VARIABLE_OWN || (class == RT_VARIABLE_TOOL && set);
+    return class == RT_VARIABLE_OWN ||
+           (class == RT_VARIABLE_TOOL && set && was_given(record, v));
 }
 
 /* The ones with a value are worth it even if no lookup was seen, but LANG is everywhere. */
@@ -253,12 +244,13 @@ static void add_values(variables *v, const rt_record *record) {
     }
 }
 
-static void show_lookups(const variables *v, bool all, bool set, rt_text *out, size_t *left_out) {
+static void show_lookups(const rt_record *record, const variables *v, bool all, bool set,
+                         rt_text *out, size_t *left_out) {
     name_list names = {out, set ? "set" : "not set", all ? RT_NO_LIMIT : LINES, 0, 0, 0};
     for (size_t i = 0; i < v->count; i++) {
         const variable *one = &v->list[i];
         if (set ? !one->set : !one->missing) continue;
-        if (all || is_worth_showing(one, set)) {
+        if (all || is_worth_showing(record, one, set)) {
             put_name(&names, one->name, one->length, set ? one->value : NULL);
         } else {
             ++*left_out;
@@ -322,8 +314,8 @@ void rt_variables_show(const rt_record *record, bool all, rt_text *out, size_t *
     *left_out = 0;
     collect(&v, record);
     if (!all) add_values(&v, record);
-    show_lookups(&v, all, true, out, left_out);
-    show_lookups(&v, all, false, out, left_out);
+    show_lookups(record, &v, all, true, out, left_out);
+    show_lookups(record, &v, all, false, out, left_out);
     if (all) show_starts(record, out);
     if (v.failed) out->failed = true;
     free(v.list);
