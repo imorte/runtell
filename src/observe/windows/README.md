@@ -70,6 +70,8 @@ does not follow new processes once Runtell has gone.
 
 The same happens if Runtell is killed. The session directory then stays behind and can be
 deleted at once. Older versions of Windows may refuse that until the command has ended.
+Until the next run deletes it, the files in it hold the arguments of all programs as they
+were, with any secrets in them; only the user can read them.
 
 ## Gaps
 
