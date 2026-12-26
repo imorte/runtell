@@ -12,7 +12,8 @@
  *   1 exit 0
  *
  * Processes are numbered in order of appearance. Files outside of the directory and
- * of the programs are left out.
+ * of the programs are left out. One test also looks whether a file was there before,
+ * which adds " (new)" or " (old)".
  */
 #include "runtell/record.h"
 
@@ -248,6 +249,8 @@ static int number_of(uint64_t pid) {
     return known_count;
 }
 
+static bool show_existed;
+
 /* Returns false if the event is not wanted. */
 static bool describe(const rt_event *e, unsigned what, char *out, size_t size) {
     char path[PATH_MAX], to[PATH_MAX] = "";
@@ -281,8 +284,12 @@ static bool describe(const rt_event *e, unsigned what, char *out, size_t size) {
     case RT_EVENT_FILE:
         if (!shorten(e->u.file.path, path)) return false;
         if (e->u.file.to) shorten(e->u.file.to, to);
-        snprintf(out, size, "%d %s %s %s%s%s", proc, rt_file_op_name(e->u.file.op),
-                 rt_result_name(e->u.file.result), path, *to ? " -> " : "", to);
+        n = (size_t)snprintf(out, size, "%d %s %s %s%s%s", proc, rt_file_op_name(e->u.file.op),
+                             rt_result_name(e->u.file.result), path, *to ? " -> " : "", to);
+        if (show_existed && e->u.file.existed != RT_EXISTED_UNKNOWN && n < size) {
+            bool old = e->u.file.existed == RT_EXISTED_YES;
+            snprintf(out + n, size - n, old ? " (old)" : " (new)");
+        }
         return what & FILES;
     default: snprintf(out, size, "unexpected type %d", e->type); return true;
     }
@@ -403,12 +410,55 @@ static void test_change(void) {
 }
 
 static void test_copy(void) {
+    show_existed = true;
     RUN(actor, "copy");
-    expect_count(1, "1 write ok clone.txt");
+    expect_count(1, "1 write ok clone.txt (new)");
     expect_count(1, "1 write missing clone2.txt");
     expect_count(1, "1 write missing nodir/clone3.txt");
-    expect_count(1, "1 write ok copy.txt");
-    expect_count(1, "1 write ok copy2.txt");
+    expect_count(1, "1 write ok copy.txt (new)");
+    expect_count(1, "1 write ok copy2.txt (new)");
+    expect_count(1, "1 write ok copy.txt (old)");
+    show_existed = false;
+}
+
+static void test_existed(void) {
+    show_existed = true;
+    RUN(actor, "existed");
+    expect(FILES | GAPS, "1 write ok old (new)\n"
+                         "1 probe ok dir\n"
+                         "1 write ok input.txt (old)\n"
+                         "1 write ok input.txt (old)\n"
+                         "1 write ok new (new)\n"
+                         "1 write ok excl (new)\n"
+                         "1 write error old\n"
+                         "1 write ok dir/inner.txt (old)\n"
+                         "1 write ok dir/made (new)\n"
+                         "1 write ok old (old)\n"
+                         "1 write ok creat (new)\n"
+                         "1 write ok link (new)\n"
+                         "1 write ok link (new)\n"
+                         "1 write ok link (old)\n"
+                         "1 write error link\n"
+                         "1 write ok hard (new)\n"
+                         "1 write ok fifo (new)\n"
+                         "1 write ok clone (new)\n"
+                         "1 write ok old (old)\n"
+                         "1 write ok old (old)\n"
+                         "1 rename ok excl -> moved (new)\n"
+                         "1 rename ok new -> moved (old)\n"
+                         "1 write ok dangling (new)\n"
+                         "1 rename ok moved -> dangling (old)\n"
+                         "1 rename ok dangling -> dir/moved (new)\n"
+                         "1 rename ok old -> clone (old)\n"
+                         "1 rename ok clone -> old (old)\n"
+                         "1 rename ok old -> old2 (new)\n"
+                         "1 rename error old2 -> clone\n"
+                         "1 write ok old2 (old)\n"
+                         "1 write ok old3 (new)\n"
+                         "1 rename ok old3 -> old2 (old)\n"
+                         "1 write ok fifo2 (new)\n"
+                         "1 write ok fifo2 (old)\n");
+    show_existed = false;
 }
 
 /* How often `op` on a path shows up. Making the file is a write as well. */
@@ -881,6 +931,16 @@ static void test_architectures(void) {
     if (!tried) skip("no other architectures here");
 }
 
+/* The library should have loaded, and nothing else says that it did not. */
+static void test_never_ran(void) {
+    RUN(actor, "never-ran");
+    expect(STARTS | FILES | GAPS, "1 start 0 BIN/actor | BIN/actor never-ran\n"
+                                  "2 start 1 BIN/actor | actor touch one\n"
+                                  "2 gap inject files,net,env,children BIN/actor\n"
+                                  "2 killed 9\n"
+                                  "1 exit 0\n");
+}
+
 /* ---- Trouble ---- */
 
 static void test_sandbox(void) {
@@ -931,16 +991,6 @@ static void test_file_limit(void) {
     RUN("/bin/sh", "-c", "exit 4");
     expect(STARTS | GAPS, "1 start 0 /bin/sh | /bin/sh -c exit 4\n"
                           "1 gap protected files,net,env,children /bin/sh\n"
-/* The library should have loaded, and nothing else says that it did not. */
-static void test_never_ran(void) {
-    RUN(actor, "never-ran");
-    expect(STARTS | FILES | GAPS, "1 start 0 BIN/actor | BIN/actor never-ran\n"
-                                  "2 start 1 BIN/actor | actor touch one\n"
-                                  "2 gap inject files,net,env,children BIN/actor\n"
-                                  "2 killed 9\n"
-                                  "1 exit 0\n");
-}
-
                           "1 exit 4\n");
     file_limit = 0;
 
@@ -1263,6 +1313,7 @@ static const struct {
     {"list", test_list},
     {"change", test_change},
     {"copy", test_copy},
+    {"existed", test_existed},
     {"every-call", test_every_call},
     {"syscall", test_syscall},
     {"deep", test_deep},
@@ -1286,6 +1337,7 @@ static const struct {
     {"env", test_env},
     {"signed", test_signed},
     {"architectures", test_architectures},
+    {"never-ran", test_never_ran},
     {"sandbox", test_sandbox},
     {"close-all", test_close_all},
     {"threads", test_threads},
@@ -1337,7 +1389,6 @@ int main(int argc, char **argv) {
     setenv("PATH", real && *path ? path : "/usr/bin:/bin:/usr/sbin:/sbin", 1);
     setenv("HOME", home, 1);
     setenv("ACTOR", actor, 1);
-    {"never-ran", test_never_ran},
 
     for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
         if (strcmp(tests[i].name, argv[5]) != 0) continue;

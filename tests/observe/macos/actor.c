@@ -164,6 +164,50 @@ static int do_copy(void) {
     TRY(clonefile("input.txt", "nodir/clone3.txt", 0));
     TRY(copyfile("input.txt", "copy.txt", NULL, COPYFILE_DATA));
     TRY(copyfile("input.txt", "copy2.txt", NULL, COPYFILE_CLONE));
+    TRY(copyfile("input.txt", "copy.txt", NULL, COPYFILE_DATA));
+    return 0;
+}
+
+/* The old names exist, the new ones do not. */
+static int do_existed(void) {
+    touch("old");
+    int dir = open("dir", O_RDONLY);
+    close_ok(open("input.txt", O_WRONLY));
+    close_ok(open("input.txt", O_WRONLY | O_CREAT | O_TRUNC, 0600));
+    close_ok(open("new", O_WRONLY | O_CREAT, 0600));
+    close_ok(open("excl", O_WRONLY | O_CREAT | O_EXCL, 0600));
+    TRY(open("old", O_WRONLY | O_CREAT | O_EXCL, 0600));
+    close_ok(openat(dir, "inner.txt", O_WRONLY | O_CREAT, 0600));
+    close_ok(openat(dir, "made", O_WRONLY | O_CREAT, 0600));
+    close_ok(creat("old", 0600));
+    close_ok(creat("creat", 0600));
+
+    /* A link is something, but opening it makes the file that it leads to. */
+    TRY(symlink("target", "link"));
+    close_ok(open("link", O_WRONLY | O_CREAT, 0600));
+    close_ok(open("link", O_WRONLY | O_CREAT, 0600));
+    TRY(open("link", O_WRONLY | O_CREAT | O_NOFOLLOW, 0600));
+
+    TRY(link("old", "hard"));
+    TRY(mkfifo("fifo", 0600));
+    TRY(clonefile("old", "clone", 0));
+    TRY(chmod("old", 0644));
+    TRY(truncate("old", 3));
+
+    TRY(rename("excl", "moved"));
+    TRY(rename("new", "moved"));
+    TRY(symlink("nowhere", "dangling"));
+    TRY(rename("moved", "dangling"));
+    TRY(renameat(AT_FDCWD, "dangling", dir, "moved"));
+    TRY(renamex_np("old", "clone", RENAME_SWAP));
+    TRY(renamex_np("old", "old2", RENAME_EXCL));
+    TRY(renamex_np("old2", "clone", RENAME_EXCL));
+
+    close_ok(syscall(SYS_open, "old2", O_WRONLY | O_CREAT, 0600));
+    close_ok(syscall(SYS_open, "old3", O_WRONLY | O_CREAT, 0600));
+    TRY(syscall(SYS_rename, "old3", "old2"));
+    TRY(syscall(SYS_mkfifo, "fifo2", 0600));
+    TRY(syscall(SYS_chmod, "fifo2", 0644));
     return 0;
 }
 
@@ -333,6 +377,19 @@ static int do_spawn(void) {
     return 0;
 }
 
+/* A program that ends before anything in it has run, our library included. */
+static int do_never_ran(void) {
+    char *plain[] = {"actor", "touch", "one", NULL};
+    posix_spawnattr_t attributes;
+    pid_t pid;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_START_SUSPENDED);
+    if (posix_spawn(&pid, self, NULL, &attributes, plain, environ) != 0) return 1;
+    kill(pid, SIGKILL);
+    wait_for(pid);
+    return 0;
+}
+
 static int do_exec(void) {
     char *plain[] = {"actor", "touch", "one", NULL};
     fflush(stdout);
@@ -377,19 +434,6 @@ static int do_fork(void) {
     fflush(stdout);
     if ((pid = fork()) == 0) {
         touch("child");
-/* A program that ends before anything in it has run, our library included. */
-static int do_never_ran(void) {
-    char *plain[] = {"actor", "touch", "one", NULL};
-    posix_spawnattr_t attributes;
-    pid_t pid;
-    posix_spawnattr_init(&attributes);
-    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_START_SUSPENDED);
-    if (posix_spawn(&pid, self, NULL, &attributes, plain, environ) != 0) return 1;
-    kill(pid, SIGKILL);
-    wait_for(pid);
-    return 0;
-}
-
         exit(4);
     }
     wait_for(pid);
@@ -687,9 +731,11 @@ int main(int argc, char **argv) {
     if (strcmp(what, "list") == 0) return do_list();
     if (strcmp(what, "change") == 0) return do_change();
     if (strcmp(what, "copy") == 0) return do_copy();
+    if (strcmp(what, "existed") == 0) return do_existed();
     if (strcmp(what, "every-call") == 0) return do_every_call();
     if (strcmp(what, "load") == 0) return do_load(argv[2]);
     if (strcmp(what, "spawn") == 0) return do_spawn();
+    if (strcmp(what, "never-ran") == 0) return do_never_ran();
     if (strcmp(what, "exec") == 0) return do_exec();
     if (strcmp(what, "fork") == 0) return do_fork();
     if (strcmp(what, "shell") == 0) return do_shell();
@@ -716,4 +762,3 @@ int main(int argc, char **argv) {
     fprintf(stderr, "actor: what is %s?\n", what);
     return 99;
 }
-    if (strcmp(what, "never-ran") == 0) return do_never_ran();

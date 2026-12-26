@@ -31,6 +31,7 @@ typedef struct call {
     unsigned char op;
     unsigned char at;   /* the first argument is a directory */
     unsigned char path; /* index of the path */
+    unsigned char new;  /* fails if there is anything at the path */
     unsigned char lost;
 } call;
 
@@ -88,10 +89,10 @@ static const call calls[] = {
     [SYS_setattrlistat] = PATH_AT(RT_FILE_WRITE),
     [SYS_setxattr] = PATH(RT_FILE_WRITE),
     [SYS_removexattr] = PATH(RT_FILE_WRITE),
-    [SYS_mkfifo] = PATH(RT_FILE_WRITE),
-    [SYS_mknod] = PATH(RT_FILE_WRITE),
-    [SYS_link] = {.kind = CALL_PATH, .op = RT_FILE_WRITE, .path = 1},
-    [SYS_symlink] = {.kind = CALL_PATH, .op = RT_FILE_WRITE, .path = 1},
+    [SYS_mkfifo] = {.kind = CALL_PATH, .op = RT_FILE_WRITE, .new = 1},
+    [SYS_mknod] = {.kind = CALL_PATH, .op = RT_FILE_WRITE, .new = 1},
+    [SYS_link] = {.kind = CALL_PATH, .op = RT_FILE_WRITE, .path = 1, .new = 1},
+    [SYS_symlink] = {.kind = CALL_PATH, .op = RT_FILE_WRITE, .path = 1, .new = 1},
 
     [SYS_syscall] = LOST(LOST_ALL),
     [SYS_fork] = LOST(LOST_ALL),
@@ -136,15 +137,41 @@ static const char *text(long argument) {
     return (const char *)(uintptr_t)argument;
 }
 
-static void report_call(int number, const long *a, long rc) {
+static int directory_of(const call *c, const long *a) {
+    return c->at ? (int)a[0] : AT_FDCWD;
+}
+
+/* The second directory and path of CALL_RENAME. */
+static int second_directory(const call *c, const long *a) {
+    return c->at ? (int)a[2] : AT_FDCWD;
+}
+
+static const char *second_path(const call *c, const long *a) {
+    return text(a[c->at ? 3 : 1]);
+}
+
+static rt_existed before_call(int number, const long *a) {
+    const call *c = &calls[number];
+    if (c->kind == CALL_OPEN) {
+        return rt_before_open(directory_of(c, a), text(a[c->path]), (int)a[c->path + 1]);
+    }
+    if (c->kind == CALL_RENAME) {
+        unsigned flags = number == SYS_renameatx_np ? (unsigned)a[4] : 0;
+        return rt_before_rename(second_directory(c, a), second_path(c, a), flags);
+    }
+    if (c->op != RT_FILE_WRITE) return RT_EXISTED_UNKNOWN;
+    return c->new ? RT_EXISTED_NO : RT_EXISTED_YES;
+}
+
+static void report_call(int number, const long *a, long rc, rt_existed existed) {
     const call *c = &calls[number];
     const char *path = text(a[c->path]);
-    int error = rc == -1 ? errno : 0, dir = c->at ? (int)a[0] : AT_FDCWD;
+    int error = rc == -1 ? errno : 0, dir = directory_of(c, a);
     switch ((call_kind)c->kind) {
-    case CALL_PATH: rt_report_file((rt_file_op)c->op, dir, path, error); break;
-    case CALL_OPEN: rt_report_open((int)rc, dir, path, (int)a[c->path + 1]); break;
+    case CALL_PATH: rt_report_file((rt_file_op)c->op, dir, path, error, existed); break;
+    case CALL_OPEN: rt_report_open((int)rc, dir, path, (int)a[c->path + 1], existed); break;
     case CALL_RENAME:
-        rt_report_rename(dir, path, c->at ? (int)a[2] : AT_FDCWD, text(a[c->at ? 3 : 1]), error);
+        rt_report_rename(dir, path, second_directory(c, a), second_path(c, a), error, existed);
         break;
     case CALL_LIST:
         if (!error) rt_report_listing((int)a[0]);
@@ -176,10 +203,11 @@ static long hook_syscall(int number, ...) {
         rt_report_lost(calls[number].lost);
         errno = saved;
     }
+    rt_existed existed = interesting ? before_call(number, a) : RT_EXISTED_UNKNOWN;
     long rc = real_syscall(number, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
     if (interesting) {
         int saved = errno;
-        report_call(number, a, rc);
+        report_call(number, a, rc, existed);
         errno = saved;
     }
     return rc;

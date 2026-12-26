@@ -48,11 +48,17 @@ void rt_report_lost(unsigned lost);
 /* The program found out something about a path. `error` is 0 or errno. In files.c. */
 void rt_report_probe(const char *path, int error);
 
-/* What a direct system call did, for syscalls.c. In files.c. */
-void rt_report_file(rt_file_op op, int fd, const char *path, int error);
-void rt_report_open(int fd, int dir, const char *path, int flags);
+/*
+ * What a direct system call did, for syscalls.c. In files.c. The first two find out before
+ * the call whether it is going to replace something.
+ */
+rt_existed rt_before_open(int dir, const char *path, int flags);
+rt_existed rt_before_rename(int to_dir, const char *to, unsigned flags);
+void rt_report_file(rt_file_op op, int fd, const char *path, int error, rt_existed existed);
+void rt_report_open(int fd, int dir, const char *path, int flags, rt_existed existed);
 void rt_report_listing(int fd);
-void rt_report_rename(int from_dir, const char *from, int to_dir, const char *to, int error);
+void rt_report_rename(int from_dir, const char *from, int to_dir, const char *to, int error,
+                      rt_existed existed);
 
 /* The same in processes.c: the hooks themselves, and the end of a child. */
 int rt_hook_execve(const char *path, char *const *argv, char *const *envp);
