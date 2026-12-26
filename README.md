@@ -4,7 +4,8 @@ Runtell runs a command and tells you what it did: which files it read, changed o
 for in vain, whom it talked to, which environment variables it asked for, and which programs
 it started.
 
-> **Early development.** Still to come: comparing two records to find out why something works
+> **Early development.** The network and the variables are shown on macOS so far; Linux and
+> Windows are next. After that comes comparing two records, to find out why something works
 > on one machine and fails on another.
 
 ```sh
