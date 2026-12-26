@@ -78,26 +78,28 @@ static rt_status find_library(run *r, const rt_run_options *options, rt_error *e
     return RT_OK;
 }
 
-/* Is there a file of that name at all, if not one that can be started? */
-static bool exists_somewhere(const char *name) {
+/* Is there a file of that name at all, if not one that can be started? Returns why, or 0. */
+static int why_not_runnable(const char *name) {
     const char *path = getenv("PATH");
     struct stat st;
-    if (strchr(name, '/')) return stat(name, &st) == 0;
+    if (strchr(name, '/')) return stat(name, &st) ? 0 : S_ISDIR(st.st_mode) ? EISDIR : EACCES;
     if (!path) path = _PATH_DEFPATH;
     for (;; path++) {
         char file[RT_PATH_SIZE];
         int n = (int)strcspn(path, ":");
         snprintf(file, sizeof file, "%.*s/%s", n ? n : 1, n ? path : ".", name);
-        if (stat(file, &st) == 0 && S_ISREG(st.st_mode)) return true;
+        if (stat(file, &st) == 0 && S_ISREG(st.st_mode)) return EACCES;
         path += n;
-        if (!*path) return false;
+        if (!*path) return 0;
     }
 }
 
 static rt_status find_command(run *r, const char *name, rt_error *err) {
     if (rt_find_program(NULL, getenv("PATH"), name, r->program)) return RT_OK;
-    if (*name && exists_somewhere(name)) {
-        return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0, "%s: cannot be started", name);
+    int reason = *name ? why_not_runnable(name) : 0;
+    if (reason) {
+        return rt_fail(err, RT_ERR_NOT_RUNNABLE, 0, "%s: cannot be started: %s", name,
+                       strerror(reason));
     }
     return rt_fail(err, RT_ERR_NOT_FOUND, 0, "%s: command not found", name);
 }

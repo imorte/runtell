@@ -56,8 +56,9 @@ expect(127 "^$" "." -- no-such-program-anywhere)
 expect(127 "^$" "." -- ${ROOT}/work/no-such-program)
 file(WRITE ${ROOT}/plain.txt "not a program\n")
 file(CHMOD ${ROOT}/plain.txt FILE_PERMISSIONS OWNER_READ OWNER_WRITE)
-expect(126 "^$" "." -- ${ROOT}/plain.txt)
-expect(126 "^$" "." -- ${ROOT}/work)
+# Not only that it cannot be started, but why.
+expect(126 "^$" "[Pp]ermission denied|not a program" -- ${ROOT}/plain.txt)
+expect(126 "^$" "[Pp]ermission denied|[Ii]s a directory" -- ${ROOT}/work)
 
 expect(125 "^$" "." --)
 expect(125 "^$" "." -o)
