@@ -239,18 +239,33 @@ static void test_deep(void) {
     }
 }
 
+/* Makes one system call fail, for all requests or, if it is not 0, for one. */
+static void forbid(unsigned call, unsigned request, unsigned error) {
+    struct sock_filter code[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, call, 0, 4),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, request, 1, 0),
+        BPF_JUMP(BPF_JMP | BPF_JA, 0, 0, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | error),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    if (request) code[4].k = 1; /* another request: allowed */
+    struct sock_fprog program = {sizeof code / sizeof *code, code};
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, 2, &program)) _exit(124);
+}
+
+/* As before Linux 5.6. */
+static void forbid_openat2(void) {
+    forbid(SYS_openat2, 0, ENOSYS);
+}
+
 /* A path in there is only reported if it is the same file for us. */
-static void test_own_root(void) {
-    run(NULL, COMMAND(actor, "own-root", scene));
+static void check_own_root(void (*prepare)(void), const char *wanted) {
+    run(prepare, COMMAND(actor, "own-root", scene));
     show();
     if (record.code == 77) skip("not allowed to mount");
-    expect("1 start actor by 0: actor own-root @\n"
-           "1 mkdir ok @/root\n"
-           "1 mkdir ok @/same\n"
-           "1 gap dropped files actor\n"
-           "1 write ok @/same/file new\n"
-           "1 write ok @/same/again new\n"
-           "1 exit 0\n");
+    expect(wanted);
     for (size_t i = 0; i < record.count; i++) {
         const rt_event *e = &record.events[i];
         if (e->type != RT_EVENT_FILE) continue;
@@ -261,32 +276,57 @@ static void test_own_root(void) {
     }
 }
 
+static void test_own_root(void) {
+    char scenes[80];
+    strcpy(scenes, scene);
+    check_own_root(NULL, "1 start actor by 0: actor own-root @\n"
+                         "1 mkdir ok @/root\n"
+                         "1 mkdir ok @/same\n"
+                         "1 gap dropped files actor\n"
+                         "1 write ok @/same/file new\n"
+                         "1 write ok @/same/again new\n"
+                         "1 exit 0\n");
+    snprintf(scene, sizeof scene, "%.60s/old", scenes);
+    check(mkdir(scene, 0755) == 0, "mkdir");
+    /* It begins with /proc/self, and that is a link. */
+    check_own_root(forbid_openat2, "1 start actor by 0: actor own-root @\n"
+                                   "1 gap dropped files actor\n"
+                                   "1 mkdir ok @/root\n"
+                                   "1 mkdir ok @/same\n"
+                                   "1 write ok @/same/file new\n"
+                                   "1 write ok @/same/again new\n"
+                                   "1 exit 0\n");
+}
+
 /* However it gets a view of its own, a path in there is not reported as one of ours. */
 static void test_own_view(void) {
     static const char *const ways[] = {"unshare", "setns",      "clone", "mount",
                                        "move_mount", "pivot_root", "chroot"};
+    static const size_t count = sizeof ways / sizeof *ways;
     char scenes[80];
     strcpy(scenes, scene);
-    for (size_t i = 0; i < sizeof ways / sizeof *ways; i++) {
-        snprintf(scene, sizeof scene, "%.60s/%s", scenes, ways[i]);
+    for (size_t k = 0; k < 2 * count; k++) {
+        const size_t i = k % count;
+        const bool old = k >= count;
+        snprintf(scene, sizeof scene, "%.50s/%s%s", scenes, ways[i], old ? "-old" : "");
         char out_dir[256], in_dir[256];
         in_scene(out_dir, sizeof out_dir, "out");
         in_scene(in_dir, sizeof in_dir, "in");
         check(mkdir(scene, 0755) == 0 && mkdir(out_dir, 0755) == 0 && mkdir(in_dir, 0755) == 0,
               "mkdir");
-        run(NULL, COMMAND(actor, "own-view", scene, ways[i]));
+        run(old ? forbid_openat2 : NULL, COMMAND(actor, "own-view", scene, ways[i]));
         show();
         if (record.code == 77) skip("not allowed to mount");
         expect_code(0, 0);
         /* With only another root directory it is the same file, by another path. */
         bool only_root = strcmp(ways[i], "chroot") == 0;
         if (count_lines("write ok @/out/x new\n") != only_root ||
-            count_lines("gap dropped files actor\n") != !only_root) {
+            count_lines("gap dropped files actor\n") != (!only_root || old)) {
             fail("%s:\n%s", ways[i], out);
         }
-        /* From outside only the first one can be followed. */
-        if (only_root && !strstr(out, "write ok @/out/up/there old\n"
-                                      "2 write ok @/out/up/there\n")) {
+        /* From outside only the first one can be followed, and on old systems none. */
+        if (only_root && !old &&
+            !strstr(out, "write ok @/out/up/there old\n2 write ok @/out/up/there\n")) {
             fail("%s:\n%s", ways[i], out);
         }
     }
@@ -906,22 +946,6 @@ static void test_ring(void) {
 static const char untraced_events[] = "1 start actor by 0: actor files @\n"
                                       "1 gap trace files net children actor\n"
                                       "1 exit 0\n";
-
-/* Makes one system call fail, for all requests or, if it is not 0, for one. */
-static void forbid(unsigned call, unsigned request, unsigned error) {
-    struct sock_filter code[] = {
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, call, 0, 4),
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, request, 1, 0),
-        BPF_JUMP(BPF_JMP | BPF_JA, 0, 0, 0),
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | error),
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-    };
-    if (request) code[4].k = 1; /* another request: allowed */
-    struct sock_fprog program = {sizeof code / sizeof *code, code};
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, 2, &program)) _exit(124);
-}
 
 /* As under a container profile that forbids it. */
 static void forbid_ptrace(void) {

@@ -195,13 +195,54 @@ bool rt_remote_attribute(pid_t tid, const char *name, const char *attribute, cha
 #define NO_LINKS 0x04 /* RESOLVE_NO_SYMLINKS */
 #define IN_ROOT 0x10  /* RESOLVE_IN_ROOT */
 
-/* What is at the end of the path, not following a last link. Opens it without effect. */
-static bool identify(int dir, const char *path, uint64_t resolve, struct stat *st) {
+/* Never follows a link: fails with ELOOP if it had to. */
+static int step(int at, const char *name, bool follow, uint64_t resolve) {
+    struct stat st;
+    if (resolve == IN_ROOT && strcmp(name, "..") == 0) {
+        errno = EXDEV; /* at the root directory it would lead nowhere */
+        return -1;
+    }
+    int next = openat(at, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (next < 0 || !follow || fstat(next, &st) != 0 || !S_ISLNK(st.st_mode)) return next;
+    close(next);
+    errno = ELOOP;
+    return -1;
+}
+
+/* Like openat2 with `resolve`, but gives up where `step` does. */
+static int walk(int dir, const char *path, int flags, uint64_t resolve) {
+    char name[NAME_MAX + 2]; /* if one is too long, the system says so */
+    int at = fcntl(dir, F_DUPFD_CLOEXEC, 0);
+    path += strspn(path, "/");
+    while (at >= 0 && *path) {
+        size_t n = strcspn(path, "/");
+        snprintf(name, sizeof name, "%.*s", (int)n, path);
+        path += n;
+        path += strspn(path, "/");
+        int next = step(at, name, *path || !(flags & O_NOFOLLOW), resolve);
+        int error = errno;
+        close(at);
+        errno = error;
+        at = next;
+    }
+    return at;
+}
+
+/* Opens it without effect, as a program with another view of the files would find it. */
+static int open_path(int dir, const char *path, int flags, uint64_t resolve) {
     struct {
         uint64_t flags, mode, resolve;
-    } how = {O_PATH | O_NOFOLLOW | O_CLOEXEC, 0, resolve};
-    if (!path[0]) return fstat(dir, st) == 0;
+    } how = {(uint64_t)(O_PATH | O_CLOEXEC | flags), 0, resolve};
     int fd = (int)syscall(SYS_openat2, dir, path, &how, sizeof how);
+    if (fd >= 0 || errno != ENOSYS) return fd;
+    /* Before Linux 5.6. */
+    return resolve ? walk(dir, path, flags, resolve) : openat(dir, path, O_PATH | O_CLOEXEC | flags);
+}
+
+/* What is at the end of the path, not following a last link. */
+static bool identify(int dir, const char *path, uint64_t resolve, struct stat *st) {
+    if (!path[0]) return fstat(dir, st) == 0;
+    int fd = open_path(dir, path, O_NOFOLLOW, resolve);
     if (fd < 0) return false;
     bool ok = fstat(fd, st) == 0;
     close(fd);
@@ -230,6 +271,7 @@ bool rt_remote_same_file(pid_t tid, const char *name, const char *base, const ch
     while (there >= 0 && here >= 0 && rest) {
         struct stat a, b;
         bool found_there = identify(there, rest, resolve, &a);
+        if (!found_there && (errno == ELOOP || errno == EXDEV)) break; /* nobody knows */
         bool found_here = identify(here, rest, resolve, &b);
         if (found_there || found_here) {
             same = found_there && found_here && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
@@ -246,13 +288,10 @@ bool rt_remote_same_file(pid_t tid, const char *name, const char *base, const ch
 }
 
 bool rt_remote_can_load(pid_t tid, const char *path) {
-    struct {
-        uint64_t flags, mode, resolve;
-    } how = {O_PATH | O_CLOEXEC, 0, IN_ROOT};
     struct stat a, b;
     struct statvfs fs;
     int root = open_link(tid, "root");
-    int there = root < 0 ? -1 : (int)syscall(SYS_openat2, root, path, &how, sizeof how);
+    int there = root < 0 ? -1 : open_path(root, path, 0, IN_ROOT);
     bool ok = there >= 0 && stat(path, &a) == 0 && fstat(there, &b) == 0 &&
               a.st_dev == b.st_dev && a.st_ino == b.st_ino && fstatvfs(there, &fs) == 0 &&
               !(fs.f_flag & ST_NOEXEC);
