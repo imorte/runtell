@@ -3,4 +3,6 @@
 {"type":"file","proc":1,"t":5,"op":"chmod","result":"ok","path":"$PROJECT/a"}
 {"type":"gpu","proc":1,"t":6,"device":"/dev/dri/card0"}
 {"type":"file","proc":1,"t":7,"op":"read","result":"ok","path":"$PROJECT/a","bytes":99999999999999999999}
-{"type":"end","events":4,"code":0}
+{"type":"gap","proc":1,"t":8,"reason":"service","lost":["files","gpu"],"what":"/usr/bin/helper"}
+{"type":"gap","proc":1,"t":9,"reason":"service","lost":["gpu"],"what":"/usr/bin/helper"}
+{"type":"end","events":6,"code":0}

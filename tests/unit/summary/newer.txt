@@ -1,9 +1,11 @@
 runtell: true
 exit code 0 after less than 1 ms, 1 process
-2 unknown events skipped (from a newer Runtell)
+3 unknown events skipped (from a newer Runtell)
+Incomplete recording: helper
 Changed
   nothing recorded
 Other files read
   ./a
 Not recorded
+  Other reason: /usr/bin/helper (its files)
   The network and environment variables: not watched

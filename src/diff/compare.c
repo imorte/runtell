@@ -150,6 +150,17 @@ static void show_title(rt_comparison *c) {
     }
 }
 
+/* What a newer Runtell has seen can be a difference. */
+static void show_skipped(rt_comparison *c) {
+    for (int side = 0; side < 2; side++) {
+        const size_t skipped = c->sides[side].record->skipped;
+        if (!skipped) continue;
+        rt_show_count(&c->out, skipped, "unknown event", NULL);
+        rt_text_put(&c->out, side ? " skipped in B" : " skipped in A");
+        rt_text_put(&c->out, " (from a newer Runtell)\n");
+    }
+}
+
 static void show_systems(rt_comparison *c) {
     const rt_header *a = &c->sides[0].record->header, *b = &c->sides[1].record->header;
     if (!c->same_system) {
@@ -294,6 +305,7 @@ static void show(rt_comparison *c) {
     rt_comparison_sections(c, sections);
     rt_comparison_files(c, files);
     show_title(c);
+    show_skipped(c);
     show_systems(c);
     for (int i = 0; i < RT_SECTIONS; i++) {
         show_rows(c, sections[i].title, sections[i].rows, sections[i].lines);

@@ -391,6 +391,7 @@ static const char *const gap_reasons[] = {
     [RT_GAP_TRACE] = "No system call tracing",
     [RT_GAP_DROPPED] = "Events lost",
     [RT_GAP_RUNNING] = "Still running at the end",
+    [RT_GAP_OTHER] = "Other reason",
 };
 
 /* Programs with gaps: in `flags` of a node is what was lost, in `state` how often. */
@@ -561,7 +562,7 @@ static void show_gaps_of(rt_summary *s, rt_gap_reason reason) {
 }
 
 void rt_summary_gaps(rt_summary *s) {
-    for (int i = RT_GAP_PROTECTED; i <= RT_GAP_RUNNING; i++) show_gaps_of(s, (rt_gap_reason)i);
+    for (int i = RT_GAP_PROTECTED; i <= RT_GAP_OTHER; i++) show_gaps_of(s, (rt_gap_reason)i);
     unsigned watched = s->record->header.watched;
     if (!(watched & RT_LOST_NET) || !(watched & RT_LOST_ENV)) {
         rt_text_format(&s->out, "  %s: not watched\n",

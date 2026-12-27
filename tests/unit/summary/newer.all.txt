@@ -1,7 +1,8 @@
 runtell: true
 recorded 2028-01-01T00:00:00Z on linux riscv64 with Runtell 1.4.0
 exit code 0 after less than 1 ms, 1 process
-2 unknown events skipped (from a newer Runtell)
+3 unknown events skipped (from a newer Runtell)
+Incomplete recording: helper
 Changed
   nothing recorded
 Programs started
@@ -9,4 +10,6 @@ Programs started
 Other files read
   ./a
 Not recorded
+  Other reason:
+    /usr/bin/helper: its files
   The network and environment variables: not watched

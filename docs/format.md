@@ -102,6 +102,7 @@ where `Path` and `PATH` are the same, all names are in upper case.
 | `trace` | System call tracing is not available |
 | `dropped` | Events were lost on the way |
 | `running` | The program was still running when the command had ended |
+| `other` | Another reason |
 
 `result`, used by `file` and `net`, is `ok`, `missing`, `denied` or `error`. `net` has more, see
 there.
@@ -163,8 +164,10 @@ contents and network traffic are never recorded.
 ## Compatibility
 
 - Readers ignore fields they do not know.
-- Readers skip events whose `type`, `op`, `proto`, `result`, `reason` or `lost` they do
-  not know, and tell the user how many were skipped.
+- Readers skip events whose `type`, `op`, `proto` or `result` they do not know, and tell the user
+  how many were skipped.
+- A `gap` is never skipped because of its `reason`: one that a reader does not know is `other`. It
+  is skipped only if the reader knows nothing of what it has in `lost`.
 - New fields and new names can therefore appear without changing `format`. The number
   grows only when old readers would misunderstand a record. They must refuse such a
   record.

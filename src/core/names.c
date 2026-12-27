@@ -28,7 +28,8 @@ DEFINE_NAMES(rt_result, "ok", "missing", "denied", "error", "refused", "timeout"
 DEFINE_NAMES(rt_file_op, "read", "write", "list", "probe", "load", "mkdir", "delete", "rename")
 DEFINE_NAMES(rt_net_op, "resolve", "connect", "listen")
 DEFINE_NAMES(rt_net_proto, "tcp", "udp", "unix", "other")
-DEFINE_NAMES(rt_gap_reason, "protected", "static", "arch", "inject", "trace", "dropped", "running")
+DEFINE_NAMES(rt_gap_reason, "protected", "static", "arch", "inject", "trace", "dropped", "running",
+             "other")
 
 bool rt_result_fits(rt_event_type type, rt_result result) {
     return rt_result_name(result) && (type == RT_EVENT_NET || result <= RT_RESULT_ERROR);

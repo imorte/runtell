@@ -238,7 +238,7 @@ check(fixture-ok 0 "" ${here}/ok.expect "${ok}" ${options} --clean linux)
 file(READ ${FIXTURES}/fail.rec text)
 check(fixture-fail 1 "seen, not expected:  test exits 1" ${here}/ok.expect "${text}" ${options} --clean linux)
 file(READ ${FIXTURES}/newer.rec text)
-check(fixture-newer 1 "unknown events:      2" ${here}/ok.expect "${text}" ${options})
+check(fixture-newer 1 "unknown events:      3" ${here}/ok.expect "${text}" ${options})
 execute_process(COMMAND ${CHECK} --clean macos ${FIXTURES}/gaps.rec ${here}/gaps.expect
   RESULT_VARIABLE code OUTPUT_VARIABLE text ERROR_VARIABLE text)
 if(NOT code EQUAL 0)

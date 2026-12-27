@@ -83,7 +83,9 @@ expect(0 "^runtell: npm test\r?\nexit code 0 after 97 ms" "^$" show ${FIXTURES}/
 expect(0 "recorded 2026-12-25T09:00:00Z on linux" "^$" show ${FIXTURES}/ok.rec --all)
 expect(0 "recorded 2026-12-25T09:00:00Z on linux" "^$" show --all ${FIXTURES}/ok.rec)
 expect(0 "recorded 2026-12-25T09:00:00Z on linux" "^$" --all show ${FIXTURES}/ok.rec)
-expect(0 "2 unknown events skipped" "^$" show ${FIXTURES}/newer.rec)
+expect(0 "3 unknown events skipped" "^$" show ${FIXTURES}/newer.rec)
+expect(1 "\n3 unknown events skipped in B \\(from a newer Runtell\\)\n" "^$"
+  diff ${FIXTURES}/ok.rec ${FIXTURES}/newer.rec)
 expect(125 "^$" "show needs a record" show)
 expect(125 "^$" "show takes one record" show a b)
 expect(125 "^$" "unknown option --nonsense" show a --nonsense)

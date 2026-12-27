@@ -7,7 +7,7 @@ Hand-written records for working on the summary and the diff without an observer
 | `ok.rec` | `npm test` that passes |
 | `fail.rec` | The same command on another machine, where it fails |
 | `gaps.rec` | A macOS run where parts could not be seen, plus awkward file names |
-| `newer.rec` | A newer Runtell with the same format number: unknown events and fields |
+| `newer.rec` | A newer Runtell with the same format number: unknown events, fields and reasons |
 
 A good diff of `ok.rec` and `fail.rec` reports:
 

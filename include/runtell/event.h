@@ -76,7 +76,8 @@ typedef enum rt_gap_reason {
     RT_GAP_INJECT,    /* our library should have loaded but did not */
     RT_GAP_TRACE,     /* system call tracing is not available */
     RT_GAP_DROPPED,   /* events were lost on the way */
-    RT_GAP_RUNNING    /* the program was still running when the command had ended */
+    RT_GAP_RUNNING,   /* the program was still running when the command had ended */
+    RT_GAP_OTHER      /* in a record of a newer Runtell: a reason that this one does not know */
 } rt_gap_reason;
 
 /*

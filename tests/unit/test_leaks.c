@@ -135,7 +135,7 @@ static size_t make_events(const char *form, const char *const *argv, const char 
     out[n].u.env.name = form;
     out[n].u.env.is_set = true;
     out[n++].u.env.value = form;
-    for (int reason = RT_GAP_PROTECTED; reason <= RT_GAP_RUNNING; reason++) {
+    for (int reason = RT_GAP_PROTECTED; reason <= RT_GAP_OTHER; reason++) {
         out[n].type = RT_EVENT_GAP;
         out[n].u.gap.reason = (rt_gap_reason)reason;
         out[n].u.gap.lost = RT_LOST_FILES;

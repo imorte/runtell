@@ -64,8 +64,8 @@ show(0 ${FIXTURES}/fail.rec --all "\\.env\\.local")
 show(0 ${FIXTURES}/gaps.rec "/bin/sh|sh")
 show(0 ${FIXTURES}/gaps.rec --all "/bin/sh" "grep" "out\\.js" "bad")
 
-# Unknown events are counted: there are two in this record.
-show(0 ${FIXTURES}/newer.rec "2")
+# Unknown events are counted. A gap counts as one even if its reason is unknown.
+show(0 ${FIXTURES}/newer.rec "3 unknown events" "incomplete recording: helper")
 
 # A record that was cut short is shown, and said to be incomplete.
 file(READ ${FIXTURES}/ok.rec text)

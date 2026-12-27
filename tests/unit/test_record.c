@@ -120,7 +120,11 @@ static void test_contents(const char *dir) {
 
     t = load_fixture(dir, "newer.rec");
     CHECK(rt_record_parse(t.data, t.length, &r, NULL) == RT_OK);
-    CHECK(r.count == 2 && r.skipped == 2 && r.complete);
+    CHECK(r.count == 3 && r.skipped == 3 && r.complete);
+    if (r.count == 3) {
+        CHECK(r.events[2].type == RT_EVENT_GAP && r.events[2].u.gap.reason == RT_GAP_OTHER);
+        CHECK(r.events[2].u.gap.lost == RT_LOST_FILES);
+    }
     rt_record_free(&r);
     free(t.data);
 }
@@ -290,7 +294,7 @@ static void test_names(void) {
     CHECK(strcmp(rt_result_name(RT_RESULT_ERROR), "error") == 0);
     CHECK(strcmp(rt_net_op_name(RT_NET_LISTEN), "listen") == 0);
     CHECK(strcmp(rt_net_proto_name(RT_PROTO_OTHER), "other") == 0);
-    CHECK(strcmp(rt_gap_reason_name(RT_GAP_RUNNING), "running") == 0);
+    CHECK(strcmp(rt_gap_reason_name(RT_GAP_OTHER), "other") == 0);
     CHECK(strcmp(rt_result_name(RT_RESULT_PENDING), "pending") == 0);
     CHECK(rt_result_fits(RT_EVENT_NET, RT_RESULT_REFUSED));
     CHECK(!rt_result_fits(RT_EVENT_FILE, RT_RESULT_REFUSED));

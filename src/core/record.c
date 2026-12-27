@@ -320,9 +320,13 @@ static rt_status read_event(reader *r, const char *type_name) {
         e.u.env.value = string_field(r, "value", false);
         break;
     case RT_EVENT_GAP:
-        KNOWN(r, "reason", rt_gap_reason_from_name, &e.u.gap.reason);
-        if (!parts_field(r, "lost", &e.u.gap.lost)) known = false;
-        else if (!e.u.gap.lost && !r->bad_field) r->bad_field = "lost";
+        /* That something is missing counts more than why, so this is kept if at all possible. */
+        string_field(r, "reason", true);
+        if (!rt_gap_reason_from_name(name_or_empty(r, "reason"), &e.u.gap.reason)) {
+            e.u.gap.reason = RT_GAP_OTHER;
+        }
+        known = parts_field(r, "lost", &e.u.gap.lost) || e.u.gap.lost;
+        if (known && !e.u.gap.lost && !r->bad_field) r->bad_field = "lost";
         e.u.gap.what = string_field(r, "what", false);
         break;
     }
