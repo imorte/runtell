@@ -443,7 +443,25 @@ static void test_private(void) {
     if (count_lines("env TEST_SET") != 1) fail("got:\n%s", out);
 }
 
-/* No program can load the library, and that is said once. */
+/* The next run wants to make its own. */
+static void remove_copy(void) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/runtell-observe.so", session);
+    check(unlink(path) == 0, path);
+}
+
+/* The library itself cannot be loaded, but a copy in the session directory can. */
+static void expect_copy(preparation prepare) {
+    variables = usual;
+    int code = run(prepare, COMMAND(actor, "asks-more", scene));
+    if (code != 0) fail("observe returned %d", code);
+    show();
+    expect_code(0, 0);
+    if (count_lines("env TEST_SET") != 1 || strstr(out, " gap ")) fail("got:\n%s", out);
+    remove_copy();
+}
+
+/* No program can load a copy either, and that is said once. */
 static void expect_unusable(preparation prepare) {
     char path[512];
     size_t gaps = 0;
@@ -465,15 +483,25 @@ static void expect_unusable(preparation prepare) {
     if (gaps != 1) fail("%zu gaps:\n%s", gaps, out);
 }
 
-/* The file is there, but may not be used by any program. */
-static void mount_without_right(void) {
-    const char *where = private_libraries;
-    if (unshare(CLONE_NEWNS) != 0 || mount("none", "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0 ||
-        mount(where, where, NULL, MS_BIND, NULL) != 0 ||
+/* The files in it are there, but may not be used by any program. */
+static void forbid_programs(const char *where) {
+    if (mount(where, where, NULL, MS_BIND, NULL) != 0 ||
         mount("none", where, NULL, MS_REMOUNT | MS_BIND | MS_NOEXEC, NULL) != 0) {
         _exit(124);
     }
+}
+
+static void mount_without_right(void) {
+    if (unshare(CLONE_NEWNS) != 0 || mount("none", "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
+        _exit(124);
+    }
+    forbid_programs(private_libraries);
     use_variables();
+}
+
+static void mount_both_without_right(void) {
+    mount_without_right();
+    forbid_programs(session);
 }
 
 /* In a root directory of its own there may be no such file, or no right to run it. */
@@ -498,23 +526,59 @@ static void test_mounts(void) {
     compare(command);
     show();
     if (count_lines("env TEST_SET") != 0) fail("got:\n%s", out);
-    expect_unusable(mount_without_right);
+    use_actor("env_actor");
+    expect_copy(mount_without_right);
+    expect_unusable(mount_both_without_right);
+}
+
+static void use_libraries_in(const char *name) {
+    char command[1024];
+    in_scene(private_libraries, sizeof private_libraries, name);
+    snprintf(command, sizeof command, "mkdir '%s' && cp '%s/runtell-observe.so' '%s'",
+             private_libraries, RUNTELL_LIBRARIES, private_libraries);
+    check(system(command) == 0, command);
+    libraries = private_libraries;
 }
 
 /* The path means something else to the loader. */
 static void test_odd_directory(void) {
     static const char *const names[] = {"two words", "tab\t", "a:b", "$a", NULL};
-    char command[1024];
+    char usual_session[sizeof session];
+    strcpy(usual_session, session);
+    use_actor("env_actor");
     for (size_t i = 0; names[i]; i++) {
-        in_scene(private_libraries, sizeof private_libraries, names[i]);
-        snprintf(command, sizeof command, "mkdir '%s' && cp %s/runtell-observe.so '%s'",
-                 private_libraries, RUNTELL_LIBRARIES, private_libraries);
-        check(system(command) == 0, command);
-        libraries = private_libraries;
+        use_libraries_in(names[i]);
+        strcpy(session, usual_session);
+        expect_copy(use_variables);
+        check((size_t)snprintf(session, sizeof session, "%s/%s", work, names[i]) < sizeof session &&
+              mkdir(session, 0700) == 0, session);
         variables = usual;
         compare("env");
+        remove_copy();
         expect_unusable(use_variables);
     }
+}
+
+/*
+ * The loader waits for the first library, a pipe, while the command ends. The copy of ours has to
+ * be there until the loader comes to it.
+ */
+static void test_late_loader(void) {
+    char said[256], line[1024];
+    use_libraries_in("two words");
+    variables = usual;
+    in_scene(said, sizeof said, "said");
+    snprintf(line, sizeof line, "cd %s && mkfifo pipe && { (LD_PRELOAD=$PWD/pipe sleep 0 2>said; "
+             ": >done) & (sleep 0.6; echo >pipe) & } >/dev/null", scene);
+    check(run(use_variables, COMMAND("/bin/sh", "-c", line)) == 0, "observe");
+    remove_copy();
+    await("done");
+    FILE *f = fopen(said, "r");
+    check(f != NULL, said);
+    while (fgets(line, sizeof line, f)) {
+        if (strstr(line, "runtell-observe")) fail("the loader said: %s", line);
+    }
+    fclose(f);
 }
 
 static const test tests[] = {
@@ -538,6 +602,7 @@ static const test tests[] = {
     {"private", test_private},
     {"mounts", test_mounts},
     {"odd-directory", test_odd_directory},
+    {"late-loader", test_late_loader},
     {NULL, NULL},
 };
 

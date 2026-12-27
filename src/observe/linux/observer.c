@@ -26,7 +26,7 @@ typedef struct run {
     pid_t tracer;  /* 0: none */
     pid_t command; /* 0: it has ended */
     int events;    /* from the tracer, -1: closed */
-    const char *library_dir;
+    const rt_run_options *options;
     rt_stream stream;
     rt_start start;
     int status; /* of the command */
@@ -103,7 +103,7 @@ static bool start_tracer(run *r) {
     if (pipe2(events, O_CLOEXEC) == 0 &&
         socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, link) == 0) {
         r->tracer = fork();
-        if (r->tracer == 0) rt_tracer_run(r->shared, events[1], link[1], r->library_dir);
+        if (r->tracer == 0) rt_tracer_run(r->shared, events[1], link[1], r->options);
     }
     if (r->tracer <= 0) {
         r->tracer = 0;
@@ -218,7 +218,7 @@ static void clean_up(run *r, rt_command *command) {
 
 static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run_result *result,
                              rt_error *err) {
-    run r = {.sink = sink, .events = -1, .library_dir = options->library_dir};
+    run r = {.sink = sink, .events = -1, .options = options};
     rt_command command;
     int error = 0;
     r.start.link = -1;

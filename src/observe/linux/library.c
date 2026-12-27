@@ -3,6 +3,7 @@
 
 #include <elf.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,16 +73,46 @@ rt_status rt_library_check(const char *directory, rt_error *err) {
     return rt_fail(err, RT_ERR_IO, 0, "cannot use %s" NAME ": %s", directory, strerror(errno));
 }
 
-void rt_library_find(rt_library *l, const char *directory) {
+/* Sets the path. */
+static bool find_in(rt_library *l, const char *directory) {
     char name[PATH_MAX];
-    struct statvfs fs;
     int n = snprintf(name, sizeof name, "%s" NAME, directory);
-    bool found = n > 0 && (size_t)n < sizeof name && realpath(name, l->path);
-    if (!found || !is_plain(l->path) || access(l->path, R_OK) != 0 ||
-        statvfs(l->path, &fs) != 0 || fs.f_flag & ST_NOEXEC) {
-        l->unusable = strdup(found ? l->path : name);
-        l->path[0] = '\0';
-        return;
+    return n > 0 && (size_t)n < sizeof name && realpath(name, l->path);
+}
+
+static bool can_be_loaded(const char *path) {
+    struct statvfs fs;
+    return is_plain(path) && access(path, R_OK) == 0 && statvfs(path, &fs) == 0 &&
+           !(fs.f_flag & ST_NOEXEC);
+}
+
+static bool copy(const char *from, const char *directory) {
+    char name[PATH_MAX], piece[16384];
+    int n = snprintf(name, sizeof name, "%s" NAME, directory);
+    if (n < 0 || (size_t)n >= sizeof name) return false;
+    int in = open(from, O_RDONLY | O_CLOEXEC);
+    int out = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    ssize_t size = -1;
+    while (in >= 0 && out >= 0 && (size = read(in, piece, sizeof piece)) > 0) {
+        if (write(out, piece, (size_t)size) != size) break;
+    }
+    if (in >= 0) close(in);
+    if (out >= 0) close(out);
+    return size == 0;
+}
+
+void rt_library_find(rt_library *l, const char *directory, const char *session_dir) {
+    char original[PATH_MAX];
+    bool found = find_in(l, directory);
+    if (!found || !can_be_loaded(l->path)) {
+        snprintf(original, sizeof original, "%s", found ? l->path : directory);
+        l->copied = found && copy(original, session_dir) && find_in(l, session_dir) &&
+                    can_be_loaded(l->path);
+        if (!l->copied) {
+            l->unusable = strdup(original);
+            l->path[0] = '\0';
+            return;
+        }
     }
     l->for_everyone = is_for_everyone(l->path);
     l->rights = read_rights(getpid());

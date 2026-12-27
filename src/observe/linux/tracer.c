@@ -26,6 +26,9 @@
 
 #define TICK_US 100000
 
+/* Programs that are about to load a copy of our library get that much longer, see tick. */
+#define LOADING_US 1000000
+
 #define OPTIONS                                                                                 \
     (PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK | PTRACE_O_TRACECLONE |  \
      PTRACE_O_TRACEEXEC | PTRACE_O_TRACESECCOMP | PTRACE_O_TRACEEXIT)
@@ -151,11 +154,22 @@ static void finish(session *s) {
     set_timer(s, false);
 }
 
+/* A copy of our library is deleted after the run. The loader would complain about that. */
+static bool is_copy_awaited(const rt_tracer *t) {
+    for (size_t i = 0; t->library.copied && i < RT_BUCKETS; i++) {
+        for (const rt_process *p = t->tasks.processes[i]; p; p = p->next) {
+            if (p->loading == RT_ADDED) return true;
+        }
+    }
+    return false;
+}
+
 static void tick(session *s) {
     rt_queue *q = &s->t.queue;
     uint64_t now = rt_shared_now(s->t.shared);
     if (s->quiet) return;
-    if (s->end_us && now >= s->end_us) {
+    if (s->end_us && now >= s->end_us &&
+        (now >= s->end_us + LOADING_US || !is_copy_awaited(&s->t))) {
         finish(s);
         return;
     }
@@ -522,7 +536,8 @@ static bool close_all_except(int *a, int *b) {
     return true;
 }
 
-noreturn void rt_tracer_run(rt_shared *shared, int events, int command, const char *library_dir) {
+noreturn void rt_tracer_run(rt_shared *shared, int events, int command,
+                            const rt_run_options *options) {
     session *s = calloc(1, sizeof *s);
     struct sigaction action = {.sa_handler = ring};
     sigset_t all;
@@ -535,7 +550,8 @@ noreturn void rt_tracer_run(rt_shared *shared, int events, int command, const ch
     sigaction(SIGALRM, &action, NULL); /* without SA_RESTART: it interrupts waitpid */
     prctl(PR_SET_NAME, "runtell-tracer");
     if (!s || !close_all_except(&events, &command)) _exit(1);
-    if (library_dir) rt_library_find(&s->t.library, library_dir); /* may be relative */
+    /* Both can be relative. */
+    rt_library_find(&s->t.library, options->library_dir, options->session_dir);
     if (chdir("/") != 0) _exit(1);
     fcntl(events, F_SETFL, O_NONBLOCK);
     s->t.shared = shared;

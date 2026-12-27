@@ -12,6 +12,8 @@
 #include "sockets.h"
 #include "tasks.h"
 
+#include "runtell/observer.h"
+
 #include <stdatomic.h>
 #include <stdnoreturn.h>
 
@@ -41,9 +43,10 @@ typedef struct rt_tracer {
 /*
  * Runs in the new process and never returns. Events go to the pipe `events`. The
  * command sends its process id over the socket `command` and waits for one byte: 1 if
- * it is traced. `library_dir` as in rt_run_options.
+ * it is traced.
  */
-noreturn void rt_tracer_run(rt_shared *shared, int events, int command, const char *library_dir);
+noreturn void rt_tracer_run(rt_shared *shared, int events, int command,
+                            const rt_run_options *options);
 
 /* ---- What the observed programs do, in follow.c ---- */
 

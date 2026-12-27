@@ -149,7 +149,8 @@ foreach(name tcp ipv6 pending unasked thread-asks thread-leaves other-network ow
 endforeach()
 
 foreach(name asks threads many-names own-getenv forks levels levels-static scripts secret
-        clean same early filters vforks restricted sanitizer musl private mounts odd-directory)
+        clean same early filters vforks restricted sanitizer musl private mounts odd-directory
+        late-loader)
   add_test(NAME linux-env-${name} COMMAND test_env ${tested_observe} ${actors} ${name})
   set_tests_properties(linux-env-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()
