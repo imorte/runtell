@@ -22,7 +22,7 @@ static rt_process *new_process(rt_programs *p) {
     }
     rt_process *process = &p->list[p->count++];
     memset(process, 0, sizeof *process);
-    process->parent = RT_NO_PROCESS;
+    process->parent = process->starter = RT_NO_PROCESS;
     return process;
 }
 
@@ -34,6 +34,7 @@ static rt_process *process_of(rt_programs *p, uint64_t number) {
 
 static void set_parent(rt_programs *p, rt_process *process, size_t parent) {
     p->list[parent].has_children = true;
+    process->starter = parent;
     if (p->list[parent].depth == MAX_DEPTH) parent = p->list[parent].parent;
     process->parent = parent;
     process->depth = p->list[parent].depth + 1;
@@ -125,6 +126,9 @@ rt_status rt_programs_collect(rt_programs *p, const rt_record *record, rt_error 
         rt_process *process = &p->list[i];
         if (process->parent != RT_NO_PROCESS && !p->list[process->parent].first) {
             process->parent = RT_NO_PROCESS;
+        }
+        if (process->starter != RT_NO_PROCESS && !p->list[process->starter].first) {
+            process->starter = RT_NO_PROCESS;
         }
         process->depth = 0;
         if (process->parent != RT_NO_PROCESS) process->depth = p->list[process->parent].depth + 1;

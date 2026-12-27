@@ -153,6 +153,7 @@ Unix file names can contain any bytes. A byte that is not valid UTF-8 is written
 `\udc80` to `\udcff`, where the last two digits are the byte. Python reads this with
 the `surrogateescape` error handler. Control characters and those that are invisible or
 change the direction of the text are written as `\u` escapes, so a record is safe to look at.
+Only the characters that join others, as in emoji and some scripts, are left as they are.
 
 ## Secrets
 

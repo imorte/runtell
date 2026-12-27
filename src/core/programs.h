@@ -25,6 +25,7 @@ typedef struct rt_program {
 typedef struct rt_process {
     size_t parent; /* index, or RT_NO_PROCESS */
     size_t depth;  /* how many parents it has, but no more than a small limit */
+    size_t starter; /* the parent without that limit */
     rt_program *first; /* NULL if the start was not seen */
     rt_program *last;
     const rt_event *exit; /* NULL if it was not seen */

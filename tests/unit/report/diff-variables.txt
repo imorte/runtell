@@ -9,6 +9,6 @@
 {"section":"Environment variables","name":"NODE_ENV","a":"not set","b":"\"production\"","program":0,"at":[400,400]},
 {"section":"Environment variables","name":"NODE_OPTIONS","a":"set","b":"not set","program":0,"at":[500,500]},
 {"section":"Environment variables","name":"LC_ALL","a":"not set","b":"set","program":0,"at":[700,700]},
-{"section":"Environment variables","name":"UNASKED_ONE","a":"set","b":"not set","program":0,"at":[null,null]}],"left":"","gaps":[[],[]],"programs":[
+{"section":"Environment variables","name":"UNASKED_ONE","a":"set","b":"not set","program":0,"at":[null,null]}],"same_exit":false,"left":"","gaps":[[],[]],"programs":[
 {"up":-1,"args":"app.js","name":"node","runs":[{"start":100,"end":1100,"result":"exit code 0","bad":false,"command":"node app.js","path":"/usr/bin/node","via":[]},{"start":100,"end":1100,"result":"exit code 1","bad":true,"command":"node app.js","path":"/usr/bin/node","via":[]}],"files":[],"net":[],"vars":[[0,1,1,200,2,200],[3,1,4,300,2,300],[5,1,2,400,6,400],[7,1,1,500,2,500],[8,1,2,700,1,700],[9,1,10,800,11,800],[12,1,1,900,1,900],[13,1,1,1000,2,1000],[14,0,1,600,1,600]]}]
 ,"names":["DATABASE_URL","set","not set","CI","\"true\"","NODE_ENV","\"production\"","NODE_OPTIONS","LC_ALL","LANG","\"C\"","\"ru_RU.UTF-8\"","API_KEY","LATE_KEY","HOME"]}

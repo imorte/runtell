@@ -42,8 +42,10 @@ function duration(us) {
 
 const number = n => n.toLocaleString('en');
 const count = (n, one, many) => number(n) + ' ' + (n === 1 ? one : many || one + 's');
-const cut = (text, most) =>
-    text.length > most ? text.slice(0, most - 1).trimEnd() + '\u2026' : text;
+/* Not in the middle of a character that takes two places. */
+const splitAt = (text, at) => /[\uD800-\uDBFF]/.test(text.charAt(at - 1)) ? at - 1 : at;
+const cut = (text, most) => text.length <= most ? text
+    : text.slice(0, splitAt(text, most - 1)).trimEnd() + '\u2026';
 const code = text => el('span', {class: 'code'}, text);
 const key = i => el('b', {class: 'key ' + sides[i]}, letters[i]);
 const strip = path => path.replace(/^\.\/(?=.)/, '');
@@ -63,7 +65,9 @@ function shortPath(path, most) {
 
 /* The runs go by the names of their records, if those can stand in a sentence. */
 const bare = runs.map(r => r.name.replace(/\.rec$/, ''));
-const canSay = bare[0] !== bare[1] && bare.every(n => /^\w[\w .-]{0,19}$/.test(n));
+/* A record that is called b could be A. */
+const canSay = bare[0] !== bare[1] &&
+    bare.every(n => /^\w[\w .-]{0,19}$/.test(n) && !/^[ab]$/i.test(n));
 const called = canSay ? bare : letters;
 const named = text => text.replace(/\bin ([AB])\b/g, (_, l) => 'in ' + called[letters.indexOf(l)]);
 
@@ -84,7 +88,7 @@ const term = word =>
     TERMS.get(word) || word.replace(/^exit code /, 'exit ').replace(/^killed by /, '');
 
 /* Other values are paths, arguments and the like. */
-const value = text => /["/\\=]|^-/.test(text) ? code(text) : text;
+const value = text => /["/\\=]|^-/.test(text) ? code(text) : el('span', {class: 'word'}, text);
 
 const PROCESSES = 'Processes';
 const SECTIONS = new Map([
@@ -100,7 +104,41 @@ const sectionOf = f => SECTIONS.get(f.section) || f.section;
 /* ---- Programs ---- */
 
 const SHELLS = /^(sh|bash|dash|zsh|cmd(\.exe)?)$/;
+const INTERPRETERS = /^((ba|da|z|k|c|tc)?sh|node(js)?|bun|deno|(python|ruby|perl|php|lua)[\d.]*)$/;
 const end = Math.max(1, data.end);
+
+/* No system has a signal with another name. A record can, and it must not become a link. */
+for (const run of [...runs, ...programs.flatMap(p => p.runs)]) {
+    if (run && /^killed by (?!SIG[A-Z0-9+-]+$)/.test(run.result || '')) {
+        run.result = 'killed by unknown signal';
+    }
+}
+
+/* The run that failed, or -1 if it was none or both. */
+const failed = runs.map(r => Boolean(r.result) && r.bad);
+const worse = failed[0] === Boolean(failed[1]) ? -1 : failed[0] ? 0 : 1;
+/* Sentences are about one run, and mention the other one. */
+const here = two ? (worse < 0 ? 1 : worse) : 0, other = 1 - here;
+
+/* What follows the program in its command, or the script if it goes by the name of that. */
+function argumentsIn(command, name) {
+    const word = /^("[^"]*"|\S+)\s*/;
+    let rest = command;
+    for (let i = 0; i < 32 && rest; i++) {
+        const [all, first] = word.exec(rest) || [rest, rest];
+        rest = rest.slice(all.length);
+        if (baseOf(first.replace(/^"|"$/g, '')) === name) return rest;
+    }
+    return command.replace(word, '');
+}
+
+function titleOf([name, args], command) {
+    /* It was cut, but the end tells more than the middle. */
+    if (args.endsWith('...')) args = argumentsIn(command, name);
+    /* People call it `npm test`, not `node /usr/bin/npm test`. */
+    const script = INTERPRETERS.test(name) && /^\/\S*\/bin\/([\w.-]+)(?: (.*))?$/.exec(args);
+    return script ? [script[1], script[2] || ''] : [name, args];
+}
 
 programs.forEach((p, i) => {
     p.i = i;
@@ -108,22 +146,28 @@ programs.forEach((p, i) => {
     p.marks = []; /* differences that this program has to do with */
     p.parent = p.up < 0 ? null : programs[p.up];
     if (p.parent) p.parent.kids.push(p);
-    p.command = (p.runs.find(Boolean) || {}).command || p.name;
     p.only = two && !(p.runs[0] && p.runs[1]) ? (p.runs[0] ? 0 : 1) : -1;
-    /* It was cut, but the end tells more than the middle. */
-    if (p.args.endsWith('...')) p.args = p.command.replace(/^("[^"]*"|\S+)\s*/, '');
-    /* People call it `npm test`, not `node /usr/bin/npm test`. */
-    const script = /^\/\S*\/bin\/([\w.-]+)(?: (.*))?$/.exec(p.args);
-    if (script) {
-        p.name = script[1];
-        p.args = script[2] || '';
-    }
+    /* In the run that failed, if it was there. */
+    const run = p.runs[worse] || p.runs.find(Boolean) || {};
+    p.command = run.command || p.name;
+    p.titles = runs.map((_, k) => titleOf(k && p.title_b || [p.name, p.args],
+                                          (p.runs[k] || run).command || p.name));
+    [p.name, p.args] = p.titles[p.runs[worse] ? worse : 0];
 });
 
-/* Programs of the same shape have the same name, and have started programs of the same shapes. */
+/* A shell stays in the tree when it has replaced itself with another program. */
+const successorOf = (p, i) => p.kids.find(k => k.runs[i] && k.runs[i].exec);
+const hasFailed = (p, i) => Boolean(p.runs[i] && p.runs[i].bad && !successorOf(p, i));
+
+/*
+ * Programs of the same shape have the same name, ended the same way, and have started programs
+ * of the same shapes.
+ */
 const shapes = new Map();
 for (const p of [...programs].reverse()) {
-    const own = [p.name, p.only, ...[...new Set(p.kids.map(k => k.shape))].sort()].join('\n');
+    const ends = runs.map((_, i) => hasFailed(p, i) ? p.runs[i].result : '');
+    const own = [p.name, p.only, Boolean(p.missing), ...ends,
+                 ...[...new Set(p.kids.map(k => k.shape))].sort()].join('\n');
     if (!shapes.has(own)) shapes.set(own, shapes.size);
     p.shape = shapes.get(own);
     p.size = p.kids.reduce((n, k) => n + k.size, 1); /* with all below it */
@@ -157,7 +201,10 @@ for (const list of sameName.values()) {
         p.own = own.sort(shorter)[0];
     });
 }
-const title = p => p.name + (p.own ? ' \u2026 ' + p.own : p.args ? ' ' + p.args : '');
+const title = (p, i) => {
+    const [name, args] = i === undefined ? [p.name, p.args] : p.titles[i];
+    return name + (p.own ? ' \u2026 ' + p.own : args ? ' ' + args : '');
+};
 
 /* What it has started in one run. The other one can have a shell in between that this one lacks. */
 function startedBy(p, i) {
@@ -179,6 +226,8 @@ function parts(p, i) {
     p.parts = p.parts || [];
     if (p.parts[i]) return p.parts[i];
     const {start, end: stop} = p.runs[i], list = [];
+    /* When those ran that are not in the page is not known. */
+    if (p.omitted) return p.parts[i] = [[start, stop, false]];
     const inside = startedBy(p, i).map(k => k.runs[i]).sort((x, y) => x.start - y.start);
     let at = start;
     for (const k of inside) {
@@ -204,12 +253,6 @@ if (!two) {
 
 /* ---- What failed, and what was different before ---- */
 
-/* The run that failed, or -1 if it was none or both. */
-const failed = runs.map(r => Boolean(r.result) && r.bad);
-const worse = failed[0] === Boolean(failed[1]) ? -1 : failed[0] ? 0 : 1;
-/* Sentences are about one run, and mention the other one. */
-const here = two ? (worse < 0 ? 1 : worse) : 0, other = 1 - here;
-
 /* The program that failed. Those above it have only passed that on. */
 const culprit = (() => {
     if (worse < 0 || !programs.length) return null;
@@ -222,21 +265,46 @@ const culprit = (() => {
         p = last;
     }
 })();
-const isAbove = p => {
-    for (let k = culprit && culprit.parent; k; k = k.parent) if (k === p) return true;
-    return false;
-};
+const isAbove = new Set();
+for (let k = culprit && culprit.parent; k; k = k.parent) isAbove.add(k);
 
-/* When it was in one run. If only the other one did it, about when it would have been. */
-function timeIn(i, {p, at}) {
-    if (isThere(at[i])) return at[i];
-    if (!isThere(at[1 - i])) return null;
-    const both = p.runs[0] && p.runs[1];
-    return both ? at[1 - i] - p.runs[1 - i].start + p.runs[i].start : at[1 - i];
+/* What a program did in both runs, [time in A, time in B], by the time in one of them. */
+function sharedBy(p, i) {
+    p.shared = p.shared || [];
+    if (!p.shared[i]) {
+        const list = lists(p).flat().filter(e => e[2] >= 0 && e[4] >= 0).map(e => [e[3], e[5]]);
+        for (const k of p.kids) if (k.runs[0] && k.runs[1]) list.push(k.runs.map(r => r.start));
+        p.shared[i] = list.sort((x, y) => x[i] - y[i] || x[1 - i] - y[1 - i]);
+    }
+    return p.shared[i];
+}
+
+/*
+ * When it was in one run: `time`, and whether that `isKnown`. If only the other run did it, it goes
+ * behind the last thing before it that both did. `isTail` if they had nothing in common after it.
+ */
+function momentIn(i, {f, p, at}) {
+    if (isThere(at[i])) return {time: at[i], isKnown: true};
+    const mine = p.runs[i], theirs = p.runs[1 - i];
+    if (!isThere(at[1 - i])) {
+        /* A variable that nobody has asked for was there from the start. */
+        return mine && f && kindOf(f) === 2 ? {time: mine.start - .5} : null;
+    }
+    if (!mine || !theirs) return {time: at[1 - i]};
+    const shared = sharedBy(p, 1 - i);
+    let from = 0, to = shared.length;
+    while (from < to) {
+        const middle = (from + to) >> 1;
+        if (shared[middle][1 - i] <= at[1 - i]) from = middle + 1; else to = middle;
+    }
+    return {time: (from ? shared[from - 1][i] : mine.start) + .5, isTail: from === shared.length};
 }
 
 const ranOnce = f => /^ran only/.test(f.what || '');
 const isExit = f => f.section === PROCESSES && /^(exit code|killed by)/.test(f.a || f.b || '');
+/* Arguments are no words of ours, even if they look like them. */
+const isArgument = f => f.section === PROCESSES && !f.what && !isExit(f);
+const say = (f, word) => f && isArgument(f) ? word : term(word);
 
 /* Some sentences fit into the table as a word and what each of the runs had. */
 function simplify(f) {
@@ -291,10 +359,15 @@ for (const p of two ? programs : []) {
  * First what was different in the culprit before it failed, in the order in which it came. If
  * there is nothing, then in those above it.
  */
-const before = list => list.flatMap(p => p.marks).map(m => [timeIn(worse, m), m])
-    .filter(([time]) => time !== null && time <= culprit.runs[worse].end)
-    .sort((x, y) => x[0] - y[0]).map(([, m]) => m);
-const above = programs.filter(isAbove);
+function before(list) {
+    const found_ = list.flatMap(p => p.marks).map(m => ({m, ...momentIn(worse, m)}))
+        .filter(x => isThere(x.time) && x.time <= culprit.runs[worse].end)
+        .sort((x, y) => x.time - y.time);
+    /* What the other run did last can also be what this one did not get to. */
+    const sure = found_.filter(x => !x.isTail);
+    return (sure.length ? sure : found_).map(x => x.m);
+}
+const above = programs.filter(p => isAbove.has(p));
 const nearest = !culprit ? [] : [[culprit], above].map(before).find(list => list.length) || [];
 const near = [...new Set(nearest.map(m => m.f))];
 for (const m of [...nearest].reverse()) m.f.place = m;
@@ -309,7 +382,8 @@ for (const p of [...programs].reverse()) {
 }
 
 /* Red is only for what did not work in the run that failed. */
-const isWrong = (words, i) => worse === i && isBad(words[i]) && !isBad(words[1 - i]);
+const isWrong = (words, i, f) =>
+    worse === i && !(f && isArgument(f)) && isBad(words[i]) && !isBad(words[1 - i]);
 const placeAt = f => f.place || {f};
 
 /* ---- Many of the same ---- */
@@ -384,7 +458,7 @@ const state = {
     all: false,          /* all differences */
     chosen: null,        /* the difference that was gone to */
     open: new Set(culprit ? [culprit.i] : []),
-    folded: new Set(programs.filter(p => p.only >= 0 && p.kids.length && !p.hot).map(p => p.i)),
+    folded: new Set(programs.filter(p => p.missing && p.kids.length && !p.hot).map(p => p.i)),
     apart: new Set(),    /* groups */
     rows: MOST_ROWS, steps: MOST_STEPS,
 };
@@ -447,20 +521,24 @@ function brief(f) {
     const name = code(cut(strip(f.name), 70)), words = wordsAt(placeAt(f));
     const mine = words[here], theirs = words[other], where = called[mine ? here : other];
     if (/^content differs/.test(f.what || '')) return [name, ' content differs'];
-    if (f.what) return [name, ' ', named(f.what)];
-    if (mine === theirs) return [name, ' differs (masked)'];
-    if (!mine || !theirs) return [name, ` ${term(mine || theirs)} only in ${where}`];
-    if (isBad(mine)) return [name, ` ${term(mine)} in ${called[here]}`];
-    return [name, ': ', value(term(theirs)), ` in ${called[other]}, `,
-            value(term(mine)), ` in ${called[here]}`];
+    if (f.what) return [name, ' ', value(named(f.what))];
+    if (mine === theirs) return [name, ` ${unseenIn(f)}`];
+    if (!mine || !theirs) return [name, ' ', value(say(f, mine || theirs)), ` only in ${where}`];
+    if (isBad(mine) && !isArgument(f)) return [name, ` ${term(mine)} in ${called[here]}`];
+    return [name, ': ', value(say(f, theirs)), ` in ${called[other]}, `,
+            value(say(f, mine)), ` in ${called[here]}`];
 }
+
+/* Two values that look the same. */
+const unseenIn = f => f.a.includes('***') ? 'differs, masked' : 'differs, too long to show';
 
 /* Who used the time: at every moment those that are on their own share it. Longest first. */
 function shares(i) {
-    const moments = [], sums = new Map(), busy = new Map();
+    const moments = [], sums = new Map(), busy = new Map(), times = new Map();
     const isMany = p => sameName.get(p.name).length >= MANY;
     for (const p of programs) {
         const id = isMany(p) ? p.name : title(p);
+        if (p.runs[i]) times.set(id, (times.get(id) || 0) + 1);
         for (const [from, to, own] of p.runs[i] ? parts(p, i) : []) {
             if (own) moments.push([from, 1, id], [to, -1, id]);
         }
@@ -479,8 +557,7 @@ function shares(i) {
         if (n) busy.set(id, n); else busy.delete(id);
     }
     return [...sums].map(([name, time]) => {
-        const times = (sameName.get(name) || []).filter(p => p.runs[i]).length;
-        const shown = times > 1 ? `${number(times)} \u00d7 ${name}` : cut(name, 40);
+        const n = times.get(name), shown = (n > 1 ? `${number(n)} \u00d7 ` : '') + cut(name, 40);
         return {name, time, shown: code(shown)};
     }).sort((x, y) => y.time - x.time);
 }
@@ -491,17 +568,20 @@ const outcome = run => run ? run.result ? term(run.result) : 'no exit recorded' 
 function verdict() {
     if (!culprit) {
         const isSame = two && !differences.length && !data.more;
-        return [isSame ? ['No differences'] : null, two ? pace() : selfTimes()];
+        if (data.same_exit !== false) {
+            return [isSame ? ['No differences'] : null, two ? pace() : selfTimes()];
+        }
+        const ends = i => `${runs[i].result ? term(runs[i].result) : 'truncated'} in ${called[i]}`;
+        return [[code(cut(runs[here].command, 80)), `: ${ends(here)}, ${ends(other)}`],
+                isSame ? 'No other differences' : null, pace()];
     }
-    const name = p => code(cut(title(p), 80)), failure = culprit.runs[worse];
+    const name = p => code(cut(title(p, worse), 80)), failure = culprit.runs[worse];
     if (!two) {
-        const missed = lists(culprit).flat()
-            .filter(e => e[1] && isBad(names[e[2]]) && e[3] <= failure.end)
-            .sort((x, y) => y[3] - x[3])[0];
+        const [what, how, when] = culprit.last || [];
         return [[name(culprit), ': ', outcome(failure)],
-                missed && ['Last unsuccessful call: ', code(strip(names[missed[0]])),
-                           ` ${term(names[missed[2]])}, ${duration(failure.end - missed[3])}`,
-                           ' before exit'], selfTimes()];
+                culprit.last && ['Last unsuccessful call (without noise): ',
+                                 code(strip(names[what])), ` ${term(names[how])}, `,
+                                 `${duration(failure.end - when)} before exit`], selfTimes()];
     }
     const title_ = [name(culprit), `: ${outcome(failure)} in ${called[worse]}, `,
                     `${outcome(culprit.runs[other])} in ${called[other]}`];
@@ -509,10 +589,10 @@ function verdict() {
         return [title_, ordered.length ? 'No earlier difference in this process'
                                        : 'No other differences'];
     }
-    const {place} = near[0], ahead = duration(failure.end - timeIn(worse, place));
+    const {place} = near[0], {time, isKnown} = momentIn(worse, place);
     return [title_, ['First difference: ', brief(near[0]),
                      place.p === culprit ? '' : [' (', name(place.p), ')'],
-                     `, ${ahead} before exit`]];
+                     isKnown ? `, ${duration(failure.end - time)} before exit` : '']];
 }
 
 const partOf = time => Math.min(100, Math.round(time / Math.max(1, runs[0].took) * 100));
@@ -531,7 +611,7 @@ const change = us =>
 function pace() {
     const took_ = runs.map(r => r.took), slow = took_[1] > took_[0] ? 1 : 0;
     const [more, less] = [took_[slow], took_[1 - slow]], ratio = more / Math.max(1, less);
-    if (more - less < 1000) return null;
+    if (more - less < 1000 || !runs.every(r => r.result)) return null;
     const before = new Map(shares(1 - slow).map(s => [s.name, s.time]));
     const moved = shares(slow).map(s => ({...s, time: s.time - (before.get(s.name) || 0)}))
         .filter(s => Math.abs(s.time) > Math.max(5000, less * .03))
@@ -552,13 +632,14 @@ function half(f, i, words = wordsAt(placeAt(f))) {
         return !ran ? '\u2013' : end_ ? 'run, ' + term(end_) : 'run';
     }
     if (f.what && !f.word) return '';
-    return words[i] ? (f.word === 'wrote' ? 'written: ' : '') + term(words[i]) : '\u2013';
+    return words[i] ? (f.word === 'wrote' ? 'written: ' : '') + say(f, words[i]) : '\u2013';
 }
 /* What the two values are of. */
 const noteOn = f => /^content differs/.test(f.what || '') ? 'content differs'
-    : f.a && f.a === f.b ? 'differs, masked'
+    : f.a && f.a === f.b ? unseenIn(f)
     : f.what && !f.word && !ranOnce(f) ? named(f.what) : '';
 
+const LONG = 300; /* a name, before the end of it is left out */
 const FIRST = 10, OMITTED = 'omitted (report size limit)';
 const headsOf = () => runs.map((_, i) => el('th', null, key(i), canSay ? ' ' + called[i] : ''));
 
@@ -588,15 +669,18 @@ function differenceRow(f, previous, isTimed) {
     /* If the process that failed has seen it, then as that one did. */
     const place = isEnd ? null : near.includes(f) ? f.place : p && {f, p, at: f.at};
     const words = place ? wordsAt(place) : [f.a, f.b];
-    const isBadAt = i => isEnd ? culprit.runs[i] && culprit.runs[i].bad : isWrong(words, i);
+    const isBadAt = i => isEnd ? culprit.runs[i] && culprit.runs[i].bad : isWrong(words, i, f);
     const type = previous && sectionOf(previous) === sectionOf(f) ? '' : sectionOf(f);
-    const time = isTimed && near.includes(f)
-        ? duration(culprit.runs[worse].end - timeIn(worse, f.place)) : '';
-    return el('tr', {class: p ? 'go' : null, 'data-no': f.no,
+    const moment = isTimed && near.includes(f) ? momentIn(worse, f.place) : {};
+    const time = moment.isKnown ? duration(culprit.runs[worse].end - moment.time) : '';
+    const name = cut(f.name, LONG), whole = name === f.name ? null : cut(f.name, 4000);
+    const classes = [p && 'go', f === state.chosen && 'chosen'].filter(Boolean).join(' ');
+    return el('tr', {class: classes || null, 'data-no': f.no,
                      onclick: () => place ? go(f, place.p) : go(f)},
         el('td', {class: 'num dim'}, isEnd ? '' : f.no),
         el('td', {class: 'dim type'}, type),
-        el('td', null, p ? el('button', {class: 'code'}, f.name) : code(f.name),
+        el('td', null, p ? el('button', {class: 'code', title: whole}, name)
+                         : el('span', {class: 'code', title: whole}, name),
            f.times ? ` \u00d7${f.times}` : '',
            note ? el('span', {class: 'dim'}, ' ' + note) : null),
         [0, 1].map(i => el('td', {class: isBadAt(i) ? 'bad' : null}, value(half(f, i, words)))),
@@ -627,13 +711,15 @@ function summaryTable() {
         body.append(el('tr', null, el('th', null, sectionOf(list[0])), cell));
     }
     return el('section', {class: 'found'}, el('h2', null, 'Summary'),
-              el('table', {class: 'summary'}, body));
+              el('table', {class: 'summary'}, body),
+              data.more ? el('p', {class: 'dim'}, `${number(data.more)} more ${OMITTED}`) : null);
 }
 
 function action(s) {
     const can = s.program >= 0, place = can && {f: s, p: programs[s.program], at: s.at};
     const name = el(can ? 'button' : 'span', {class: can ? 'code' : null,
-                                              onclick: can && (() => go({...s, place}))}, s.name);
+                                              onclick: can && (() => go({...s, place}))},
+                    cut(s.name, LONG));
     if (!s.what) return el('div', null, name);
     const isWrong_ = runs[0].bad && isBad(s.what);
     return el('div', null, el('span', {class: isWrong_ ? 'bad' : 'dim'}, term(s.what)), ' ', name);
@@ -641,8 +727,11 @@ function action(s) {
 
 /* ---- What the lists leave out ---- */
 
-function remarks() {
+function remarkList() {
     const list = [], blind = [0, 1].filter(i => data.gaps[i] && data.gaps[i].length);
+    runs.forEach((r, i) => {
+        if (!r.result) list.push('Record truncated' + (two ? `: ${called[i]}` : ''));
+    });
     if (two && (runs[0].os !== runs[1].os || runs[0].arch !== runs[1].arch)) {
         list.push('Different systems: system programs, libraries and files are not compared');
     }
@@ -659,8 +748,13 @@ function remarks() {
         list.push(el('a', {href: '#unseen'}, `Incomplete recording${where}`));
     }
     if (data.left) list.push('Hidden as noise: ' + data.left.replace(/\d+/g, n => number(+n)));
-    if (!list.length) return null;
-    return el('div', {class: 'remarks dim'}, list.map(text => el('p', null, text)));
+    return list;
+}
+
+function remarks() {
+    const list = remarkList();
+    return list.length ? el('div', {class: 'remarks dim'}, list.map(text => el('p', null, text)))
+                       : null;
 }
 
 function result() {
@@ -678,9 +772,11 @@ function result() {
 
 /* In Markdown a name could be anything, too, such as a link. So names are code. */
 const asCode = text => '`' + text.replace(/`/g, "'") + '`';
-const plainly = text => /^[\w ,\u2013-]*$/.test(text) ? text : asCode(text);
+const plainly = text =>
+    /^([\w ,:+()"\u2013-]|\.(?=\d))*$/.test(text) ? text : asCode(text);
 const markdown = node => [...node.childNodes].map(c => c.nodeType === 3 ? c.data
-    : c.classList.contains('code') ? asCode(c.textContent) : markdown(c)).join('');
+    : c.classList.contains('code') ? asCode(c.textContent)
+    : c.classList.contains('word') ? plainly(c.textContent) : markdown(c)).join('');
 
 function asText() {
     const cell = text => plainly(text).replace(/\|/g, '\\|');
@@ -693,9 +789,16 @@ function asText() {
             const values_ = [0, 1].map(i => cell(half(f, i))).join(' | ');
             lines.push(`| ${name}${note ? ' ' + plainly(note) : ''} | ${values_} |`);
         }
-        if (stops.length > 20) lines.push('', `and ${number(stops.length - 20)} more`);
+        const more = Math.max(0, stops.length - 20) + (data.more || 0);
+        if (more) lines.push('', `and ${number(more)} more`);
         lines.push('');
     }
+    const notes = remarkList().map(note => markdown(el('span', null, note)));
+    data.gaps.forEach((list, i) => {
+        const where = two ? ` in ${called[i]}` : '';
+        for (const gap of list) notes.push(`Not recorded${where}: ${plainly(gap)}`);
+    });
+    if (notes.length) lines.push(...notes.map(note => '- ' + note), '');
     lines.push(`Runtell ${data.tool}`);
     return lines.join('\n');
 }
@@ -803,7 +906,7 @@ function marks(p, i) {
     const list = [], joined = [];
     for (const m of p.marks) {
         if (!isInside(m.at[i]) || (ranOnce(m.f) && m.f.program === p.i)) continue;
-        list.push({f: m.f, bad: isWrong(wordsAt(m), i), x: x(m.at[i])});
+        list.push({f: m.f, bad: isWrong(wordsAt(m), i, m.f), x: x(m.at[i])});
     }
     for (const {f, bad, x: left} of list.sort((l, r) => l.x - r.x)) {
         const last = joined[joined.length - 1];
@@ -828,7 +931,7 @@ const guides = depth => Array.from({length: Math.min(depth, 10)}, (_, i, all) =>
 
 function tags(p) {
     const list = p.missing ? [el('span', {class: 'dim'}, letters[p.only] + ' only')] : [];
-    const bad = p.runs.map((r, i) => r && r.bad ? i : -1).filter(i => i >= 0);
+    const bad = runs.map((_, i) => hasFailed(p, i) ? i : -1).filter(i => i >= 0);
     if (!bad.length) return list;
     const same = bad.length === 2 && p.runs[0].result === p.runs[1].result;
     const text = !two || same ? term(p.runs[bad[0]].result)
@@ -837,9 +940,10 @@ function tags(p) {
 }
 
 function nameOf(p, depth, isFolded, why) {
-    const many = p.kids.length > 0, rest = p.own ? '\u2026 ' + p.own : p.args;
+    /* A search shows all that lead to what was found. */
+    const many = p.kids.length > 0 && !state.query, rest = p.own ? '\u2026 ' + p.own : p.args;
     /* If there is no room, the middle is left out. */
-    const tail = rest.length > 22 ? 15 : 0, middle = rest.length - tail;
+    const tail = rest.length > 22 ? 15 : 0, middle = splitAt(rest, rest.length - tail);
     const reason = !why ? null : why.command ? 'in the command line' : why.entry &&
         [term(names[why.entry[2]] ?? names[why.entry[4]]), ' ',
          code(marked(shortPath(names[why.entry[0]], 24)))];
@@ -853,7 +957,7 @@ function nameOf(p, depth, isFolded, why) {
         el('button', {class: 'title', 'data-key': 'program-' + p.i, title: cut(p.command, 600),
                       'aria-expanded': state.open.has(p.i) ? 'true' : 'false',
                       onclick: e => { e.stopPropagation(); toggle(p); }},
-           el('b', null, marked(p.name)),
+           el('b', null, marked(p.name)), ' ',
            rest ? el('span', {class: 'start'}, marked(rest.slice(0, middle))) : null,
            tail ? el('span', null, marked(rest.slice(middle))) : null),
         isFolded && many ? el('span', {class: 'dim more'}, `(${number(p.size - 1)})`) : null,
@@ -882,7 +986,7 @@ function programRow(p, depth, isFolded, why) {
                       onclick: () => toggle(p)},
               nameOf(p, depth, isFolded, why), time,
               numbers(runs.map((_, i) => p.runs[i] ? took(p, i) : null),
-                      two ? null : onItsOwn(p, 0)));
+                      two || p.omitted ? null : onItsOwn(p, 0)));
 }
 
 /* Thirty at once are drawn on as many lines as ran at the same time. */
@@ -909,7 +1013,6 @@ function groupRow(g, depth) {
         top += g.high[i] * (high + gap) + 5;
     });
     const about = [
-        g.only >= 0 ? letters[g.only] + ' only' : null,
         g.kinds.length > 1 ? cut(g.kinds.join(', '), 80) : null,
         most > 1 ? `${number(most)} parallel` : null,
     ].filter(Boolean).join(', ');
@@ -918,8 +1021,9 @@ function groupRow(g, depth) {
         el('div', {class: 'name'}, guides(depth), el('span', {class: 'fold leaf'}),
            el('button', {class: 'title', 'data-key': g.id, 'aria-expanded': 'false',
                          onclick: e => { e.stopPropagation(); open(); }},
-              el('b', null, `${number(g.units.length)} \u00d7 ${g.name}`),
-              el('small', null, about))),
+              el('b', null, `${number(g.units.length)} \u00d7 ${g.name}`), ' ',
+              el('small', null, about)),
+           el('span', {class: 'tags'}, tags(g.units[0]))),
         el('div', {class: 'time'},
            svg('svg', {width, height: Math.max(HIGH, top + 3), 'aria-hidden': 'true'}, tiles)),
         numbers(runs.map((_, i) => g.high[i] ? groupTook(g, i) : null), null));
@@ -998,7 +1102,9 @@ function stepsOf(p) {
         left.delete(m);
         /* The difference knows how it ended, the entry perhaps only how it began. */
         if (m && !m.f.what && m.f.program === p.i) {
-            sides.slice(0, runs.length).forEach((side, i) => { words[i] = m.f[side] || words[i]; });
+            sides.slice(0, runs.length).forEach((side, i) => {
+                if (words[i] !== null) words[i] = m.f[side] || words[i];
+            });
         }
         list.push({at: times, name, words, f: m && m.f, quiet: !e[1] && !m});
     }));
@@ -1006,16 +1112,19 @@ function stepsOf(p) {
         const m = [...left].find(one => one.f.program === k.i && one.p === p);
         left.delete(m);
         list.push({at: runs.map((_, i) => k.runs[i] ? k.runs[i].start : null), kid: k, f: m && m.f,
-                   words: runs.map((_, i) => k.runs[i] ? 'started' : null)});
+                   words: runs.map((_, i) =>
+                       !k.runs[i] ? null : k.runs[i].exec ? 'exec' : 'started')});
     }
     for (const {f, at: times} of left) {
         if (!ranOnce(f)) list.push({at: times, name: f.name, words: [f.a, f.b], f});
     }
-    /* A variable that the command was started with has no time if nobody has asked for it. */
-    const time = s => timeIn(ref, {p, at: s.at}) ?? end + 1;
-    list.sort((l, r) => time(l) - time(r));
-    list.push({at: runs.map((_, i) => p.runs[i] ? p.runs[i].end : null), isEnd: true, name: 'exit',
-               words: runs.map((_, i) => p.runs[i] ? ending(p.runs[i]) : null),
+    for (const s of list) s.time = (momentIn(ref, {f: s.f, p, at: s.at}) || {time: end + 1}).time;
+    list.sort((l, r) => l.time - r.time);
+    const next = runs.map((_, i) => successorOf(p, i));
+    list.push({at: runs.map((_, i) => p.runs[i] ? p.runs[i].end : null), isEnd: true,
+               name: next.some(Boolean) ? 'exec' : 'exit',
+               words: runs.map((_, i) => next[i] ? 'replaced by ' + cut(title(next[i], i), 60)
+                   : p.runs[i] ? ending(p.runs[i]) : null),
                f: p === culprit ? finish : null});
     return {list, quiet};
 }
@@ -1033,13 +1142,13 @@ function values(s, shown) {
     const text = i => {
         if (isContent && half(f, i)) return value(half(f, i));
         if (!words[i]) return '\u2013';
-        return value(s.isEnd ? term(words[i]).replace(/^exit /, '') : term(words[i]));
+        return value(s.isEnd ? term(words[i]).replace(/^exit /, '') : say(f, words[i]));
     };
     if (shown.length > 1 && !f && words[0] === words[1]) {
         return el('span', {class: 'value both dim'}, text(0));
     }
     return shown.map(i => {
-        const bad = s.isEnd ? isBad(words[i]) : isWrong(words, i);
+        const bad = s.isEnd ? isBad(words[i]) : isWrong(words, i, f);
         const ink = bad ? 'bad' : shown.length === 1 || !words[i] ? 'dim' : '';
         return el('span', {class: `value ${two ? sides[i] : ''} ${ink}`}, text(i));
     });
@@ -1049,7 +1158,7 @@ function step(p, s) {
     const shown = runsOf(p), {f} = s, no = f && f !== finish ? f.no : '';
     const isDifferent = shown.length > 1 && (f || s.words[0] !== s.words[1]);
     const note = f && !s.at.some(isThere) ? 'no read recorded' : no ? noteOn(f) : '';
-    const name = s.isEnd ? 'exit' : !s.kid ? code(marked(s.name))
+    const name = s.isEnd ? s.name : !s.kid ? code(marked(s.name))
         : el('button', {class: 'code link', onclick: () => reveal(s.kid)}, cut(title(s.kid), 110));
     const classes = ['step', isDifferent && 'other', s.quiet && 'dim',
                      f && f === state.chosen && 'chosen'];
@@ -1072,13 +1181,17 @@ function facts(p) {
     };
     add('Command', i => p.runs[i].command, 'code clamp');
     add('Executable', i => p.runs[i].path, 'code');
-    add('Exec chain', i => (p.runs[i].via || []).join(', '), 'code');
+    add('Exec chain', i => (p.runs[i].via || []).join(', ') +
+        (p.runs[i].via_more ? `, ${p.runs[i].via_more} more` : ''), 'code');
     if (p.parent) {
         list.append(el('dt', null, 'Parent'), el('dd', null,
             el('button', {class: 'code link', onclick: () => reveal(p.parent)},
                cut(title(p.parent), 60))));
     }
-    if (p.kids.length) {
+    if (p.omitted) {
+        list.append(el('dt', null, 'Child processes'),
+                    el('dd', null, `${number(p.omitted)} ${OMITTED}`));
+    } else if (p.kids.length) {
         add('Self time', i => `${duration(onItsOwn(p, i))} of ${duration(took(p, i))}`, 'num');
     }
     return list;
@@ -1166,6 +1279,9 @@ function sayMatches(hits) {
     } else if (!hits) {
         rows.append(el('p', {class: 'empty'}, 'No matches'));
     }
+    if (data.hidden || programs.some(p => p.dropped)) {
+        rows.append(el('p', {class: 'empty'}, 'Omitted processes and events are not searched'));
+    }
 }
 
 function drawStepper() {
@@ -1192,6 +1308,10 @@ function reveal(p, no) {
         if (k !== p) state.folded.delete(k.i);
     }
     state.open.add(p.i);
+    if (no) {
+        const at_ = stepsOf(p).list.findIndex(s => s.f && s.f.no === no);
+        state.steps = Math.max(state.steps, at_ + 50);
+    }
     if (p.runs.every(isAway)) zoom(0, end);
     state.rows = Math.max(state.rows, layout().findIndex(one => one.p === p) + 50);
     draw();
@@ -1208,7 +1328,7 @@ function reveal(p, no) {
 
 /* Goes to a difference: where it was found, or in this program. */
 function go(f, p) {
-    if (!f.place) return;
+    if (!f.place) return goInTable(f);
     if (f.place.at.some(t => isThere(t) && !isInside(t))) zoom(0, end);
     state.chosen = f;
     reveal(p || f.place.p, f.no);
@@ -1216,11 +1336,24 @@ function go(f, p) {
     if (f.no) history.replaceState(null, '', '#' + f.no);
 }
 
+/* No process has to do with it. */
+function goInTable(f) {
+    if (!stops.includes(f)) return;
+    state.chosen = f;
+    state.all = state.all || stops.indexOf(f) >= FIRST;
+    page.querySelector('.found').replaceWith(differencesTable());
+    drawStepper();
+    history.replaceState(null, '', '#' + f.no);
+    page.querySelector('.list .chosen').scrollIntoView({block: 'center'});
+}
+
 function timeline() {
     const swatch = d =>
         svg('svg', {width: 20, height: 12, 'aria-hidden': 'true'}, svg('path', {d}));
     const heads = two ? [key(0), key(1), 'B \u2212 A'] : ['total', 'self'];
-    const all = count(programs.length + (data.hidden || 0), 'process', 'processes');
+    /* What a process has replaced itself with is none of its own. */
+    const own = programs.filter(p => p.runs.some(r => r && !r.exec)).length;
+    const all = count(own + (data.hidden || 0), 'process', 'processes');
     return el('section', {class: 'timeline' + (two ? ' two' : '')},
         el('div', {class: 'bar-top'},
            el('h2', null, 'Timeline ', el('span', {class: 'dim'}, all)),
@@ -1307,8 +1440,10 @@ function around(p, i, time) {
     return list.sort((l, r) => r.matters - l.matters || l.away - r.away);
 }
 
-const both = f => [noteOn(f) ? noteOn(f) + ' ' : '', half(f, 0) || half(f, 1) ?
-    [key(0), ` ${half(f, 0)}  `, key(1), ` ${half(f, 1)}`] : null];
+function both(m) {
+    const {f} = m, note = noteOn(f), [a, b] = [0, 1].map(i => half(f, i, wordsAt(m)));
+    return [note ? note + ' ' : '', a || b ? [key(0), ` ${a}  `, key(1), ` ${b}`] : null];
+}
 
 function hover(e) {
     const part = partAt(e), row = e.target.closest('.row');
@@ -1318,10 +1453,11 @@ function hover(e) {
     now.style.left = part * 100 + '%';
     now.textContent = duration(timeAt(part));
     if (mark) {
-        const list = mark.dataset.numbers.split(' ').slice(0, 6).map(no => ordered[no - 1]);
-        showTip(e, ...list.map(f => el('div', {class: 'said'},
-                                       el('b', null, f.no + ' '), code(cut(f.name, 80)),
-                                       el('div', null, both(f)))));
+        const p = programs[row.dataset.program], list = mark.dataset.numbers.split(' ')
+            .slice(0, 6).map(no => p.marks.find(m => String(m.f.no) === no)).filter(Boolean);
+        showTip(e, ...list.map(m => el('div', {class: 'said'},
+                                       el('b', null, m.f.no + ' '), code(cut(m.f.name, 80)),
+                                       el('div', null, both(m)))));
     } else if (tile) {
         const unit_ = programs[tile.dataset.unit];
         showTip(e, el('div', {class: 'code'}, cut(title(mainOf(unit_)), 140)), timesOf(unit_));
@@ -1341,7 +1477,7 @@ function tipOf(e, p, row, time) {
     const part = parts(p, i).find(([from, to]) => time >= from && time <= to);
     const list = around(p, i, time), more = list.length - 4;
     showTip(e, el('div', {class: 'code'}, cut(title(p), 140)), timesOf(p),
-        part ? el('div', {class: 'dim'}, part[2] ? 'self' : 'child running') : null,
+        part && !p.omitted ? el('div', {class: 'dim'}, part[2] ? 'self' : 'child running') : null,
         !list.length ? null : el('ul', null,
             list.slice(0, 4).map(s => el('li', null, el('span', {class: 'dim'}, term(s.word) + ' '),
                                                      code(cut(s.name, 80)))),
@@ -1385,7 +1521,7 @@ document.addEventListener('keydown', e => {
         to.focus();
     }
     const arrow = p && state.folded.has(p.i) ? 'ArrowRight' : 'ArrowLeft';
-    if (p && p.kids.length && e.key === arrow) fold(p);
+    if (p && p.kids.length && !state.query && e.key === arrow) fold(p);
 });
 
 let waiting = 0, resized = 0;
@@ -1417,6 +1553,10 @@ drags(trace);
 trace.addEventListener('pointermove', hover);
 trace.addEventListener('pointerleave', () => { tip.hidden = now.hidden = true; });
 draw();
-const linked = stops.find(f => String(f.no) === location.hash.slice(1));
-if (linked) go(linked);
+function follow() {
+    const linked = stops.find(f => String(f.no) === location.hash.slice(1));
+    if (linked && linked !== state.chosen) go(linked);
+}
+addEventListener('hashchange', follow);
+follow();
 })();

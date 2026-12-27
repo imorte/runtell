@@ -4,7 +4,7 @@
 {"section":"Libraries","name":"libssl","a":"/usr/lib/libssl.so.1.1","b":"/usr/lib/libssl.so.3","program":0,"at":[200,200]},
 {"section":"Libraries","name":"/usr/lib/libz.so.1","what":"content differs: 100 kB in A, 104 kB in B","program":0,"at":[300,300]},
 {"section":"Libraries","name":"/usr/lib/libonly.so","a":"loaded","b":"not found","program":0,"at":[400,400]},
-{"section":"Processes","name":"extra","what":"ran only in B","program":1,"at":[null,700]}],"left":"1 tool file","gaps":[[],[]],"programs":[
+{"section":"Processes","name":"extra","what":"ran only in B","program":1,"at":[null,700]}],"same_exit":false,"left":"1 tool file","gaps":[[],[]],"programs":[
 {"up":-1,"args":"","name":"app","runs":[{"start":100,"end":700,"result":"exit code 0","bad":false,"command":"./app","path":"./app","via":[]},{"start":100,"end":1000,"result":"killed by SIGSEGV","bad":true,"command":"./app","path":"./app","via":[]}],"files":[[0,1,1,200,-1,0],[2,1,1,300,1,300],[3,1,1,400,4,400],[5,0,-1,0,1,200],[6,0,1,500,-1,0],[7,0,-1,0,1,500],[8,0,1,600,1,600]],"net":[],"vars":[]},
 {"up":0,"args":"","name":"extra","missing":true,"runs":[null,{"start":700,"end":900,"result":"exit code 0","bad":false,"command":"extra","path":"/usr/bin/extra","via":[]}],"files":[[9,0,-1,0,1,800]],"net":[],"vars":[]}]
 ,"names":["/usr/lib/libssl.so.1.1","loaded","/usr/lib/libz.so.1","/usr/lib/libonly.so","not found","/usr/lib/libssl.so.3","/usr/lib/libmoved.so","/opt/lib/libmoved.so","/usr/lib/libc.so.6","/usr/lib/libextra.so"]}

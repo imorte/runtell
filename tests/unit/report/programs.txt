@@ -7,6 +7,6 @@
 {"up":0,"args":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","name":"tool","runs":[{"start":6000,"end":8000,"result":"killed by SIGSEGV","bad":true,"command":"tool xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","path":"/usr/bin/tool","via":[]}],"files":[],"net":[],"vars":[]},
 {"up":0,"args":"build.sh","name":"sh","runs":[{"start":9000,"end":10000,"result":"exit code 0","bad":false,"command":"sh build.sh","path":"/bin/sh","via":[]}],"files":[],"net":[],"vars":[]},
 {"up":0,"args":"./conf \"it's \\\"quoted\\\"\"","name":"daemon","runs":[{"start":11000,"end":15000,"command":"daemon ./conf \"it's \\\"quoted\\\"\"","path":"/usr/bin/daemon","via":[]}],"files":[],"net":[],"vars":[]},
-{"up":-1,"name":"unknown program","args":"","runs":[{"start":12000,"end":15000}],"files":[[0,1,1,12000]],"net":[],"vars":[]},
+{"up":-1,"args":"","name":"unknown program","runs":[{"start":12000,"end":15000}],"files":[[0,1,1,12000]],"net":[],"vars":[]},
 {"up":-1,"args":"","name":"orphan","runs":[{"start":13000,"end":14000,"result":"exit code 1","bad":true,"command":"","path":"/usr/bin/orphan","via":[]}],"files":[],"net":[],"vars":[]}]
 ,"names":["./a","read"]}

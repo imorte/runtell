@@ -7,6 +7,6 @@
 {"section":"Settings","name":"~/.npmrc","what":"content differs: 40 bytes in A, 52 bytes in B","program":0,"at":[400,500]},
 {"section":"Settings","name":"./.env.production","what":"looked for only in B, not found","program":0,"at":[null,300]},
 {"section":"Settings","name":"./local.yml","a":"read","program":0,"at":[700,null]},
-{"section":"Files","name":"/etc/app.conf","a":"not allowed","b":"read","program":0,"at":[600,700]}],"left":"1 file lookup","gaps":[[],[]],"programs":[
+{"section":"Files","name":"/etc/app.conf","a":"not allowed","b":"read","program":0,"at":[600,700]}],"same_exit":false,"left":"1 file lookup","gaps":[[],[]],"programs":[
 {"up":-1,"args":"app.js","name":"node","runs":[{"start":100,"end":800,"result":"exit code 0","bad":false,"command":"node app.js","path":"/usr/bin/node","via":[]},{"start":100,"end":900,"result":"exit code 1","bad":true,"command":"node app.js","path":"/usr/bin/node","via":[]}],"files":[[0,1,1,200,2,200],[3,1,1,300,1,400],[4,1,-1,0,2,300],[5,1,1,400,1,500],[6,1,1,500,1,600],[7,1,8,600,1,700],[9,1,1,700,-1,0],[10,0,-1,0,2,800]],"net":[],"vars":[]}]
 ,"names":["./.env","read","not found","./config.json","./.env.production","~/.npmrc","./package.json","/etc/app.conf","not allowed","./local.yml","/usr/share/doc/x"]}

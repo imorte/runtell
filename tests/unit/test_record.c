@@ -208,10 +208,10 @@ static void test_new_fields(void) {
 /* What could change the look of a terminal is written as an escape and read back the same. */
 static void test_escapes(void) {
     static const char raw[] = "a\x1b\x7f\xc2\x9b\xe2\x80\xae\xe2\x81\xa6\xef\xbb\xbf"
-                              "\xf3\xa0\x81\x81\xff\xc3\xa9\xf0\x9f\x99\x82\xe2\x80\x8d\\\"";
+                              "\xe3\x85\xa4\xf3\xa0\x81\x81\xff\xc3\xa9\xf0\x9f\x99\x82\xe2\x80\x8d\\\"";
     static const char written[] =
         "\"a\\u001b\\u007f\\u009b\\u202e\\u2066\\ufeff"
-        "\\udb40\\udc41\\udcff\xc3\xa9\xf0\x9f\x99\x82\xe2\x80\x8d\\\\\\\"\"";
+        "\\u3164\\udb40\\udc41\\udcff\xc3\xa9\xf0\x9f\x99\x82\xe2\x80\x8d\\\\\\\"\"";
     const char *const argv[] = {raw, NULL};
     rt_record r, again;
     memset(&r, 0, sizeof r);

@@ -213,11 +213,11 @@ async function testComparison() {
 async function testAnswers() {
     const answers = [
         [['diff', 'diff/shells'], 'node child.js: exit 7 in shells.b, exit 0 in shells.a', 'No other differences'],
-        [['diff', 'diff/systems'], 'python3 x.py: exit 1 in systems.b, exit 0 in systems.a', 'First difference: config.json content differs (node app.js), 0.2 ms before exit'],
+        [['diff', 'diff/systems'], 'python.exe x.py: exit 1 in systems.b, exit 0 in systems.a', 'First difference: config.json content differs (node app.js), 0.2 ms before exit'],
         [['diff', 'diff/libraries'], 'app: SIGSEGV in libraries.b, exit 0 in libraries.a', 'libssl: /usr/lib/libssl.so.1.1 in libraries.a, /usr/lib/libssl.so.3 in libraries.b, 0.8 ms'],
         [['diff', 'diff/programs'], 'retry cc: SIGKILL in programs.b, not run in programs.a', 'No earlier difference in this process'],
         [['diff', 'diff/many'], '', 'many.b took 3.0 ms longer than many.a'],
-        [['show', 'summary/asked'], 'node main.js: exit 1', 'Last unsuccessful call: lib/module.node not found, 4.0 ms before exit'],
+        [['show', 'summary/asked'], 'node main.js: exit 1', 'Last unsuccessful call (without noise): lib/module.node not found, 4.0 ms before exit'],
         [['show', 'summary/calm'], '', 'Self time: node /opt/npm run version 7.0 ms (70%), date 2.0 ms (20%)'],
     ];
     for (const [[command, name], title, more] of answers) {
@@ -274,9 +274,9 @@ async function testPlaces() {
     check(top.includes('65.0 |  | ./report.txt | written | \u2013'), 'only one of them wrote it: ' + top);
     check(top.includes('40.0 | 40.0 | DB_PASSWORD differs, masked | "***" | "***"'), 'a password is hidden: ' + top);
     check(top.includes(' | 120.0 | retry | \u2013 | started'), 'a program that only one has started: ' + top);
-    /* In the first run it was 65 ms after the start, and so 75 ms in the second. */
-    const [connected, wrote] = [/:5432 \| connected/, /report\.txt \| written/].map(what => top.findIndex(s => what.test(s)));
-    check(connected >= 0 && wrote === connected + 1, 'what only one did is where it would have been: ' + top);
+    /* In the first run it came after the helper, which both have started, only later in the second. */
+    const [started, wrote] = [/helper .*started/, /report\.txt \| written/].map(what => top.findIndex(s => what.test(s)));
+    check(started >= 0 && wrote === started + 1, 'what only one did is behind the same thing: ' + top);
     const isAbove = `(bar, up) => [...bar.getAttribute('d').matchAll(/M\\S+ (\\S+?)h\\S+?v(\\S+?)h/g)].every(([, y, h]) => up ? +y + +h <= 18 : +y >= 18)`;
     check(await read(`[...document.querySelectorAll('.bar')].every(bar => (${isAbove})(bar, bar.classList.contains('a')))`), 'the first run is above the second');
     check(await count('.bar.calm') === 0, 'programs with differences stand out');
@@ -353,17 +353,20 @@ async function testLarge() {
     const note = '101 more processes omitted';
     check((await text('.rows')).includes(note), 'programs that are left out are counted');
     check((await text('.group .title')).startsWith('2,499 \u00d7 cc'), 'the same ones are together: ' + await text('.group .title'));
+    check(await read(`document.querySelector('.group').offsetHeight < 400`), 'a row is not too high, however many ran at once');
     await click('.next');
     check(await count('.row') === 800, 'the next ones can be shown');
     await search('5101.c');
-    check((await text('.rows')).includes(note), 'also when nothing is found');
+    check((await text('.rows')).includes(note) && (await text('.rows')).includes('are not searched'), 'also when nothing is found');
 
     const deep = Array.from({ length: 4000 }, (_, i) => start_(i + 1, i, i, 'level', i + '.sh'));
     await open('show', write('deep', ['level'], deep, 0));
-    check(await count('.row') === 21 && await read('document.documentElement.scrollWidth <= innerWidth'), 'a deep tree fits');
-    check(await read(`document.querySelector('.group').offsetHeight < 400`), 'however many ran at once');
+    check((await text('.next')).includes('of 3,600') && await read('document.documentElement.scrollWidth <= innerWidth'), 'a deep tree fits');
     await search('3999.sh');
     check((await text('.hint')) === '1 match', 'and all of it can be found');
+    await search('');
+    await choose(30);
+    check((await text('.more-of .link')) === 'level \u2026 29.sh', 'and everybody has the right parent: ' + await text('.more-of .link'));
 }
 
 async function testGroups() {
@@ -400,6 +403,220 @@ async function testCopy() {
     await click('.tools button');
     const ticked = await read('window.copied');
     check(ticked.includes('@y') && ticked.split('`').length === 3, 'names cannot get out of their quotes: ' + ticked);
+}
+
+const exit_ = (proc, t, code = 0, more = {}) => ({ type: 'exit', proc, t, code, ...more });
+const file_ = (proc, t, path, result = 'ok', op = 'read') => ({ type: 'file', proc, t, op, result, path });
+const net_ = (proc, t, result, port = 5432) => ({ type: 'net', proc, t, op: 'connect', proto: 'tcp', result, addr: '10.0.0.5', port });
+const result = () => text('.result');
+const names_ = () => read(`[...document.querySelectorAll('.row')].map(r => ['.title', '.tags'].map(s => r.querySelector(s).textContent.trim()).join(' ').trim()).join(' | ')`);
+
+/* What the page says about how two runs ended, and in which order things were. */
+async function testEnds() {
+    const run = (name, code, events = [], end = 5000) => write(name, ['app'], [start_(1, 0, 0, 'app'), ...events, exit_(1, end, code)], code);
+    await open('diff', run('one', 1), run('two', 2));
+    check(await headline() === 'app: exit 2 in two, exit 1 in one', 'other exits are a difference: ' + await headline());
+    check((await result()).includes('No other differences') && !(await read('document.title')).includes('No differences'), 'and the only one: ' + await result());
+
+    const whole = run('whole', 0, [], 50000), short = run('short', 0, [], 10000);
+    fs.writeFileSync(short, fs.readFileSync(short, 'utf8').split('\n').slice(0, -2).join('\n') + '\n');
+    await open('diff', whole, short);
+    check(await headline() === 'app: truncated in short, exit 0 in whole', 'a record without an end is no exit: ' + await headline());
+    check(!(await result()).includes('as long as') && (await text('.remarks')).includes('Record truncated: short'), 'and nobody knows how long it took: ' + await result());
+
+    /* The slower run did the same later, and only as far as it came. */
+    const config = 'config.json';
+    const warm = run('warm', 0, [file_(1, 5000, '$PROJECT/' + config), net_(1, 10000, 'ok')], 20000);
+    const cold = run('cold', 1, [file_(1, 50000, '$PROJECT/' + config, 'missing')], 51000);
+    await open('diff', warm, cold);
+    check((await result()).includes('First difference: config.json not found in cold, 1.0 ms before exit'), 'the first difference is the first: ' + await result());
+    check((await listed())[1].endsWith('| app | '), 'a time that is not known is not shown: ' + await listed());
+    await open('diff', warm, run('never', 1, [file_(1, 50000, '$PROJECT/' + config)], 51000));
+    check((await result()).includes('First difference: 10.0.0.5:5432 connected only in warm') && !(await result()).includes('before exit'), 'nor in a sentence: ' + await result());
+
+    /* Nobody has asked for this one, it was there from the start. */
+    const given = (name, value, code) => write(name, ['app'], [{ ...start_(1, 0, 0, 'app'), env: ['NODE_ENV=' + value] }, exit_(1, 5000, code)], code);
+    await open('diff', given('good', 'test', 0), given('wrong', 'production', 1));
+    check((await result()).includes('First difference: NODE_ENV: "test" in good, "production" in wrong'), 'a variable was there from the start: ' + await result());
+
+    const deploy = (name, target, code) => write(name, ['sh'], [start_(1, 0, 0, 'sh'), start_(2, 1000, 1, 'deploy', '--target=' + target), exit_(2, 2000, code), exit_(1, 3000, code)], code);
+    await open('diff', deploy('stage', 'staging', 0), deploy('live', 'production', 1));
+    check(await headline() === 'deploy --target=production: exit 1 in live, exit 0 in stage', 'the arguments are those of the run that failed: ' + await headline());
+
+    /* A record with the name of the other run. */
+    await open('diff', run('b', 0), run('a', 1));
+    check(await headline() === 'app: exit 1 in B, exit 0 in A' && (await text('.flag')) === 'B exit 1', 'A is A: ' + await headline());
+}
+
+/* Who did what, and what happened to it. */
+async function testWho() {
+    const sh = [start_(1, 0, 0, 'sh')];
+    await open('show', write('rm', ['sh'], [...sh, start_(2, 1000, 1, 'rm', '/usr/local/bin/tool'), exit_(2, 2000, 1), start_(3, 2500, 1, 'node', '/usr/bin/npm', 'test'), exit_(3, 2800), exit_(1, 3000, 1)], 1));
+    check(await names_() === 'sh exit 1 | rm /usr/local/bin/tool exit 1 | npm test', 'a program has its own name: ' + await names_());
+
+    const app = [start_(1, 0, 0, 'app')];
+    const died = [...app, file_(1, 1000, '$PROJECT/.env', 'missing'), net_(1, 2000, 'ok'), net_(1, 90000, 'refused'), exit_(1, 91000, 1)];
+    await open('show', write('died', ['app'], died, 1));
+    check((await result()).includes('10.0.0.5:5432 refused, 1.0 ms before exit'), 'the last thing that did not work is the last: ' + await result());
+    await open('show', write('retry', ['app'], [...app, file_(1, 1000, '$PROJECT/.env', 'missing'), net_(1, 2000, 'refused'), net_(1, 80000, 'refused'), exit_(1, 82000, 1)], 1));
+    check((await result()).includes('10.0.0.5:5432 refused, 2.0 ms before exit'), 'also if it was tried before: ' + await result());
+    await open('show', write('found_', ['app'], [...app, file_(1, 1000, '$PROJECT/.env', 'missing'), net_(1, 2000, 'refused'), net_(1, 3000, 'ok'), exit_(1, 4000, 1)], 1));
+    check((await result()).includes('.env not found, 3.0 ms before exit'), 'but not if it worked in the end: ' + await result());
+
+    /* One of many failed. */
+    const made = [start_(1, 0, 0, 'make')];
+    for (let i = 0; i < 12; i++) made.push(start_(2 + i, 1000 * i + 1, 1, 'cc', '-c', `f${i}.c`), exit_(2 + i, 1000 * i + 900, i === 5 ? 1 : 0));
+    await open('show', write('among', ['make'], [...made, exit_(1, 20000)], 0));
+    check((await names_()).includes('11 \u00d7 cc') && (await names_()).includes('f5.c exit 1'), 'one that failed is not among the others: ' + await names_());
+    const both = made.map(e => e.type === 'exit' ? { ...e, code: 1 } : e);
+    await open('show', write('all', ['make'], [...both, exit_(1, 20000)], 0));
+    check((await names_()).includes('12 \u00d7 cc exit 1'), 'and if all did, that is said: ' + await names_());
+
+    const third = [start_(1, 0, 0, 'git'), start_(2, 10000, 1, 'git', 'status'), exit_(2, 20000), start_(3, 20000, 1, 'git', 'log'), exit_(3, 30000), exit_(1, 40000)];
+    await open('show', write('three', ['git'], third, 0));
+    check((await result()).includes('git 20 ms') && !(await result()).includes('3 \u00d7'), 'time belongs to one of them: ' + await result());
+
+    /* A shell that starts something and then replaces itself. */
+    await open('show', write('exec', ['sh'], [...sh, start_(2, 1000, 1, 'date'), exit_(2, 2000), start_(1, 10000, 0, 'node', 'app.js'), exit_(1, 50000, 1)], 1));
+    check((await text('.timeline h2')).includes('2 processes') && await count('.row') === 3, 'it is still the same process: ' + await text('.timeline h2'));
+    check(await names_() === 'sh | date | node app.js exit 1', 'and has not failed itself: ' + await names_());
+    await choose(0);
+    check((await steps(0)).at(-1) === '10.0 | exec | replaced by node app.js', 'and what became of it: ' + await steps(0));
+
+    /* More than there is room for: one that matters comes last. */
+    const many = [start_(1, 0, 0, 'make')];
+    for (let i = 0; i < 5200; i++) many.push(start_(i + 2, 10 * i, 1, 'echo', 'n' + i), exit_(i + 2, 10 * i + 5));
+    many.push(start_(6000, 60000, 1, 'tests', '--all'), exit_(6000, 9060000, 1), exit_(1, 9070000, 1));
+    await open('show', write('big', ['make'], many, 1));
+    check(await headline() === 'tests --all: exit 1' && (await result()).includes('tests --all 9.00 s (99%)'), 'what failed and what took long is there: ' + await result());
+    check(!(await result()).includes('make'), 'the time of what is not there is not that of its parent: ' + await result());
+    await choose(0);
+    check((await text('.more-of .side')).includes('202 omitted'), 'it says how many are missing: ' + await text('.more-of .side'));
+}
+
+/* What each run had, and nothing that it did not have. */
+async function testSides() {
+    const top = (name, second) => write(name, ['top'], [start_(1, 0, 0, 'top'), start_(2, 1000, 1, 'first'), file_(2, 2000, '$PROJECT/data.txt', 'missing'), exit_(2, 3000),
+        start_(3, 4000, 1, 'second'), ...second, exit_(3, 30000), exit_(1, 40000)], 0);
+    await open('diff', top('used', [file_(3, 5000, '$PROJECT/data.txt')]), top('unused', []));
+    await click('.list .go');
+    const seen = (await steps(2)).find(s => s.includes('data.txt'));
+    check(seen === '5.0 |  | ./data.txt | read | \u2013', 'a run has only what happened in it: ' + seen);
+
+    await open('diff', record('report/times.a'), record('report/times.b'));
+    const mark = '.row[data-program="0"] .mark.a[data-numbers="2"]';
+    await mouse('mouseMoved', await point(mark));
+    check((await text('.tip')).includes('written') && !(await text('.tip')).includes('read'), 'a mark is about its own process: ' + await text('.tip'));
+
+    /* Six shells start a compiler, or become one. */
+    const shells = (name, becomes) => {
+        const events = [start_(1, 0, 0, 'make')];
+        for (let i = 0; i < 6; i++) {
+            const at = 1000 * i, own = 10 + i, child = becomes ? own : 20 + i;
+            events.push(start_(own, at + 100, 1, 'sh', '-c', `cc f${i}.c`), start_(child, at + 200, becomes ? 1 : own, 'cc', `f${i}.c`));
+            if (!becomes) events.push(exit_(child, at + 800));
+            events.push(exit_(own, at + 900));
+        }
+        return write(name, ['make'], [...events, exit_(1, 9000)], 0);
+    };
+    await open('diff', shells('start', false), shells('become', true));
+    check(await headline() === 'No differences' && !(await names_()).includes('only'), 'a shell more is no difference: ' + await names_());
+
+    const words = (name, last) => write(name, ['greet'], [start_(1, 0, 0, 'greet', last), exit_(1, 1000)], 0);
+    await open('diff', words('g1', 'there'), words('g2', 'you'));
+    check((await listed()).join().includes('| there | you |'), 'arguments are no words of ours: ' + await listed());
+
+    const value = (name, value_) => write(name, ['app'], [{ ...start_(1, 0, 0, 'app'), env: ['LANG=' + value_] }, { type: 'env', proc: 1, t: 10, name: 'LANG', set: true, value: value_ }, exit_(1, 1000)], 0);
+    await open('diff', value('long1', 'x'.repeat(200) + '1'), value('long2', 'x'.repeat(200) + '2'));
+    check((await listed()).join().includes('too long to show') && !(await listed()).join().includes('masked'), 'a long value is not hidden: ' + await listed());
+
+    /* Versions of packages belong to no process. */
+    const versions = (name, version, hash) => {
+        const lodash = '$PROJECT/node_modules/lodash/package.json';
+        return write(name, ['app'], [start_(1, 0, 0, 'app'), file_(1, 10, '$PROJECT/.apprc'), file_(1, 20, lodash), file_(1, 30, '$PROJECT/a.txt'), file_(1, 40, '$PROJECT/b.txt'), exit_(1, 1000),
+            ...['.apprc', 'node_modules/lodash/package.json', 'a.txt', 'b.txt'].map(f => ({ type: 'content', path: '$PROJECT/' + f, size: 100, hash }))], 0);
+    };
+    await open('diff', versions('ver1', 1, 'aaaa'), versions('ver2', 2, 'bbbb'));
+    const total = (await listed()).length, visited = [];
+    for (let i = 0; i < total; i++) {
+        await press('n', 78);
+        visited.push((await text('.stepper')).match(/(\d+) \//)?.[1]);
+    }
+    check(total >= 4 && new Set(visited).size === total, 'n goes to all differences: ' + visited);
+
+    /* Far down in a long list. */
+    const list = (name, odd) => write(name, ['app'], [start_(1, 0, 0, 'app'), ...Array.from({ length: 300 }, (_, i) => file_(1, 10 + i, `$PROJECT/f${i}.txt`, i === 280 ? odd : 'ok')), exit_(1, 1000)], 0);
+    await open('diff', list('l1', 'ok'), list('l2', 'missing'));
+    await click('.list .go');
+    check((await text('.step.chosen')).includes('f280.txt'), 'a difference is shown however far down it is: ' + await text('.step.chosen'));
+    await read(`location.hash = ''`);
+    await press('Escape', 27);
+    await read(`location.hash = '#1'`);
+    await sleep(100);
+    check(await count('.step.chosen') === 1, 'also by its address');
+}
+
+/* What does not fit, and names that try to look like something else. */
+async function testNames() {
+    const app = [start_(1, 0, 0, 'app')];
+    const hosts = Array.from({ length: 600 }, (_, i) => ({ type: 'net', proc: 1, t: i + 1, op: 'resolve', result: 'ok', host: `h${i}.example.com`, addrs: ['10.0.0.1'] }));
+    const talks = [...hosts, ...hosts.map((h, i) => ({ type: 'net', proc: 1, t: i + 700, op: 'connect', proto: 'tcp', result: 'ok', host: h.host, addr: `10.0.${i >> 8}.${i & 255}`, port: 443 }))];
+    await open('show', write('hosts', ['app'], [...app, ...talks, file_(1, 2000, '$PROJECT/.env', 'missing'), exit_(1, 3000)], 0));
+    check((await text('.found')).includes('omitted (report size limit)') && (await text('.summary')).includes('.env'), 'what is cut is counted, and leaves room for others: ' + (await text('.found')).slice(-200));
+
+    await open('show', write('spaces', ['app'], [...app, file_(1, 10, '$PROJECT/a  b.txt', 'ok', 'write'), file_(1, 20, '$PROJECT/\u05d0\u05d1', 'ok', 'write'), exit_(1, 1000)], 0));
+    check(await read(`getComputedStyle(document.querySelector('.summary .code')).whiteSpaceCollapse + getComputedStyle(document.querySelector('.summary .code')).unicodeBidi`) === 'preserveisolate', 'two spaces are two, and a name from right to left stays in its place');
+    await open('diff', write('long_a', ['app'], [...app, exit_(1, 1000)], 0), write('long_b', ['app'], [...app, file_(1, 10, '$PROJECT/' + 'x'.repeat(20000), 'ok', 'write'), exit_(1, 1000)], 0));
+    check(await read(`document.querySelector('.timeline').getBoundingClientRect().top < 600`), 'a long name leaves room for the rest');
+
+    /* What is copied can end up where a name is a link or calls somebody. */
+    const bad = '@somebody [x](https://example.com) <img src=x>';
+    const cut = write('signal', ['app'], [...app, { type: 'gap', proc: 1, t: 5, reason: 'static', lost: ['files'], what: '/opt/tool' }, exit_(1, 1000, 0, { signal: bad })], 1);
+    await open('diff', write('fine', ['app'], [...app, exit_(1, 1000)], 0), cut);
+    await read(`navigator.clipboard.writeText = text => { window.copied = text; return Promise.resolve(); }`);
+    await click('.tools button');
+    const copied = await read('window.copied');
+    check(!copied.includes('@somebody') && copied.includes('unknown signal'), 'a signal is no link: ' + copied);
+    check(copied.includes('- Incomplete recording in fine and signal') && copied.includes('- Not recorded in signal: `Statically linked: /opt/tool`'), 'what is missing is copied, too: ' + copied);
+}
+
+/* The page forbids itself to run or load anything else, and says so in a way that works. */
+async function testPolicy() {
+    await open('diff', record('diff/settings.a'), record('diff/settings.b'));
+    const policy = await read(`document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content ?? ''`);
+    check(/^default-src 'none'; script-src 'sha256-[\w+/]+=*'; style-src 'sha256-[\w+/]+=*'; base-uri 'none'; form-action 'none'$/.test(policy), 'the policy: ' + policy);
+    await call('Log.disable');
+    await read(`(() => {
+        const script = document.createElement('script'), button = document.createElement('button');
+        script.textContent = 'window.ran = 1';
+        button.setAttribute('onclick', 'window.ran = 2');
+        document.body.append(script, button);
+        button.click();
+        button.remove();
+        script.remove();
+    })()`);
+    check(await read('window.ran') === undefined, 'nothing else can run');
+    await call('Log.clear');
+    await call('Log.enable');
+}
+
+/* Each word at the run that it belongs to, in all places of the page. */
+async function testLetters() {
+    await open('diff', record('diff/settings.a'), record('diff/settings.b'));
+    const head = await cells('.runs tr');
+    check(head[0][0] === 'A' && head[0][1] === 'settings.a.rec' && head[0][2] === 'exit 0' && head[1][0] === 'B' && head[1][2] === 'exit 1', 'the runs: ' + JSON.stringify(head));
+    check((await cells('.list thead tr'))[0].slice(3, 5).join() === 'A settings.a,B settings.b', 'the columns: ' + JSON.stringify(await cells('.list thead tr')));
+    check((await text('.flag')) === 'B exit 1' && (await text('.row .tags')) === 'B exit 1', 'who failed: ' + await text('.flag') + ', ' + await text('.row .tags'));
+    check(await read(`getComputedStyle(document.querySelector('.list tbody tr td:nth-child(5)')).color === getComputedStyle(document.querySelector('.runs .bad')).color`), 'what failed is red');
+    check(await read(`getComputedStyle(document.querySelector('.list tbody tr td:nth-child(4)')).color !== getComputedStyle(document.querySelector('.runs .bad')).color`), 'and nothing else is');
+    const flag = await read(`(() => { const time = document.querySelector('.ruler .time').getBoundingClientRect(), line = document.querySelector('.grid i.wrong').getBoundingClientRect(); return (line.left - time.left) / time.width; })()`);
+    const ends = await bars(1), last = Math.max(...ends.filter(b => b[1] === 'b').map(b => b[3]));
+    check(Math.abs(flag - last) < 0.01, `the line is where it ended: ${flag}, not ${last}`);
+    await mouse('mouseMoved', await point('.mark'));
+    check(/A read\s+B not found/.test(await text('.tip')), 'and the same in a tooltip: ' + await text('.tip'));
+    await read(`document.querySelector('.title').focus()`);
+    const outline = await read(`(() => { const style = getComputedStyle(document.activeElement); return style.outlineStyle + style.outlineWidth; })()`);
+    check(outline === 'solid2px', 'the focus can be seen: ' + outline);
 }
 
 async function testOneRun() {
@@ -483,6 +700,12 @@ try {
     await testPace();
     await testPlaces();
     await testHidden();
+    await testEnds();
+    await testWho();
+    await testSides();
+    await testNames();
+    await testPolicy();
+    await testLetters();
     await testLarge();
     await testGroups();
     await testCopy();

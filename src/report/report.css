@@ -2,8 +2,8 @@
   color-scheme: light;
   --page: #ffffff; --strip: #f3f3f3; --open: #fafafa; --hover: #f0f4f9; --line: #e2e2e2; --edge: #c8c8c8;
   --control: #8a8a8a; --ink: #1f1f1f; --ink-2: #636363;
-  --a: #257de0; --a-calm: #7ba3d1; --a-ink: #1a5fb0; --a-tile: #dbe8f8;
-  --b: #c97a00; --b-calm: #b5945f; --b-ink: #875100; --b-tile: #f5e6cd;
+  --a: #257de0; --a-calm: #6490c3; --a-ink: #1a5fb0; --a-tile: #dbe8f8;
+  --b: #c97a00; --b-calm: #a98750; --b-ink: #875100; --b-tile: #f5e6cd;
   --bad: #c4243a; --on-bad: #ffffff; --other: #fff8e0; --mark: #ffe58a;
   --c0: #7f7f7f; --c1: #257de0; --c2: #009a7c; --c3: #b8720a; --c4: #6a4ce2; --c5: #c9487f;
   --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -44,7 +44,8 @@ table { border-collapse: collapse; }
 th { font-weight: 500; text-align: left; }
 h2 { font-size: 13px; font-weight: 600; margin: 0; }
 h2 .dim { font-weight: 400; margin-left: 4px; }
-.code { font-family: var(--mono); font-size: 12px; }
+/* Names from right to left must not change the order of what is around them. */
+.code { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; unicode-bidi: isolate; }
 .dim { color: var(--ink-2); }
 .num { font-variant-numeric: tabular-nums; }
 .bad { color: var(--bad); }
@@ -55,7 +56,7 @@ h2 .dim { font-weight: 400; margin-left: 4px; }
 .link { color: var(--a-ink); }
 .key.a { color: var(--a-ink); }
 .key.b { color: var(--b-ink); }
-mark { background: var(--mark); color: inherit; }
+mark { background: var(--mark); color: var(--ink); }
 
 /* Head and result */
 .head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 14px 16px 0; }
@@ -78,6 +79,7 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .list th.num, .list td.num:last-child { padding-right: 0; }
 .list .type { white-space: nowrap; }
 .list .go { cursor: pointer; }
+.list .chosen { outline: 1px solid var(--b-calm); outline-offset: -1px; }
 .list .go:hover { background: var(--hover); }
 .wide { width: 100%; padding: 5px 0; color: var(--a-ink); }
 .wide:hover { text-decoration: underline; }
@@ -206,7 +208,6 @@ dd { margin: 0; overflow-wrap: anywhere; }
   html { scroll-padding-top: 30px; }
   .head, .result, .found, .remarks, .unseen { padding-left: 12px; padding-right: 12px; }
   .runs td:nth-last-child(-n+2) { display: none; }
-  .list .type, .list th:nth-child(2), .list td:nth-last-child(-n+2):not(:nth-child(-n+5)), .list th:nth-last-child(-n+2):not(:nth-child(-n+5)) { display: none; }
   .bar-top { position: static; display: flex; flex-wrap: wrap; height: auto; gap: 6px 12px; padding: 6px 12px; }
   .bar-top h2 { padding: 0; }
   .finder { order: 1; flex: 1 1 100%; }
@@ -230,4 +231,10 @@ dd { margin: 0; overflow-wrap: anywhere; }
   .pair .value.b::before { content: "B "; color: var(--b-ink); }
   .pair .heads .value { display: none; }
 }
-@media print { .finder, .tools, .stepper { display: none; } }
+@media screen and (max-width: 760px) {
+  .list .type, .list th:nth-child(2), .list td:nth-last-child(-n+2):not(:nth-child(-n+5)), .list th:nth-last-child(-n+2):not(:nth-child(-n+5)) { display: none; }
+}
+@media print {
+  .finder, .tools, .stepper { display: none; }
+  .mark, .bar, .tile, .step.other { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}

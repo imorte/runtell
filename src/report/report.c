@@ -20,7 +20,7 @@
  */
 #define MOST_ROWS 5000
 #define MOST_ENTRIES 150000 /* that matter, and as many that do not */
-#define MOST_FINDINGS 500
+#define MOST_FINDINGS 500 /* in each section */
 #define MOST_LINES 40 /* for each list of files */
 
 #define NAME_COLUMNS 100
@@ -127,6 +127,7 @@ typedef struct report {
     size_t name_count;
     rt_map programs; /* hash of a path as it is shown -> a row where that program ran */
     bool lacks_contents; /* the records do not tell what files were like */
+    bool ends_differ;
 } report;
 
 static const rt_trace_place nowhere = {RT_NONE, RT_NONE, {0, 0}, {false, false}};
@@ -235,11 +236,11 @@ static void put_run(report *r, int side, const rt_trace_source *source) {
 /* ---- Programs ---- */
 
 static void put_way(rt_text *out, const rt_process *process) {
-    int count = 0;
+    size_t count = 0;
     put_key(out, "via");
     rt_text_putc(out, '[');
-    for (const rt_program *p = process->first; p && p != process->last && count < LONGEST_WAY;
-         p = p->next, count++) {
+    for (const rt_program *p = process->first; p && p != process->last; p = p->next) {
+        if (count++ >= LONGEST_WAY) continue;
         const char *script = p->event->u.process.script;
         rt_text path = {0};
         rt_show_path(&path, script ? script : p->event->u.process.path, false);
@@ -247,6 +248,7 @@ static void put_way(rt_text *out, const rt_process *process) {
         put_text(out, &path);
     }
     rt_text_putc(out, ']');
+    if (count > LONGEST_WAY) put_number(out, "via_more", count - LONGEST_WAY);
 }
 
 static void put_program_run(rt_text *out, const rt_trace_run *run) {
@@ -260,6 +262,7 @@ static void put_program_run(rt_text *out, const rt_trace_run *run) {
     put_number(out, "start", run->start);
     put_number(out, "end", run->end);
     if (process->exit) put_exit(out, process->exit->u.exit.code, process->exit->u.exit.signal);
+    if (process->took_over) put_bool(out, "exec", true);
     if (process->last) {
         const rt_event *e = process->last->event;
         rt_text command = {0}, path = {0};
@@ -273,26 +276,48 @@ static void put_program_run(rt_text *out, const rt_trace_run *run) {
 }
 
 /* The name in front, and what comes after it. */
-static void put_title(rt_text *out, const rt_process *process) {
+static void make_title(const rt_process *process, rt_text *name, rt_text *arguments) {
     if (!process->last) {
-        put_field(out, "name", "unknown program");
-        put_field(out, "args", "");
+        rt_text_put(name, "unknown program");
         return;
     }
     const rt_event *e = process->last->event;
-    rt_text masked = {0}, name = {0}, all = {0};
+    rt_text masked = {0}, all = {0};
     /* Hides secrets in the whole path: without what is before it, `user:x` looks harmless. */
     rt_mask_string(rt_program_path(e), &masked);
     const char *base = rt_base_name(rt_text_string(&masked));
-    rt_show_command(&name, base, NULL, NAME_COLUMNS);
+    rt_show_command(name, base, NULL, NAME_COLUMNS);
     rt_show_command(&all, base, rt_program_arguments(e), COMMAND_COLUMNS);
-    const bool cut = strncmp(rt_text_string(&all), rt_text_string(&name), name.length) != 0;
-    const char *rest = cut ? "" : rt_text_string(&all) + name.length;
-    if (all.failed || masked.failed) out->failed = true;
-    put_field(out, "args", rest + strspn(rest, " "));
-    put_field_text(out, "name", &name);
+    const bool cut = strncmp(rt_text_string(&all), rt_text_string(name), name->length) != 0;
+    const char *rest = cut ? "" : rt_text_string(&all) + name->length;
+    rt_text_put(arguments, rest + strspn(rest, " "));
+    if (all.failed || masked.failed) name->failed = true;
     rt_text_free(&all);
     rt_text_free(&masked);
+}
+
+/* The arguments can be others in the second run, and then it has a title of its own. */
+static void put_titles(rt_text *out, const rt_trace_row *row) {
+    const rt_process *a = row->runs[0].process, *b = row->runs[1].process;
+    rt_text name = {0}, arguments = {0}, other_name = {0}, other_arguments = {0};
+    make_title(a ? a : b, &name, &arguments);
+    if (a && b) {
+        make_title(b, &other_name, &other_arguments);
+        if (strcmp(rt_text_string(&name), rt_text_string(&other_name)) != 0 ||
+            strcmp(rt_text_string(&arguments), rt_text_string(&other_arguments)) != 0) {
+            put_key(out, "title_b");
+            rt_text_putc(out, '[');
+            put_string(out, rt_text_string(&other_name));
+            rt_text_putc(out, ',');
+            put_string(out, rt_text_string(&other_arguments));
+            rt_text_putc(out, ']');
+        }
+    }
+    if (other_name.failed || other_arguments.failed) out->failed = true;
+    rt_text_free(&other_name);
+    rt_text_free(&other_arguments);
+    put_field_text(out, "args", &arguments);
+    put_field_text(out, "name", &name);
 }
 
 /* Only those that the page needs are in it. */
@@ -333,12 +358,35 @@ static void put_entry(report *r, const rt_trace_entry *e) {
     rt_text_putc(out, ']');
 }
 
+/*
+ * [name, what, when] of the last thing that did not work and that matters, if the program failed.
+ * It can be one that there is no room for.
+ */
+static void put_last_failure(report *r, size_t row, size_t entry) {
+    const rt_trace *t = &r->trace;
+    const rt_trace_run *run = &t->rows[row].runs[0];
+    const rt_event *exit = run->process ? run->process->exit : NULL;
+    const rt_trace_entry *last = NULL;
+    if (t->runs != 1 || !exit || !(exit->u.exit.signal || exit->u.exit.code)) return;
+    for (; entry < t->entry_count && t->entries[entry].row == row; entry++) {
+        const rt_trace_entry *e = &t->entries[entry];
+        const rt_trace_seen *seen = &e->runs[0];
+        if (!e->matters || seen->bad_word == RT_NONE || seen->bad_at > run->end) continue;
+        if (!last || seen->bad_at >= last->runs[0].bad_at) last = e;
+    }
+    if (!last) return;
+    put_key(&r->out, "last");
+    rt_text_format(&r->out, "[%zu,%zu,%" PRIu64 "]", use_name(r, last->name),
+                   use_name(r, last->runs[0].bad_word), last->runs[0].bad_at);
+}
+
 typedef struct budget {
     size_t important;
     size_t quiet;
 } budget;
 
-static void put_program(report *r, size_t row, size_t *entry, budget *left) {
+/* `omitted` is how many of the programs that it has started are not in the page. */
+static void put_program(report *r, size_t row, size_t omitted, size_t *entry, budget *left) {
     static const char *const kinds[RT_TRACE_KINDS] = {"files", "net", "vars"};
     const rt_trace *t = &r->trace;
     const rt_trace_row *one = &t->rows[row];
@@ -346,12 +394,14 @@ static void put_program(report *r, size_t row, size_t *entry, budget *left) {
     size_t dropped = 0, parent = one->parent;
     begin_object(out);
     put_index(out, "up", parent == RT_NONE ? RT_NONE : r->shown_as[parent]);
-    put_title(out, one->runs[0].process ? one->runs[0].process : one->runs[1].process);
+    put_titles(out, one);
     if (one->is_missing) put_bool(out, "missing", true);
     put_key(out, "runs");
     rt_text_putc(out, '[');
     for (int side = 0; side < t->runs; side++) put_program_run(out, &one->runs[side]);
     rt_text_putc(out, ']');
+    if (omitted) put_number(out, "omitted", omitted);
+    put_last_failure(r, row, *entry);
     for (int kind = 0; kind < RT_TRACE_KINDS; kind++) {
         put_key(out, kinds[kind]);
         rt_text_putc(out, '[');
@@ -372,26 +422,54 @@ static void put_program(report *r, size_t row, size_t *entry, budget *left) {
     rt_text_putc(out, '}');
 }
 
-/* Which rows are in the page: those that are talked about first, and always their parents. */
-static size_t choose_rows(report *r, const bool *wanted) {
+typedef struct candidate {
+    size_t row;
+    int rank;
+    uint64_t took;
+} candidate;
+
+static int by_weight(const void *a, const void *b) {
+    const candidate *x = a, *y = b;
+    if (x->rank != y->rank) return x->rank > y->rank ? -1 : 1;
+    if (x->took != y->took) return x->took > y->took ? -1 : 1;
+    return x->row < y->row ? -1 : x->row > y->row;
+}
+
+/*
+ * Which rows are in the page: those that are talked about, then those that failed, then those
+ * that took longest, and always their parents.
+ */
+static bool choose_rows(report *r, const bool *wanted) {
     const rt_trace *t = &r->trace;
+    candidate *list = calloc(t->row_count + 1, sizeof *list);
     size_t count = 0;
-    for (size_t i = 0; i < t->row_count; i++) r->shown_as[i] = RT_NONE;
-    for (int pass = 0; pass < 2; pass++) {
-        for (size_t i = 0; i < t->row_count && count < MOST_ROWS; i++) {
-            if (!pass && !wanted[i]) continue;
-            for (size_t up = i; up != RT_NONE && r->shown_as[up] == RT_NONE;
-                 up = t->rows[up].parent) {
-                r->shown_as[up] = 0;
-                count++;
-            }
+    if (!list) return false;
+    for (size_t i = 0; i < t->row_count; i++) {
+        candidate one = {i, wanted[i] ? 2 : 0, 0};
+        for (int side = 0; side < t->runs; side++) {
+            const rt_trace_run *run = &t->rows[i].runs[side];
+            const rt_event *exit = run->process ? run->process->exit : NULL;
+            if (!run->process) continue;
+            if (run->end - run->start > one.took) one.took = run->end - run->start;
+            if (!one.rank && exit && (exit->u.exit.signal || exit->u.exit.code)) one.rank = 1;
+        }
+        list[i] = one;
+        r->shown_as[i] = RT_NONE;
+    }
+    if (t->row_count > MOST_ROWS) qsort(list, t->row_count, sizeof *list, by_weight);
+    for (size_t i = 0; i < t->row_count && count < MOST_ROWS; i++) {
+        for (size_t up = list[i].row; up != RT_NONE && r->shown_as[up] == RT_NONE;
+             up = t->rows[up].parent) {
+            r->shown_as[up] = 0;
+            count++;
         }
     }
+    free(list);
     count = 0;
     for (size_t i = 0; i < t->row_count; i++) {
         if (r->shown_as[i] != RT_NONE) r->shown_as[i] = count++;
     }
-    return count;
+    return true;
 }
 
 static void put_programs(report *r) {
@@ -399,16 +477,25 @@ static void put_programs(report *r) {
     rt_text *out = &r->out;
     budget left = {MOST_ENTRIES, MOST_ENTRIES};
     size_t entry = 0, hidden = 0;
+    size_t *omitted = calloc(t->row_count + 1, sizeof *omitted);
+    if (!omitted) {
+        out->failed = true;
+        return;
+    }
+    for (size_t i = 0; i < t->row_count; i++) {
+        if (r->shown_as[i] == RT_NONE && t->rows[i].parent != RT_NONE) omitted[t->rows[i].parent]++;
+    }
     put_key(out, "programs");
     rt_text_putc(out, '[');
     for (size_t i = 0; i < t->row_count; i++) {
         if (r->shown_as[i] != RT_NONE) {
-            put_program(r, i, &entry, &left);
+            put_program(r, i, omitted[i], &entry, &left);
         } else {
             hidden++;
             while (entry < t->entry_count && t->entries[entry].row == i) entry++;
         }
     }
+    free(omitted);
     rt_text_putc(out, ']');
     if (hidden) put_number(out, "hidden", hidden);
     rt_text_putc(out, '\n');
@@ -438,6 +525,7 @@ typedef struct findings {
     size_t count;
     size_t capacity;
     size_t more; /* those that are too many */
+    size_t in_section;
     bool failed;
 } findings;
 
@@ -450,10 +538,13 @@ static char *copy_of(findings *f, const char *s) {
 }
 
 static finding *add_finding(findings *f, const char *section, const char *name, const char *what) {
-    if (f->count == MOST_FINDINGS) {
+    /* Those of one section come one after the other. */
+    if (!f->count || strcmp(f->list[f->count - 1].section, section) != 0) f->in_section = 0;
+    if (f->in_section == MOST_FINDINGS) {
         f->more++;
         return NULL;
     }
+    f->in_section++;
     if (f->count == f->capacity) {
         size_t bigger = f->capacity ? f->capacity * 2 : 32;
         finding *list = realloc(f->list, bigger * sizeof *list);
@@ -910,8 +1001,9 @@ static rt_status make_report(report *r, const rt_trace_source *sources, int runs
         rt_trace_matters(t, place);
     }
     rt_trace_sort(t);
-    choose_rows(r, wanted);
+    const bool chosen = choose_rows(r, wanted);
     free(wanted);
+    if (!chosen) return rt_fail(err, RT_ERR_NOMEM, 0, "out of memory");
 
     rt_text_putc(data, '{');
     put_field(data, "tool", r->options->version);
@@ -922,6 +1014,7 @@ static rt_status make_report(report *r, const rt_trace_source *sources, int runs
     rt_text_putc(data, ']');
     put_findings(r, runs == 2 ? "findings" : "summary", f);
     if (r->lacks_contents) put_bool(data, "contents", false);
+    if (r->ends_differ) put_bool(data, "same_exit", false);
     put_field(data, "left", rt_text_string(left));
     put_key(data, "gaps");
     rt_text_putc(data, '[');
@@ -998,6 +1091,7 @@ rt_status rt_report_diff(const rt_record *a, const rt_record *b, const rt_report
             find_differences(&f, &r, &c);
             rt_comparison_rest(&c);
             r.lacks_contents = !c.has_contents;
+            r.ends_differ = !c.same_exit;
             status = make_report(&r, sources, 2, &f, &c.out, page, err);
         }
     }

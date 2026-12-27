@@ -98,10 +98,10 @@ static size_t parent_of(const rt_trace *t, const rt_trace_source *sources,
     size_t found = RT_NONE;
     for (int side = 0; side < t->runs; side++) {
         const rt_process *process = row->runs[side].process;
-        if (!process || process->parent == RT_NO_PROCESS) continue;
-        const size_t parent = t->row_of[side][process->parent];
+        if (!process || process->starter == RT_NO_PROCESS) continue;
+        const size_t parent = t->row_of[side][process->starter];
         const bool alone = t->runs == 2 && !t->rows[parent].runs[!side].process;
-        const bool explained = alone && sources[side].partner[process->parent] != RT_NO_PROCESS;
+        const bool explained = alone && sources[side].partner[process->starter] != RT_NO_PROCESS;
         if (found == RT_NONE || explained) found = parent;
     }
     return found;
@@ -313,6 +313,7 @@ static rt_trace_seen *seen_by(collector *c, size_t row, rt_trace_kind kind, uint
         new_one.name = name;
         new_one.kind = kind;
         new_one.runs[0].word = new_one.runs[1].word = RT_NONE;
+        new_one.runs[0].bad_word = new_one.runs[1].bad_word = RT_NONE;
         t->entries[t->entry_count++] = new_one;
     }
     if (!index) {
@@ -329,6 +330,12 @@ static void see(rt_trace *t, rt_trace_seen *seen, uint8_t rank, const char *word
     seen->word = name_of(t, word, strlen(word));
     seen->rank = rank;
     seen->time = time;
+}
+
+/* `word` is NULL if it has worked. */
+static void note_failure(rt_trace *t, rt_trace_seen *seen, const char *word, uint64_t time) {
+    seen->bad_word = word ? name_of(t, word, strlen(word)) : RT_NONE;
+    seen->bad_at = time;
 }
 
 /* See rt_trace_find. */
@@ -433,6 +440,11 @@ static void add_file(collector *c, size_t row, const rt_event *e, const char *pa
     else if (result == RT_RESULT_DENIED) matters = !only_asked && !file->is_habit;
     rt_trace_seen *seen = seen_by(c, row, RT_TRACE_FILE, 0, name, matters);
     if (!seen) return;
+    note_failure(c->t, seen, result == RT_RESULT_OK        ? NULL
+                             : result == RT_RESULT_MISSING ? "not found"
+                             : result != RT_RESULT_DENIED  ? "failed"
+                             : only_asked                  ? "no access"
+                                                           : "not allowed", time);
     if (result == RT_RESULT_OK) {
         const bool maybe = op == RT_FILE_WRITE && e->u.file.op == RT_FILE_WRITE &&
                            rt_is_open_for_both(c->source->record,
@@ -506,6 +518,10 @@ static void add_connection(collector *c, size_t row, const rt_event *e) {
     rt_trace_seen *seen = seen_by(c, row, RT_TRACE_NET, own.op, name_index, matters);
     if (!seen) return;
     see(c->t, seen, ranks[result], rt_network_verb(&own, result), e->time_us);
+    if (result != RT_RESULT_PENDING) {
+        note_failure(c->t, seen, result == RT_RESULT_OK ? NULL : rt_network_verb(&own, result),
+                     e->time_us);
+    }
     remember(c, row, name_index, rt_network_verb(&own, result), e->time_us);
 }
 
@@ -525,6 +541,7 @@ static void add_lookup(collector *c, size_t row, const rt_event *e) {
     if (seen) {
         see(c->t, seen, e->u.env.is_set ? 2 : 1, value.length ? rt_text_string(&value) : word,
             e->time_us);
+        note_failure(c->t, seen, e->u.env.is_set ? NULL : word, e->time_us);
         remember(c, row, name_index, word, e->time_us);
     }
     if (value.failed) c->t->failed = true;

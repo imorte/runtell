@@ -43,6 +43,10 @@ typedef struct rt_trace_seen {
     size_t word; /* index of "read" or "not found", or RT_NONE if it did not ask */
     uint64_t time;
 
+    /* The last time that it did not work, or RT_NONE if it has worked since then. */
+    size_t bad_word;
+    uint64_t bad_at;
+
     /* Until all events were seen. */
     uint64_t refused_at;
     uint8_t rank;

@@ -5,6 +5,6 @@
 {"section":"Network","name":"api.example.com","a":"resolved","b":"no such host","program":0,"at":[400,400]},
 {"section":"Network","name":"127.0.0.1:3000","a":"listening","b":"in use","program":0,"at":[600,500]},
 {"section":"Network","name":"[::1]:9000","b":"refused","program":0,"at":[null,900]},
-{"section":"Network","name":"api.example.com:443","a":"connected","program":0,"at":[500,null]}],"left":"2 connections","gaps":[[],[]],"programs":[
+{"section":"Network","name":"api.example.com:443","a":"connected","program":0,"at":[500,null]}],"same_exit":false,"left":"2 connections","gaps":[[],[]],"programs":[
 {"up":-1,"args":"app.js","name":"node","runs":[{"start":100,"end":1000,"result":"exit code 0","bad":false,"command":"node app.js","path":"/usr/bin/node","via":[]},{"start":100,"end":1000,"result":"exit code 1","bad":true,"command":"node app.js","path":"/usr/bin/node","via":[]}],"files":[],"net":[[0,1,1,300,2,300],[3,1,4,400,5,400],[6,1,1,500,-1,0],[7,1,8,600,9,500],[10,1,1,800,1,700],[11,1,-1,0,8,800],[12,1,8,900,-1,0],[13,1,-1,0,14,900],[15,0,4,200,4,200],[16,0,-1,0,17,600],[18,0,17,700,-1,0]],"vars":[]}]
 ,"names":["db.example.com:5432","connected","timeout","api.example.com","resolved","no such host","api.example.com:443","127.0.0.1:3000","listening","in use","127.0.0.1:6379","127.0.0.1:45999","127.0.0.1:45001","[::1]:9000","refused","db.example.com","10.0.0.54:53","sent","10.0.0.53:53"]}
