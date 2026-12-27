@@ -137,6 +137,9 @@ if(MSVC)
 endif()
 
 install(TARGETS runtell)
+if(NOT WIN32)
+  install(FILES docs/runtell.1 DESTINATION share/man/man1)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

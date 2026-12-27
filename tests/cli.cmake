@@ -91,3 +91,16 @@ expect(125 "^$" "show has no option -o" -o a show b)
 expect(125 "^$" "no-such.rec: " show ${FIXTURES}/no-such.rec)
 expect(125 "^$" "README.md: this is not a Runtell record .*runtell -o FILE.*runtell -- show"
   show ${FIXTURES}/README.md)
+
+# The manual has the same options as the help.
+execute_process(COMMAND ${RUNTELL} --help OUTPUT_VARIABLE help)
+file(READ ${MANUAL} manual)
+string(REPLACE "\\-" "-" manual "${manual}")
+string(REGEX MATCHALL "--?[a-z]+" options "${help}")
+string(REGEX MATCHALL "--?[a-z]+" described "${manual}")
+list(REMOVE_DUPLICATES options)
+foreach(option IN LISTS options)
+  if(NOT option IN_LIST described)
+    message(SEND_ERROR "docs/runtell.1 says nothing about ${option}")
+  endif()
+endforeach()

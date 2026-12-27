@@ -44,7 +44,7 @@ add_test(NAME made COMMAND test_made)
 add_test(NAME cli COMMAND ${CMAKE_COMMAND}
   -DRUNTELL=$<TARGET_FILE:runtell> -DVERSION=${PROJECT_VERSION}
   -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures -DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cli
-  -P ${CMAKE_CURRENT_SOURCE_DIR}/cli.cmake)
+  -DMANUAL=${PROJECT_SOURCE_DIR}/docs/runtell.1 -P ${CMAKE_CURRENT_SOURCE_DIR}/cli.cmake)
 
 # The whole program with an observer that needs nothing from the system.
 add_executable(runtell_fake ${PROJECT_SOURCE_DIR}/src/cli/main.c unit/fake_observer.c)

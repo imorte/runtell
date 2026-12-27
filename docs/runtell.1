@@ -1,0 +1,97 @@
+.TH RUNTELL 1 2026-12-27
+.SH NAME
+runtell \- run a command and tell what it did
+.SH SYNOPSIS
+.B runtell
+.RB [ \-o
+.IR file ]
+.RB [ \-\-all ]
+.RB [ \-\- ]
+.I command
+.RI [ argument " ...]"
+.br
+.B runtell show
+.I file
+.RB [ \-\-all " | " \-\-html
+.IR page ]
+.br
+.B runtell diff
+.I file file
+.RB [ \-\-all " | " \-\-html
+.IR page ]
+.SH DESCRIPTION
+.B runtell
+runs a command as usual. When it has ended, a summary appears on standard error: which files the
+command read, changed or looked for in vain, which hosts it talked to, which environment variables
+it asked for and which programs it started.
+.PP
+.B runtell show
+prints the summary of a saved record,
+.B runtell diff
+the differences between two of them.
+.PP
+No special rights are needed. What could not be observed is listed under "Not recorded".
+.SH OPTIONS
+.TP
+.BI \-o " file"
+Save a record of the run. Only you can read the file.
+.TP
+.B \-\-all
+Show every file and program, and what is otherwise only counted as noise.
+.TP
+.BI \-\-html " page"
+Write a page with a timeline for a browser instead of text.
+.TP
+.BR \-h ", " \-\-help
+Show a short help.
+.TP
+.B \-\-version
+Show the version.
+.PP
+Put
+.B \-\-
+before a command that is itself called
+.B show
+or
+.B diff
+or begins with a dash.
+.SH EXIT STATUS
+The exit code of the command, or 128 plus the number of the signal that ended it.
+If the command was not run:
+.TP
+.B 125
+.B runtell
+itself failed.
+.TP
+.B 126
+The command cannot be started.
+.TP
+.B 127
+The command does not exist.
+.PP
+.B runtell diff
+exits with 0 if there are no differences besides noise, with 1 if there are some, and with 125 if
+the records cannot be compared.
+.SH EXAMPLES
+.TP
+See what a command does:
+.B runtell npm install
+.TP
+Compare a run that works with one that fails:
+.nf
+.B runtell \-o local.rec npm test
+.B runtell \-o ci.rec npm test
+.B runtell diff local.rec ci.rec
+.fi
+.SH NOTES
+Values of environment variables are not recorded, except those of
+.BR NODE_ENV ", " CI ", " LANG " and " TZ .
+Neither are the contents of files or what is sent over the network. Passwords and tokens in
+arguments and paths are replaced by ***, but recognising them is guesswork: look through a record
+before you give it to somebody.
+.PP
+.B runtell
+is not a sandbox. A program that wants to hide from it can.
+.SH SEE ALSO
+.UR https://github.com/imorte/runtell
+.UE
