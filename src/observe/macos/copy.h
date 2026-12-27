@@ -3,7 +3,7 @@
  *
  * macOS keeps our library out of its own programs because of their signature. A copy
  * with an ad hoc signature is the same program without that protection. Runtell makes
- * one in the session directory when a tool is needed for the first time; it gets
+ * one when a tool is needed for the first time, and keeps it for the next runs. It gets
  * exactly the arguments that the original would have got.
  */
 #ifndef RUNTELL_MACOS_COPY_H
@@ -36,7 +36,8 @@ const char *rt_copy_name(const char *source);
 bool rt_copy_request(const char *session_dir, uint64_t runtell, const char *source,
                      char out[RT_PATH_SIZE]);
 
-/* For Runtell: makes the copy and tries it out. False if it does not work here. */
+/* For Runtell: makes the copy and tries it out, or takes the one that was kept. False if it
+ * does not work here. */
 bool rt_copy_make(const char *session_dir, const char *library, const char *source);
 
 /*
@@ -46,8 +47,8 @@ bool rt_copy_make(const char *session_dir, const char *library, const char *sour
  */
 void rt_copy_begin(const char *session_dir, const char *library, const char *source);
 
-/* Ends the trials that nobody has waited for. */
-void rt_copy_stop(void);
+/* Waits for the trials that nobody has waited for. They cannot be stopped, see copy_make.c. */
+void rt_copy_finish(const char *session_dir);
 
 /* The source with that name, or NULL. */
 const char *rt_copy_source_named(const char *name);

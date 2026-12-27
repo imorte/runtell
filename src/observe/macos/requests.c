@@ -52,7 +52,7 @@ static void refuse(rt_requests *r) {
 
 void rt_requests_close(rt_requests *r) {
     if (r->queue < 0) return;
-    rt_copy_stop();
+    rt_copy_finish(r->session_dir);
     refuse(r);
     if (r->directory >= 0) close(r->directory);
     rt_signals_close(r->signals);

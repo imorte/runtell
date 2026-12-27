@@ -463,6 +463,45 @@ static void test_no_copies(void) {
     no_copies = false;
 }
 
+static bool has_tried(const char *tool) {
+    char trial[PATH_MAX];
+    snprintf(trial, sizeof trial, "%s/copies/%s.trial", session_dir, tool);
+    return access(trial, F_OK) == 0;
+}
+
+static void run_dash(void) {
+    RUN("/bin/dash", "-c", "exit 3");
+    expect(STARTS | GAPS, "1 start 0 /bin/dash | /bin/dash -c exit 3\n1 exit 3\n");
+}
+
+/*
+ * A copy that works is there for the next run, but only as long as it is the right one. Other
+ * tests can use the same directory at this moment.
+ */
+static void test_kept_copies(void) {
+    char kept[PATH_MAX], other[PATH_MAX + 8];
+    struct stat st;
+    bool taken = false;
+    if (confstr(_CS_DARWIN_USER_CACHE_DIR, kept, sizeof kept - 16) == 0) die("confstr");
+    strlcat(kept, "runtell/dash", sizeof kept);
+    snprintf(other, sizeof other, "%s.%d", kept, (int)getpid());
+    run_dash();
+    for (int i = 0; i < 20 && !taken; i++) {
+        run_dash();
+        taken = !has_tried("dash");
+    }
+    if (!taken) fail("the copy is made again every time");
+
+    int fd = open(other, O_WRONLY | O_CREAT | O_EXCL, 0700);
+    if (fd < 0 || write(fd, "#!/bin/sh\nexit 9\n", 17) != 17) die("write");
+    close(fd);
+    if (rename(other, kept) != 0) die("rename");
+    run_dash();
+    if (symlink(actor, other) != 0 || rename(other, kept) != 0) die("symlink");
+    run_dash();
+    if (lstat(kept, &st) != 0 || !S_ISREG(st.st_mode)) fail("the wrong copy is still there");
+}
+
 /* What scripts do most of the time. One line for each file tool that there is a copy of. */
 static void test_file_tools(void) {
     show_existed = true;
@@ -1244,6 +1283,7 @@ const test tests[] = {
     {"failures", test_failures},
     {"sh", test_sh},
     {"no-copies", test_no_copies},
+    {"kept-copies", test_kept_copies},
     {"file-tools", test_file_tools},
     {"file-tools-same", test_file_tools_same},
     {"sh-same", test_sh_same},

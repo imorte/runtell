@@ -19,7 +19,7 @@ belong together: a start, for one, is reported by the parent and by the new prog
 macOS does not load libraries into its own programs. The ones that matter most are shells,
 because they start other programs, `env`, and the tools that scripts use to change files:
 `cat`, `chmod`, `cp`, `install`, `ln`, `ls`, `mkdir`, `mktemp`, `mv`, `rm`, `rmdir`, `tee`
-and `touch`. When one of them is needed for the first time in a run, Runtell copies it into
+and `touch`. When one of them is needed for the first time, Runtell copies it into
 the session directory, gives the copy an ad hoc signature and tries it out. The copy is the
 same program without the protection; it gets exactly the arguments and the `argv[0]` that
 the original would have got, and events name the original. If anything about this fails, the
@@ -28,7 +28,13 @@ stopped or killed.
 
 macOS examines every new program, which takes a moment, but it examines several at the same
 time. So when a script needs the first file tool, Runtell tries all of them and waits for
-that one only. What is still being tried when the command ends is stopped.
+that one only. The others are waited for when the command has ended: if a program is killed while
+macOS examines it, no new program can start on the whole computer for about a minute.
+
+A copy that works is kept in `$(getconf DARWIN_USER_CACHE_DIR)/runtell`, 12 MB at most, and later
+runs take it from there. Before that it is compared with what a new copy would be, byte for byte,
+so it is made again after an update of macOS. The directory belongs to one user, and macOS may
+empty it at any time. A program that changes to another user while it runs does not use it.
 
 A tool gets onto this list only after its copy was compared with the original and did the
 same. Tools with special rights are never copied. `make`, `git`, `python3` and `clang` in
@@ -127,10 +133,9 @@ and returns. They keep running, without being recorded.
 
 ## What is different for the command
 
-- **Time.** The first use of each shell in a run takes about 0.05 seconds longer, because
-  macOS examines the new copy, and so does the first use of a file tool. A script with ten
-  different ones takes about 0.1 seconds longer. If a Mac has never seen the copy of a tool
-  before, it needs about 0.1 seconds more, once. After that, every start costs about 3
+- **Time.** The first use of a shell takes about 0.1 seconds longer, because macOS examines the
+  new copy, and so does the first use of a file tool. That happens once, later runs use the same
+  copies. After that, every start costs about 3
   milliseconds: a `configure` script of 7.5 seconds that starts file tools 480 times takes 1
   to 2 seconds longer. Looking up a variable takes 0.00002 milliseconds longer, a `connect`
   that waits 0.005.

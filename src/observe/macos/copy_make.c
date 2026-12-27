@@ -9,7 +9,6 @@
 #include <libkern/OSByteOrder.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
-#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -160,33 +159,91 @@ static bool write_all(const char *path, const image *im) {
     return close(fd) == 0 && done == im->size;
 }
 
-static bool copy_tool(const char *from, const char *to) {
+/* What a copy of this tool has to be, byte for byte. Unmapped by the caller. */
+static bool make_image(const char *from, image *im) {
     struct stat st;
     int fd = open(from, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
               st.st_size <= MAX_TOOL && !(st.st_mode & (S_ISUID | S_ISGID));
-    image im = {NULL, ok ? (size_t)st.st_size : 0};
-    if (ok) im.data = mmap(NULL, im.size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    im->size = ok ? (size_t)st.st_size : 0;
+    if (ok) im->data = mmap(NULL, im->size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
     close(fd);
-    if (!ok || im.data == MAP_FAILED) return false;
-    ok = rt_may_write(im.size) && !asks_for_policy(&im) && change_tool(&im) && write_all(to, &im);
-    munmap(im.data, im.size);
-    return ok;
+    if (!ok || im->data == MAP_FAILED) return false;
+    if (!asks_for_policy(im) && change_tool(im)) return true;
+    munmap(im->data, im->size);
+    return false;
+}
+
+/* ---- Copies that are kept ---- */
+
+/*
+ * The system examines every new program when it is first started. That takes longer than all the
+ * rest, and while it is under way nothing may happen to the program: if it is killed then, no new
+ * program at all starts for about a minute. So a copy that works is kept for the next runs, in
+ * the directory that macOS has for such files of each user. TMPDIR and HOME do not change where
+ * that is, and nobody else can write to it.
+ */
+static bool kept_path(char out[RT_PATH_SIZE], const char *name, const char *suffix) {
+    struct stat st;
+    size_t size = confstr(_CS_DARWIN_USER_CACHE_DIR, out, RT_PATH_SIZE);
+    if (size == 0 || size > PATH_MAX || out[0] != '/' || geteuid() != getuid()) return false;
+    strlcat(out, "/runtell", RT_PATH_SIZE);
+    mkdir(out, 0700);
+    if (lstat(out, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
+        (st.st_mode & (S_IWGRP | S_IWOTH))) {
+        return false;
+    }
+    strlcat(out, "/", RT_PATH_SIZE);
+    strlcat(out, name, RT_PATH_SIZE);
+    return strlcat(out, suffix, RT_PATH_SIZE) < RT_PATH_SIZE;
+}
+
+/* After an update of macOS, or if somebody has changed it, it is not the same any more. */
+static bool is_same(const char *path, const image *im) {
+    struct stat st;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return false;
+    bool same = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+                (st.st_mode & S_IXUSR) && (uint64_t)st.st_size == im->size;
+    if (same) {
+        void *data = mmap(NULL, im->size, PROT_READ, MAP_PRIVATE, fd, 0);
+        same = data != MAP_FAILED && memcmp(data, im->data, im->size) == 0;
+        if (data != MAP_FAILED) munmap(data, im->size);
+    }
+    close(fd);
+    return same;
+}
+
+/* A second name for the same file is enough: the system knows that it has examined it. */
+static bool take_kept(const char *name, const image *im, const char *to) {
+    char path[RT_PATH_SIZE];
+    return kept_path(path, name, "") && is_same(path, im) && link(path, to) == 0;
+}
+
+/* If this fails, for one because the session is on another disk, the next run makes a new one. */
+static void keep(const char *name, const char *copy) {
+    char path[RT_PATH_SIZE], new[RT_PATH_SIZE], suffix[24];
+    snprintf(suffix, sizeof suffix, ".%d", (int)getpid());
+    if (!kept_path(path, name, "") || !kept_path(new, name, suffix)) return;
+    unlink(new); /* of a Runtell with the same number that was killed right here */
+    if (link(copy, new) == 0 && rename(new, path) != 0) unlink(new);
 }
 
 /* ---- Trying it out ---- */
 
+/* If the system does not get on with one of them, it will not with the others. */
+static bool is_stuck;
+
 static bool wait_for_trial(pid_t pid) {
-    uint64_t limit = rt_clock_us() + TRIAL_TIMEOUT_US;
+    uint64_t limit = rt_clock_us() + (is_stuck ? 0 : TRIAL_TIMEOUT_US);
     int status;
     for (;;) {
         pid_t ended = waitpid(pid, &status, WNOHANG);
         if (ended == pid) return WIFEXITED(status);
         if (ended < 0 && errno != EINTR) return errno == ECHILD; /* SIGCHLD is ignored */
-        if (rt_clock_us() > limit) {
-            kill(pid, SIGKILL);
-            waitpid(pid, &status, 0);
+        if (rt_clock_us() > limit) { /* it is left alone, see kept_path */
+            is_stuck = true;
             return false;
         }
         usleep(TRIAL_STEP_US);
@@ -215,22 +272,31 @@ static void copy_path(char out[RT_PATH_SIZE], const char *session_dir, size_t to
 /*
  * Starts the copy with our library, to look later whether the library reports. For
  * --version no tool in the list does more than to print something, not even read start-up
- * files. If one took it for a file, it would find it in the directory of the trial.
+ * files. If one took it for a file, it would find it in the directory of the trial. It has a
+ * process group of its own, because Ctrl+C must not kill it while the system examines it.
  */
 static bool start_trial(const char *copy, const char *trial, const char *library,
                         const char *name, pid_t *pid) {
     char insert[RT_PATH_SIZE + 32], session[RT_PATH_SIZE + 32];
     posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attributes;
     snprintf(insert, sizeof insert, RT_ENV_INSERT "=%s", library);
     snprintf(session, sizeof session, RT_ENV_SESSION "=0:0:%s", trial);
     char *argv[] = {(char *)(uintptr_t)name, (char *)(uintptr_t) "--version", NULL};
     char *env[] = {insert, session, NULL};
     if (posix_spawn_file_actions_init(&actions) != 0) return false;
-    bool ok = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDWR, 0) == 0 &&
+    if (posix_spawnattr_init(&attributes) != 0) {
+        posix_spawn_file_actions_destroy(&actions);
+        return false;
+    }
+    bool ok = posix_spawnattr_setpgroup(&attributes, 0) == 0 &&
+              posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) == 0 &&
+              posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDWR, 0) == 0 &&
               posix_spawn_file_actions_adddup2(&actions, 0, 1) == 0 &&
               posix_spawn_file_actions_adddup2(&actions, 0, 2) == 0 &&
               posix_spawn_file_actions_addchdir_np(&actions, trial) == 0 &&
-              posix_spawn(pid, copy, &actions, NULL, argv, env) == 0;
+              posix_spawn(pid, copy, &actions, &attributes, argv, env) == 0;
+    posix_spawnattr_destroy(&attributes);
     posix_spawn_file_actions_destroy(&actions);
     return ok;
 }
@@ -249,17 +315,25 @@ static bool is_settled(const char *session_dir, size_t tool, bool *works) {
     return *works || access(path, F_OK) == 0;
 }
 
-static void begin(const char *session_dir, const char *library, size_t tool) {
-    char new[RT_PATH_SIZE], trial[RT_PATH_SIZE];
-    const char *source = rt_copy_sources[tool];
+/* True if there is nothing to wait for. */
+static bool begin(const char *session_dir, const char *library, size_t tool) {
+    char path[RT_PATH_SIZE], new[RT_PATH_SIZE], trial[RT_PATH_SIZE];
+    const char *source = rt_copy_sources[tool], *name = rt_copy_name(source);
+    image im = {NULL, 0};
     bool works;
-    if (trials[tool] || is_settled(session_dir, tool, &works)) return;
+    if (is_settled(session_dir, tool, &works)) return true;
+    if (trials[tool] || !make_image(source, &im)) return false;
+    copy_path(path, session_dir, tool, "");
     copy_path(new, session_dir, tool, ".new");
     copy_path(trial, session_dir, tool, ".trial");
-    if (mkdir(trial, 0700) != 0 || !copy_tool(source, new) ||
-        !start_trial(new, trial, library, rt_copy_name(source), &trials[tool])) {
+    /* Without this check it would matter whether there has been a run before. */
+    bool possible = rt_may_write(im.size), kept = possible && take_kept(name, &im, path);
+    if (!kept && (!possible || mkdir(trial, 0700) != 0 || !write_all(new, &im) ||
+                  !start_trial(new, trial, library, name, &trials[tool]))) {
         trials[tool] = 0;
     }
+    munmap(im.data, im.size);
+    return kept;
 }
 
 static bool finish(const char *session_dir, size_t tool) {
@@ -272,7 +346,10 @@ static bool finish(const char *session_dir, size_t tool) {
     copy_path(new, session_dir, tool, ".new");
     copy_path(path, session_dir, tool, "");
     /* The system examines a new program when it is first started, not when it is renamed. */
-    if (works && rename(new, path) == 0) return true;
+    if (works && rename(new, path) == 0) {
+        keep(rt_copy_name(rt_copy_sources[tool]), path);
+        return true;
+    }
     strlcat(path, RT_COPY_FAILED, RT_PATH_SIZE);
     mkdir(path, 0700);
     return false;
@@ -293,16 +370,12 @@ bool rt_copy_make(const char *session_dir, const char *library, const char *sour
 void rt_copy_begin(const char *session_dir, const char *library, const char *source) {
     size_t tool = find_tool(source);
     if (tool < RT_COPY_FILE_TOOLS) return;
-    begin(session_dir, library, tool); /* the first to be examined */
+    if (begin(session_dir, library, tool)) return; /* else it is the first to be examined */
     for (size_t i = RT_COPY_FILE_TOOLS; i < RT_COPY_SOURCES; i++) begin(session_dir, library, i);
 }
 
-void rt_copy_stop(void) {
+void rt_copy_finish(const char *session_dir) {
     for (size_t i = 0; i < RT_COPY_SOURCES; i++) {
-        if (trials[i]) kill(trials[i], SIGKILL);
-    }
-    for (size_t i = 0; i < RT_COPY_SOURCES; i++) {
-        if (trials[i]) waitpid(trials[i], NULL, 0);
-        trials[i] = 0;
+        if (trials[i]) finish(session_dir, i);
     }
 }
