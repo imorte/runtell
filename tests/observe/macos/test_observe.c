@@ -501,6 +501,13 @@ static void check_kept(const char *kept) {
     if (strcmp(target, kept) != 0) fail("the copy is %s, not %s", target, kept);
     if (lstat(kept, &st) != 0 || !S_ISREG(st.st_mode)) fail("the wrong copy is still there");
     if (st.st_nlink != 1) fail("the copy has %d names", (int)st.st_nlink);
+
+    /* macOS looks around there when the program starts. That is not what the command does. */
+    for (size_t i = 0; i < record.count; i++) {
+        const rt_event *e = &record.events[i];
+        if (e->type != RT_EVENT_FILE) continue;
+        if (strstr(e->u.file.path, "/C/runtell")) fail("an event about %s", e->u.file.path);
+    }
 }
 
 /* Puts something else in the place of the copy, which keeps a name: somebody can be using it. */
@@ -512,6 +519,8 @@ static void replace_kept(const char *kept, const char *other) {
 static void test_kept_copies(void) {
     char kept[PATH_MAX], other[PATH_MAX + 8];
     use_kept_tcsh(kept);
+    unsetenv("LANG"); /* so that it has to look up more */
+    unsetenv("LC_ALL");
     run_tcsh();
     check_kept(kept);
     run_tcsh();

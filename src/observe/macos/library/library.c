@@ -37,6 +37,7 @@ static struct {
     uint64_t runtell;
     char library[PATH_MAX];
     char directory[PATH_MAX];
+    char copies[PATH_MAX]; /* if this is a copy, the directory with all of them, see copy.h */
     char program[RT_PATH_SIZE];
     char **argv;
 } state;
@@ -321,9 +322,20 @@ const char *rt_locate(int fd, const char *path, char **buffer) {
     return NULL;
 }
 
+/* /var and /tmp are links into /private. */
+static const char *without_private(const char *path) {
+    return strncmp(path, "/private/", 9) == 0 ? path + 8 : path;
+}
+
+static bool is_below(const char *path, const char *directory) {
+    size_t n = strlen(directory);
+    return n && strncmp(path, directory, n) == 0 && (path[n] == '/' || path[n] == '\0');
+}
+
 bool rt_is_own_path(const char *path) {
-    size_t n = strlen(state.directory);
-    return strncmp(path, state.directory, n) == 0 && (path[n] == '/' || path[n] == '\0');
+    path = without_private(path);
+    return is_below(path, without_private(state.directory)) ||
+           is_below(path, without_private(state.copies));
 }
 
 /* ---- Loaded libraries ---- */
@@ -406,11 +418,15 @@ static void read_program(char **argv, char *const *env) {
     const char *original = rt_env_get(env, RT_ENV_PROGRAM);
     char *path = rt_buffer_take();
     uint32_t size = RT_PATH_SIZE;
+    const bool found = path && _NSGetExecutablePath(path, &size) == 0;
     state.argv = argv;
     if (original) {
         strlcpy(state.program, original, sizeof state.program);
-    } else if (!path || _NSGetExecutablePath(path, &size) != 0 ||
-               !rt_absolute(NULL, path, state.program)) {
+        /* In the session there is only a link to it. */
+        ssize_t n = found ? readlink(path, state.copies, sizeof state.copies - 1) : -1;
+        while (n > 0 && state.copies[n - 1] != '/') n--;
+        state.copies[n > 0 ? n - 1 : 0] = '\0';
+    } else if (!found || !rt_absolute(NULL, path, state.program)) {
         strlcpy(state.program, "/", sizeof state.program);
     }
     rt_buffer_give(path);
