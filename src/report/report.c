@@ -375,9 +375,10 @@ static void put_last_failure(report *r, size_t row, size_t entry) {
         if (!last || seen->bad_at >= last->runs[0].bad_at) last = e;
     }
     if (!last) return;
+    /* One after the other: compilers do not agree on the order of arguments. */
+    const size_t name = use_name(r, last->name), word = use_name(r, last->runs[0].bad_word);
     put_key(&r->out, "last");
-    rt_text_format(&r->out, "[%zu,%zu,%" PRIu64 "]", use_name(r, last->name),
-                   use_name(r, last->runs[0].bad_word), last->runs[0].bad_at);
+    rt_text_format(&r->out, "[%zu,%zu,%" PRIu64 "]", name, word, last->runs[0].bad_at);
 }
 
 typedef struct budget {
