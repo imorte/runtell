@@ -33,7 +33,8 @@ JOBS = (1, 4)
 # Runtell without -o makes a command that much slower before there is a warning: by so many
 # milliseconds and so many times. Generous, because shared machines are noisy.
 MOST_ADDED = 150
-MOST_TIMES = 3
+MOST_TIMES = {"7500 file events": 15}  # 5 to 8 on Linux, where each one stops the program
+MOST_TIMES_ELSE = 3
 
 
 def find(build, name):
@@ -257,7 +258,8 @@ def measure_slowdown(watcher, build, runs, seconds):
                      for low, taken in zip(best, times)]
             print(f"| {name} | {len(times[0])} | {' | '.join(cells)} | {best[1] / best[0]:.2f} "
                   f"| {best[2] / best[0]:.2f} |", flush=True)
-            if best[1] - best[0] > MOST_ADDED and best[1] / best[0] > MOST_TIMES:
+            most = MOST_TIMES.get(name, MOST_TIMES_ELSE)
+            if best[1] - best[0] > MOST_ADDED and best[1] / best[0] > most:
                 warnings.append(f"{name} takes {best[1] / best[0]:.1f} times as long under Runtell")
     print()
     for warning in warnings:

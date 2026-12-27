@@ -181,9 +181,22 @@ So far it has been tested on macOS 26 and 27 with Apple Silicon, on Debian and U
 on Windows Server 2025, but not yet on Windows 10 or 11, in WSL or on Macs with Intel
 processors.
 
-Commands take longer under Runtell. `npm run` takes about one and a half times as long, and most
-short commands a few hundredths of a second more. It is worst for builds that open files
-hundreds of thousands of times: on Linux those take two to five times as long.
+Commands take longer under Runtell:
+
+| Command | macOS | Linux | Windows |
+| --- | ---: | ---: | ---: |
+| `git status` | 13 → 22 ms | 2 → 11 ms | 27 → 45 ms |
+| `python3 -c pass` | 20 → 33 ms | 13 → 22 ms | 24 → 41 ms |
+| `npm run`, a script that starts `node` | 179 → 207 ms | 110 → 175 ms | 387 → 453 ms |
+| Building 40 C files, one at a time | 4.6 → 5.5 s | 8.8 → 12.7 s | 4.8 → 5.0 s |
+| Building 40 C files, four at a time | 1.7 → 2.2 s | 3.8 → 5.3 s | 3.5 → 3.7 s |
+
+That is the best of up to 20 runs in December 2026, on a MacBook with an M1 Pro and on GitHub's
+machines with Ubuntu x64 and Windows Server 2025. `-o` adds about 20 ms at most to a short command and 25
+to 50 ms to `npm run`, on Linux next to nothing. On macOS and Windows starting a program costs most, 10
+to 20 ms each. On Linux it is opening files, about 0.05 ms each: a program that opens thousands of
+them and does nothing else can take five to eight times as long.
+[`tests/e2e/measure.py`](tests/e2e/measure.py) repeats the measurements.
 
 Runtell sees that a file was opened, not what was done with it afterwards. A file that was
 opened for reading and writing, as databases do, is listed under "Opened for writing".
