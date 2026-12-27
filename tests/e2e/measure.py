@@ -112,7 +112,7 @@ def read_events(path):
             event = json.loads(line)
             if event["type"] in ("header", "end"):
                 continue
-            del event["t"]
+            event.pop("t", None)  # the lines about contents, after the last event, have none
             for key in ("proc", "parent"):
                 if key in event:
                     event[key] = numbers.setdefault(event[key], len(numbers))

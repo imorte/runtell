@@ -147,8 +147,7 @@ jobs:
       # slower, there is a warning.
       - name: Measure noise and slowdown
         if: ${{ !contains(matrix.flags, 'SANITIZE') && !endsWith(matrix.name, 'static') }}
-        continue-on-error: true
-        timeout-minutes: ${{ inputs.measure && 22 || 4 }}
+        timeout-minutes: ${{ inputs.measure && 25 || 6 }}
         shell: bash
         run: |
           python=$(command -v python3 || command -v python)
