@@ -11,40 +11,43 @@ const char rt_json_no_memory[] = "out of memory";
 
 /* ---- Writing ---- */
 
-void rt_json_write_string(FILE *out, const char *s) {
+void rt_json_write_string(rt_text *out, const char *s) {
     const char *end = s + strlen(s);
-    putc('"', out);
+    const char *plain = s; /* from here on everything can be copied as it is */
+    rt_text_putc(out, '"');
     while (s < end) {
         unsigned char c = (unsigned char)*s;
         size_t n = rt_utf8_length(s, end);
-        if (n == 0) {
-            fprintf(out, "\\udc%02x", c);
-            s++;
+        unsigned long point = n > 1 ? rt_utf8_decode(s, n) : c;
+        if (n && c != '"' && c != '\\' && !rt_utf8_is_deceptive(point)) {
+            s += n;
             continue;
         }
-        unsigned long point = n > 1 ? rt_utf8_decode(s, n) : c;
-        if (n > 1 && !rt_utf8_is_deceptive(point)) {
-            fwrite(s, 1, n, out);
+        rt_text_add(out, plain, (size_t)(s - plain));
+        if (n == 0) {
+            rt_text_format(out, "\\udc%02x", c);
+            n = 1;
         } else if (point > 0xFFFF) {
             point -= 0x10000;
-            fprintf(out, "\\u%04lx\\u%04lx", 0xD800 + (point >> 10), 0xDC00 + (point & 0x3FF));
+            rt_text_format(out, "\\u%04lx\\u%04lx", 0xD800 + (point >> 10),
+                           0xDC00 + (point & 0x3FF));
         } else if (c == '"' || c == '\\') {
-            putc('\\', out);
-            putc(c, out);
+            rt_text_putc(out, '\\');
+            rt_text_putc(out, (char)c);
         } else if (c == '\n') {
-            fputs("\\n", out);
+            rt_text_put(out, "\\n");
         } else if (c == '\r') {
-            fputs("\\r", out);
+            rt_text_put(out, "\\r");
         } else if (c == '\t') {
-            fputs("\\t", out);
-        } else if (rt_utf8_is_deceptive(point)) {
-            fprintf(out, "\\u%04lx", point); /* a record can also end up on a terminal */
+            rt_text_put(out, "\\t");
         } else {
-            putc(c, out);
+            rt_text_format(out, "\\u%04lx", point); /* a record can also end up on a terminal */
         }
         s += n;
+        plain = s;
     }
-    putc('"', out);
+    rt_text_add(out, plain, (size_t)(end - plain));
+    rt_text_putc(out, '"');
 }
 
 /* ---- Reading ---- */

@@ -71,25 +71,34 @@ static rt_status show_summary(const rt_record *record, bool all, const rt_run_re
 
 /* ---- Running ---- */
 
-static rt_status write_record(FILE *out, const rt_record *record, rt_error *err) {
+static bool ends_with_gz(const char *path) {
+    const size_t length = strlen(path);
+    const char *end = path + length - (length > 3 ? 3 : 0);
+    return end[0] == '.' && (end[1] == 'g' || end[1] == 'G') && (end[2] == 'z' || end[2] == 'Z');
+}
+
+static rt_status write_record(FILE *out, bool compressed, const rt_record *record,
+                              rt_error *err) {
     rt_writer writer;
-    rt_status status = rt_writer_begin(&writer, out, &record->header, err);
+    rt_status status = rt_writer_begin(&writer, out, compressed, &record->header, err);
     for (size_t i = 0; status == RT_OK && i < record->count; i++) {
         status = rt_writer_event(&writer, &record->events[i], err);
     }
     for (size_t i = 0; status == RT_OK && i < record->content_count; i++) {
         status = rt_writer_content(&writer, &record->contents[i], err);
     }
-    if (status != RT_OK) return status;
     /* Without the last line the record says itself that it was cut short. */
-    if (record->complete) return rt_writer_end(&writer, record->code, record->signal, err);
-    if (fflush(out) == 0) return RT_OK;
-    return rt_fail(err, RT_ERR_IO, 0, "cannot write the record: %s", strerror(errno));
+    if (status == RT_OK && record->complete) {
+        status = rt_writer_end(&writer, record->code, record->signal, err);
+    }
+    const rt_status closed = rt_writer_close(&writer, status == RT_OK ? err : NULL);
+    return status == RT_OK ? closed : status;
 }
 
-static rt_status save(rt_output *output, const rt_record *record, rt_error *err) {
+static rt_status save(rt_output *output, const char *path, const rt_record *record,
+                      rt_error *err) {
     rt_status status = rt_output_open(output, err);
-    if (status == RT_OK) status = write_record(output->file, record, err);
+    if (status == RT_OK) status = write_record(output->file, ends_with_gz(path), record, err);
     if (status == RT_OK) return rt_output_close(output, true, err);
     rt_output_close(output, false, NULL);
     return status;
@@ -201,7 +210,7 @@ int rt_run(const char *const *argv, const char *output_path, bool all) {
     }
 
     /* The command has run. Whatever fails now, its exit code is what counts. */
-    rt_status saved = output_path ? save(&output, &record, &err) : RT_OK;
+    rt_status saved = output_path ? save(&output, output_path, &record, &err) : RT_OK;
     rt_error summary_err = {RT_OK, 0, ""};
     fputc('\n', stderr);
     status = show_summary(&record, all, &result, stderr, &summary_err);

@@ -39,8 +39,21 @@ else()
     target_compile_options(runtell_options INTERFACE
       -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     target_link_options(runtell_options INTERFACE -fsanitize=address,undefined)
-    target_compile_definitions(runtell_options INTERFACE RT_ARENA_EXACT)
+    target_compile_definitions(runtell_options INTERFACE RT_ARENA_EXACT RT_SMALL_PIECES)
   endif()
+endif()
+
+# Other people's code, so without our warnings.
+add_library(runtell_miniz STATIC
+  third_party/miniz/miniz.c
+  third_party/miniz/miniz_tdef.c
+  third_party/miniz/miniz_tinfl.c)
+target_include_directories(runtell_miniz SYSTEM PUBLIC third_party/miniz)
+target_compile_definitions(runtell_miniz PUBLIC MINIZ_NO_ARCHIVE_APIS MINIZ_NO_ZLIB_APIS
+  MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_USE_UNALIGNED_LOADS_AND_STORES=0)
+if(RUNTELL_SANITIZE AND NOT MSVC)
+  target_compile_options(runtell_miniz PRIVATE
+    -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 endif()
 
 add_library(runtell_core STATIC
@@ -51,6 +64,7 @@ add_library(runtell_core STATIC
   src/core/contents.c
   src/core/display.c
   src/core/error.c
+  src/core/gzip.c
   src/core/json.c
   src/core/map.c
   src/core/names.c
@@ -79,7 +93,7 @@ add_library(runtell_core STATIC
   src/report/report.c
   src/report/trace.c
   ${PROJECT_BINARY_DIR}/report_page.c)
-target_link_libraries(runtell_core PUBLIC runtell_options)
+target_link_libraries(runtell_core PUBLIC runtell_options PRIVATE runtell_miniz)
 target_include_directories(runtell_core PRIVATE src/core src/diff src/report)
 
 # The page of a report is a part of the program.

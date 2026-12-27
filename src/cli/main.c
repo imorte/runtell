@@ -16,7 +16,7 @@ static const char help[] =
     "  runtell diff FILE FILE [--all | --html PAGE]\n"
     "\n"
     "Options:\n"
-    "  -o FILE        Save a record of the run to a file\n"
+    "  -o FILE        Save a record of the run to a file, compressed if it ends in .gz\n"
     "      --all      Show everything, not only what fits on a screen\n"
     "      --html PAGE  Make a page with a timeline instead, for a browser\n"
     "  -h, --help     Show this help\n"

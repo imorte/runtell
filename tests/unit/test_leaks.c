@@ -191,11 +191,12 @@ static void test_events(const char *form, const char *const *argv) {
     rt_text text = {0};
     FILE *f = tmpfile();
     if (!f) abort();
-    CHECK(rt_writer_begin(&writer, f, &record.header, NULL) == RT_OK);
+    CHECK(rt_writer_begin(&writer, f, false, &record.header, NULL) == RT_OK);
     for (size_t i = 0; i < record.count; i++) {
         CHECK(rt_writer_event(&writer, &record.events[i], NULL) == RT_OK);
     }
     CHECK(rt_writer_end(&writer, 1, 0, NULL) == RT_OK);
+    CHECK(rt_writer_close(&writer, NULL) == RT_OK);
     read_stream(f, &text);
     look_for_secret("record", form, &text);
     check_summary("summary", form, &record);

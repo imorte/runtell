@@ -1,5 +1,7 @@
 #include "runtell/record.h"
 
+#include "gzip.h"
+
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,20 +53,40 @@ static text load_fixture(const char *dir, const char *name) {
     return t;
 }
 
-static text write_record(const rt_record *r) {
-    rt_writer w;
+static FILE *temporary_file(void) {
     FILE *f = tmpfile();
     if (!f) {
         perror("tmpfile");
         exit(1);
     }
-    CHECK(rt_writer_begin(&w, f, &r->header, NULL) == RT_OK);
+    return f;
+}
+
+static text write_as(const rt_record *r, bool compressed) {
+    rt_writer w;
+    FILE *f = temporary_file();
+    CHECK(rt_writer_begin(&w, f, compressed, &r->header, NULL) == RT_OK);
     for (size_t i = 0; i < r->count; i++) CHECK(rt_writer_event(&w, &r->events[i], NULL) == RT_OK);
     CHECK(rt_writer_end(&w, r->code, r->signal, NULL) == RT_OK);
+    CHECK(rt_writer_close(&w, NULL) == RT_OK);
     rewind(f);
     text t = read_all(f);
     fclose(f);
     return t;
+}
+
+static text write_record(const rt_record *r) {
+    return write_as(r, false);
+}
+
+/* What reading a file with these bytes gives. */
+static rt_status read_bytes(const void *data, size_t length, rt_record *r, rt_error *err) {
+    FILE *f = temporary_file();
+    if (fwrite(data, 1, length, f) != length) abort();
+    rewind(f);
+    rt_status status = rt_record_read(f, r, err);
+    fclose(f);
+    return status;
 }
 
 /* The fixtures are written exactly as the writer would write them. */
@@ -283,6 +305,138 @@ static void test_damaged(const char *dir, const char *name) {
     free(t.data);
 }
 
+/* ---- Compressed ---- */
+
+static text compress(const char *data, size_t length) {
+    FILE *f = temporary_file();
+    rt_gzip *g = rt_gzip_begin(f);
+    if (!g) abort();
+    rt_gzip_write(g, data, length);
+    rt_gzip_end(g);
+    rewind(f);
+    text t = read_all(f);
+    fclose(f);
+    return t;
+}
+
+static void add(text *t, const void *data, size_t length) {
+    memcpy(t->data + t->length, data, length);
+    t->length += length;
+}
+
+static bool is_same_record(const rt_record *r, const text *plain) {
+    text again = write_record(r);
+    bool same = r->complete && again.length == plain->length &&
+                memcmp(again.data, plain->data, plain->length) == 0;
+    free(again.data);
+    return same;
+}
+
+/* Whether reading this gives the record in `plain`. */
+static bool is_record(const text *compressed, const text *plain) {
+    rt_record r;
+    rt_error err = {RT_OK, 0, ""};
+    if (read_bytes(compressed->data, compressed->length, &r, &err) != RT_OK) {
+        fprintf(stderr, "%s\n", err.message);
+        return false;
+    }
+    bool same = is_same_record(&r, plain);
+    rt_record_free(&r);
+    return same;
+}
+
+static void test_compressed(const char *dir, const char *name) {
+    rt_record r;
+    text plain = load_fixture(dir, name);
+    CHECK(rt_record_parse(plain.data, plain.length, &r, NULL) == RT_OK);
+    text first = write_as(&r, true), second = write_as(&r, true);
+    CHECK(first.length < plain.length);
+    CHECK(first.length == second.length && memcmp(first.data, second.data, first.length) == 0);
+    CHECK(is_record(&first, &plain));
+    rt_record_free(&r);
+    free(second.data);
+    free(first.data);
+    free(plain.data);
+}
+
+/* Other programs write more into the header, and several parts one after the other. */
+static void test_other_gzip(const char *dir) {
+    static const char header[] = "\x1f\x8b\x08\x1f\x01\x02\x03\x04\x02\x03"
+                                 "\x05\x00" "extra" "ok.rec\0" "a comment\0" "\x12\x34";
+    text plain = load_fixture(dir, "ok.rec"), all = {malloc(1 << 20), 0};
+    if (!all.data) abort();
+    /* The parts begin and end anywhere, also in the middle of a line. */
+    for (size_t cut = 0; cut <= plain.length; cut += 97) {
+        text a = compress(plain.data, cut), b = compress(plain.data + cut, plain.length - cut);
+        all.length = 0;
+        add(&all, header, sizeof header - 1);
+        add(&all, a.data + 10, a.length - 10);
+        add(&all, b.data, b.length);
+        CHECK(is_record(&all, &plain));
+        free(a.data);
+        free(b.data);
+    }
+    rt_record r;
+    rt_error err = {RT_OK, 0, ""};
+    add(&all, "more", 4);
+    CHECK(read_bytes(all.data, all.length, &r, &err) == RT_ERR_FORMAT);
+    CHECK(strcmp(err.message, "there is something after the compressed data") == 0);
+    free(all.data);
+    free(plain.data);
+}
+
+static void test_damaged_gzip(const char *dir) {
+    text plain = load_fixture(dir, "ok.rec"), t = compress(plain.data, plain.length);
+    rt_record r;
+    /* However much is there, it can be read, but it is never taken for all. */
+    for (size_t length = 0; length < t.length; length++) {
+        rt_status status = read_bytes(t.data, length, &r, NULL);
+        CHECK(status == RT_OK ? !r.complete : status == RT_ERR_FORMAT);
+        if (length > t.length / 2) CHECK(status == RT_OK && r.count > 0);
+        rt_record_free(&r);
+    }
+    /* A few bits do not matter, such as the time in the header. All others are noticed. */
+    for (size_t at = 0; at < t.length; at++) {
+        for (int bit = 0; bit < 8; bit++) {
+            t.data[at] = (char)(t.data[at] ^ 1 << bit);
+            rt_status status = read_bytes(t.data, t.length, &r, NULL);
+            CHECK(status == RT_ERR_FORMAT || !r.complete || is_same_record(&r, &plain));
+            rt_record_free(&r);
+            t.data[at] = (char)(t.data[at] ^ 1 << bit);
+        }
+    }
+    CHECK(is_record(&t, &plain));
+    free(t.data);
+    free(plain.data);
+}
+
+/* A small file must not fill the memory. */
+static void test_bomb(void) {
+    static const char nothing[1 << 20] = {0};
+    text part = compress(nothing, sizeof nothing);
+    for (int more = 0; more < 2; more++) {
+        FILE *f = temporary_file();
+        for (size_t i = 0; i < RT_GZIP_ALWAYS_ALLOWED / sizeof nothing + (more ? 1 : 0); i++) {
+            if (fwrite(part.data, 1, part.length, f) != part.length) abort();
+        }
+        rewind(f);
+        rt_source *source = rt_source_open(f);
+        if (!source) abort();
+        rt_error err = {RT_OK, 0, ""};
+        rt_status status = RT_OK;
+        size_t total = 0;
+        for (size_t length = 1; status == RT_OK && length; total += length) {
+            const char *piece;
+            status = rt_source_read(source, &piece, &length, &err);
+        }
+        CHECK(status == (more ? RT_ERR_FORMAT : RT_OK));
+        CHECK(more ? strstr(err.message, "500 times") != NULL : total == RT_GZIP_ALWAYS_ALLOWED);
+        rt_source_free(source);
+        fclose(f);
+    }
+    free(part.data);
+}
+
 static void test_names(void) {
     rt_file_op op;
     rt_lost lost;
@@ -317,6 +471,7 @@ int main(int argc, char **argv) {
     test_names();
     for (size_t i = 0; i < sizeof fixtures / sizeof *fixtures; i++) {
         test_round_trip(argv[1], fixtures[i]);
+        test_compressed(argv[1], fixtures[i]);
         test_damaged(argv[1], fixtures[i]);
     }
     test_contents(argv[1]);
@@ -325,6 +480,9 @@ int main(int argc, char **argv) {
     test_escapes();
     test_nesting();
     test_cut_short(argv[1]);
+    test_other_gzip(argv[1]);
+    test_damaged_gzip(argv[1]);
+    test_bomb();
     if (failures) fprintf(stderr, "%d checks failed\n", failures);
     return failures ? 1 : 0;
 }

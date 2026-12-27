@@ -137,6 +137,10 @@ A record says which files a person has and which programs they run, so only you 
 the file that `-o` creates. Passwords and tokens in command lines and paths are replaced by
 `***`, the home, project and temporary directories by `~`, `$PROJECT` and `$TMP`.
 
+A record of a large build can have many megabytes. If its name ends in `.gz`, as in
+`runtell -o build.rec.gz make`, it is compressed and 10 to 20 times smaller. `show` and `diff`
+read both kinds.
+
 File contents are never recorded. Of programs, libraries, settings and the files of the project
 the record has the size and a [fingerprint](docs/format.md#contents), to notice that two files
 with the same path are not the same. The fingerprint is so short that many contents share it: it

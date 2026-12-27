@@ -8,6 +8,7 @@
 #include "runtell/error.h"
 #include "runtell/event.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 
@@ -33,20 +34,29 @@ typedef struct rt_content {
 
 /* ---- Writing ---- */
 
+struct rt_writer_buffer;
+
 typedef struct rt_writer {
-    FILE *out;
+    struct rt_writer_buffer *buffer;
     uint64_t events;
 } rt_writer;
 
-/* `out` must be open in binary mode and stays owned by the caller. */
-rt_status rt_writer_begin(rt_writer *w, FILE *out, const rt_header *header, rt_error *err);
+/*
+ * `out` must be open in binary mode and stays owned by the caller. After this rt_writer_close has
+ * to follow, also if something fails.
+ */
+rt_status rt_writer_begin(rt_writer *w, FILE *out, bool compressed, const rt_header *header,
+                          rt_error *err);
 rt_status rt_writer_event(rt_writer *w, const rt_event *event, rt_error *err);
 
 /* After the last event. */
 rt_status rt_writer_content(rt_writer *w, const rt_content *content, rt_error *err);
 
-/* Without this last line the record counts as cut short. Flushes `out`. */
+/* Without this last line the record counts as cut short. */
 rt_status rt_writer_end(rt_writer *w, int64_t code, const char *signal, rt_error *err);
+
+/* Nothing is sure to be in the file before this. Flushes `out`. */
+rt_status rt_writer_close(rt_writer *w, rt_error *err);
 
 /* ---- Reading ---- */
 
@@ -73,7 +83,7 @@ typedef struct rt_record {
 
 /*
  * On success the caller frees `out` with rt_record_free. On failure `out` is
- * already empty; freeing it again does no harm.
+ * already empty; freeing it again does no harm. A file can be compressed, a text cannot.
  */
 rt_status rt_record_read(FILE *in, rt_record *out, rt_error *err);
 rt_status rt_record_parse(const char *text, size_t length, rt_record *out, rt_error *err);

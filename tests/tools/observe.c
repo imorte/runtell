@@ -47,18 +47,22 @@ int main(int argc, char **argv) {
     output o = {{NULL, 0}, RT_OK, {RT_OK, 0, ""}};
     rt_sink sink = {save, &o};
 
-    o.status = rt_writer_begin(&o.writer, f, &header, &o.err);
+    o.status = rt_writer_begin(&o.writer, f, false, &header, &o.err);
     if (o.status == RT_OK) {
         rt_error err = {RT_OK, 0, ""};
         rt_status status = observer->run(&options, sink, &result, &err);
         if (status != RT_OK) {
             fprintf(stderr, "observe: %s\n", err.message);
+            rt_writer_close(&o.writer, NULL);
             fclose(f);
             return status == RT_ERR_NOT_FOUND ? 127 : status == RT_ERR_NOT_RUNNABLE ? 126 : 125;
         }
     }
     if (o.status == RT_OK) {
         o.status = rt_writer_end(&o.writer, result.code, rt_signal_name(result.signal), &o.err);
+    }
+    if (rt_writer_close(&o.writer, o.status == RT_OK ? &o.err : NULL) != RT_OK) {
+        o.status = RT_ERR_IO;
     }
     fclose(f);
     if (o.status != RT_OK) fprintf(stderr, "observe: %s\n", o.err.message);

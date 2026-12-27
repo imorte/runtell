@@ -1,7 +1,9 @@
 #include "runtell/record.h"
 
 #include "arena.h"
+#include "gzip.h"
 #include "json.h"
+#include "text.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -13,23 +15,23 @@
 
 /* ---- Writing ---- */
 
-static void put_string(FILE *out, const char *key, const char *value) {
+static void put_string(rt_text *out, const char *key, const char *value) {
     if (!value) return;
-    fprintf(out, ",\"%s\":", key);
+    rt_text_format(out, ",\"%s\":", key);
     rt_json_write_string(out, value);
 }
 
-static void put_strings(FILE *out, const char *key, const char *const *list) {
+static void put_strings(rt_text *out, const char *key, const char *const *list) {
     if (!list) return;
-    fprintf(out, ",\"%s\":[", key);
+    rt_text_format(out, ",\"%s\":[", key);
     for (size_t i = 0; list[i]; i++) {
-        if (i) putc(',', out);
+        if (i) rt_text_putc(out, ',');
         rt_json_write_string(out, list[i]);
     }
-    putc(']', out);
+    rt_text_putc(out, ']');
 }
 
-static void put_parts(FILE *out, const char *key, unsigned parts) {
+static void put_parts(rt_text *out, const char *key, unsigned parts) {
     const char *names[5];
     size_t n = 0;
     for (unsigned bit = 1; bit <= RT_LOST_CHILDREN; bit <<= 1) {
@@ -39,16 +41,43 @@ static void put_parts(FILE *out, const char *key, unsigned parts) {
     put_strings(out, key, names);
 }
 
-static rt_status finish_line(rt_writer *w, rt_error *err) {
-    putc('\n', w->out);
-    if (ferror(w->out)) return rt_fail(err, RT_ERR_IO, 0, "cannot write the record: %s", strerror(errno));
-    return RT_OK;
+/* Lines are written many at a time. */
+#define ENOUGH ((size_t)64 * 1024)
+
+struct rt_writer_buffer {
+    FILE *out;
+    rt_gzip *gzip; /* NULL if the record is not compressed */
+    rt_text text;
+};
+
+static rt_status write_text(rt_writer *w, rt_error *err) {
+    struct rt_writer_buffer *b = w->buffer;
+    if (b->text.failed) return rt_fail(err, RT_ERR_NOMEM, 0, "%s", rt_json_no_memory);
+    if (b->gzip) rt_gzip_write(b->gzip, rt_text_string(&b->text), b->text.length);
+    else fwrite(rt_text_string(&b->text), 1, b->text.length, b->out);
+    rt_text_clear(&b->text);
+    if (!ferror(b->out)) return RT_OK;
+    return rt_fail(err, RT_ERR_IO, 0, "cannot write the record: %s", strerror(errno));
 }
 
-rt_status rt_writer_begin(rt_writer *w, FILE *out, const rt_header *h, rt_error *err) {
-    w->out = out;
+static rt_status finish_line(rt_writer *w, rt_error *err) {
+    rt_text_put(&w->buffer->text, "}\n");
+    return w->buffer->text.length < ENOUGH ? RT_OK : write_text(w, err);
+}
+
+rt_status rt_writer_begin(rt_writer *w, FILE *file, bool compressed, const rt_header *h,
+                          rt_error *err) {
     w->events = 0;
-    fprintf(out, "{\"type\":\"header\",\"format\":%d", RT_FORMAT_VERSION);
+    w->buffer = calloc(1, sizeof *w->buffer);
+    if (w->buffer) w->buffer->out = file;
+    if (w->buffer && compressed) w->buffer->gzip = rt_gzip_begin(file);
+    /* Room for a long line, too: later there may be no memory, and the events count all the same. */
+    if (!w->buffer || (compressed && !w->buffer->gzip) ||
+        !rt_text_reserve(&w->buffer->text, 2 * ENOUGH)) {
+        return rt_fail(err, RT_ERR_NOMEM, 0, "%s", rt_json_no_memory);
+    }
+    rt_text *out = &w->buffer->text;
+    rt_text_format(out, "{\"type\":\"header\",\"format\":%d", RT_FORMAT_VERSION);
     put_string(out, "tool", h->tool);
     put_string(out, "os", h->os);
     put_string(out, "arch", h->arch);
@@ -56,25 +85,24 @@ rt_status rt_writer_begin(rt_writer *w, FILE *out, const rt_header *h, rt_error 
     put_string(out, "cwd", h->cwd);
     put_strings(out, "argv", h->argv);
     put_parts(out, "watched", h->watched);
-    putc('}', out);
     return finish_line(w, err);
 }
 
 rt_status rt_writer_event(rt_writer *w, const rt_event *e, rt_error *err) {
-    FILE *out = w->out;
-    fprintf(out, "{\"type\":\"%s\",\"proc\":%" PRIu64 ",\"t\":%" PRIu64, rt_event_type_name(e->type),
-            e->proc, e->time_us);
+    rt_text *out = &w->buffer->text;
+    rt_text_format(out, "{\"type\":\"%s\",\"proc\":%" PRIu64 ",\"t\":%" PRIu64,
+                   rt_event_type_name(e->type), e->proc, e->time_us);
     switch (e->type) {
     case RT_EVENT_PROCESS:
-        fprintf(out, ",\"parent\":%" PRIu64, e->u.process.parent);
+        rt_text_format(out, ",\"parent\":%" PRIu64, e->u.process.parent);
         put_string(out, "path", e->u.process.path);
         put_strings(out, "argv", e->u.process.argv);
         put_string(out, "script", e->u.process.script);
         put_strings(out, "env", e->u.process.env);
-        if (e->u.process.same_env) fputs(",\"same_env\":true", out);
+        if (e->u.process.same_env) rt_text_put(out, ",\"same_env\":true");
         break;
     case RT_EVENT_EXIT:
-        fprintf(out, ",\"code\":%" PRId64, e->u.exit.code);
+        rt_text_format(out, ",\"code\":%" PRId64, e->u.exit.code);
         put_string(out, "signal", e->u.exit.signal);
         break;
     case RT_EVENT_FILE:
@@ -83,7 +111,8 @@ rt_status rt_writer_event(rt_writer *w, const rt_event *e, rt_error *err) {
         put_string(out, "path", e->u.file.path);
         put_string(out, "to", e->u.file.to);
         if (e->u.file.existed != RT_EXISTED_UNKNOWN) {
-            fprintf(out, ",\"existed\":%s", e->u.file.existed == RT_EXISTED_YES ? "true" : "false");
+            rt_text_format(out, ",\"existed\":%s",
+                           e->u.file.existed == RT_EXISTED_YES ? "true" : "false");
         }
         break;
     case RT_EVENT_NET:
@@ -95,11 +124,11 @@ rt_status rt_writer_event(rt_writer *w, const rt_event *e, rt_error *err) {
         put_string(out, "host", e->u.net.host);
         put_string(out, "addr", e->u.net.addr);
         put_strings(out, "addrs", e->u.net.addrs);
-        if (e->u.net.port) fprintf(out, ",\"port\":%d", e->u.net.port);
+        if (e->u.net.port) rt_text_format(out, ",\"port\":%d", e->u.net.port);
         break;
     case RT_EVENT_ENV:
         put_string(out, "name", e->u.env.name);
-        fprintf(out, ",\"set\":%s", e->u.env.is_set ? "true" : "false");
+        rt_text_format(out, ",\"set\":%s", e->u.env.is_set ? "true" : "false");
         put_string(out, "value", e->u.env.value);
         break;
     case RT_EVENT_GAP:
@@ -108,29 +137,39 @@ rt_status rt_writer_event(rt_writer *w, const rt_event *e, rt_error *err) {
         put_string(out, "what", e->u.gap.what);
         break;
     }
-    putc('}', out);
     w->events++;
     return finish_line(w, err);
 }
 
 rt_status rt_writer_content(rt_writer *w, const rt_content *content, rt_error *err) {
-    fputs("{\"type\":\"content\"", w->out);
-    put_string(w->out, "path", content->path);
-    fprintf(w->out, ",\"size\":%" PRIu64, content->size);
-    put_string(w->out, "hash", content->hash);
-    putc('}', w->out);
+    rt_text *out = &w->buffer->text;
+    rt_text_put(out, "{\"type\":\"content\"");
+    put_string(out, "path", content->path);
+    rt_text_format(out, ",\"size\":%" PRIu64, content->size);
+    put_string(out, "hash", content->hash);
     w->events++;
     return finish_line(w, err);
 }
 
 rt_status rt_writer_end(rt_writer *w, int64_t code, const char *signal, rt_error *err) {
-    fprintf(w->out, "{\"type\":\"end\",\"events\":%" PRIu64 ",\"code\":%" PRId64, w->events, code);
-    put_string(w->out, "signal", signal);
-    putc('}', w->out);
-    rt_status status = finish_line(w, err);
-    if (status == RT_OK && fflush(w->out) != 0) {
+    rt_text *out = &w->buffer->text;
+    rt_text_format(out, "{\"type\":\"end\",\"events\":%" PRIu64 ",\"code\":%" PRId64, w->events,
+                   code);
+    put_string(out, "signal", signal);
+    return finish_line(w, err);
+}
+
+rt_status rt_writer_close(rt_writer *w, rt_error *err) {
+    struct rt_writer_buffer *b = w->buffer;
+    if (!b) return RT_OK;
+    rt_status status = write_text(w, err);
+    if (b->gzip) rt_gzip_end(b->gzip);
+    if (status == RT_OK && (fflush(b->out) != 0 || ferror(b->out))) {
         status = rt_fail(err, RT_ERR_IO, 0, "cannot write the record: %s", strerror(errno));
     }
+    rt_text_free(&b->text);
+    free(b);
+    w->buffer = NULL;
     return status;
 }
 
@@ -429,38 +468,49 @@ rt_status rt_record_parse(const char *text, size_t length, rt_record *out, rt_er
     return reader_finish(&r, status);
 }
 
+/* `rest` is the beginning of a line whose end was not in the pieces so far. */
+static rt_status read_piece(reader *r, rt_text *rest, const char *piece, size_t length) {
+    const char *end = piece + length;
+    rt_status status = RT_OK;
+    while (status == RT_OK && piece < end) {
+        const char *newline = memchr(piece, '\n', (size_t)(end - piece));
+        const size_t more = (size_t)((newline ? newline : end) - piece);
+        if (more > MAX_LINE - rest->length) {
+            return rt_fail(r->err, RT_ERR_FORMAT, r->line + 1, "the line is too long");
+        }
+        if (newline && !rest->length) {
+            status = read_line(r, piece, more);
+        } else {
+            rt_text_add(rest, piece, more);
+            if (rest->failed) {
+                return rt_fail(r->err, RT_ERR_NOMEM, r->line + 1, "%s", rt_json_no_memory);
+            }
+            if (newline) {
+                status = read_line(r, rest->data, rest->length);
+                rt_text_clear(rest);
+            }
+        }
+        piece += more + (newline != NULL);
+    }
+    return status;
+}
+
 rt_status rt_record_read(FILE *in, rt_record *out, rt_error *err) {
     reader r;
+    rt_text rest = {0};
     rt_status status = RT_OK;
-    char *line = NULL;
-    size_t length = 0, capacity = 0;
-    int c;
+    rt_source *source = rt_source_open(in);
     reader_begin(&r, out, err);
-    while (status == RT_OK && (c = getc(in)) != EOF) {
-        if (c == '\n') {
-            status = read_line(&r, line ? line : "", length);
-            length = 0;
-            continue;
-        }
-        if (length == capacity) {
-            size_t bigger = capacity ? capacity * 2 : 4096;
-            char *copy = bigger <= MAX_LINE ? realloc(line, bigger) : NULL;
-            if (!copy) {
-                status = bigger > MAX_LINE
-                             ? rt_fail(err, RT_ERR_FORMAT, r.line + 1, "the line is too long")
-                             : rt_fail(err, RT_ERR_NOMEM, r.line + 1, "%s", rt_json_no_memory);
-                break;
-            }
-            line = copy;
-            capacity = bigger;
-        }
-        line[length++] = (char)c;
+    if (!source) return rt_fail(err, RT_ERR_NOMEM, 0, "%s", rt_json_no_memory);
+    for (size_t length = 1; status == RT_OK && length;) {
+        const char *piece;
+        status = rt_source_read(source, &piece, &length, err);
+        if (status == RT_OK) status = read_piece(&r, &rest, piece, length);
     }
-    if (status == RT_OK && ferror(in)) {
-        status = rt_fail(err, RT_ERR_IO, 0, "cannot read the record: %s", strerror(errno));
-    }
-    if (status == RT_OK) status = read_last_line(&r, line ? line : "", length);
-    free(line);
+    if (status == RT_OK) status = read_last_line(&r, rt_text_string(&rest), rest.length);
+    if (rt_source_is_cut(source)) out->complete = false;
+    rt_text_free(&rest);
+    rt_source_free(source);
     return reader_finish(&r, status);
 }
 

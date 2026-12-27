@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool reserve(rt_text *t, size_t more) {
+bool rt_text_reserve(rt_text *t, size_t more) {
     if (t->failed) return false;
     if (more < t->capacity - t->length) return true;
     if (more > SIZE_MAX / 4 || t->length > SIZE_MAX / 4) {
@@ -28,7 +28,7 @@ static bool reserve(rt_text *t, size_t more) {
 }
 
 void rt_text_add(rt_text *t, const char *s, size_t length) {
-    if (!reserve(t, length)) return;
+    if (!rt_text_reserve(t, length)) return;
     if (length) memcpy(t->data + t->length, s, length);
     t->length += length;
     t->data[t->length] = '\0';
@@ -48,7 +48,7 @@ void rt_text_format(rt_text *t, const char *format, ...) {
     int n = vsnprintf(NULL, 0, format, args);
     va_end(args);
     if (n < 0) t->failed = true;
-    if (n < 0 || !reserve(t, (size_t)n)) return;
+    if (n < 0 || !rt_text_reserve(t, (size_t)n)) return;
     va_start(args, format);
     vsnprintf(t->data + t->length, (size_t)n + 1, format, args);
     va_end(args);

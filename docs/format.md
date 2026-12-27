@@ -134,6 +134,17 @@ changed are left out. There is no `hash` for files that keep passwords or keys, 
 command ended. A record without this line, or with a different number of events, was
 cut short. It can still be read, but tools must say that it is incomplete.
 
+## Compressed records
+
+A record can be compressed with gzip. Runtell does that itself if the name of the file ends in
+`.gz`, and it is the same as `gzip local.rec`: `gunzip` gives back the text described here. Whether
+a file is compressed shows in its first two bytes, `1f 8b`, and not in its name.
+
+If the end of a compressed file is missing, the rest can be read and counts as cut short. If its
+checksum is wrong, it is refused. So is a file that gets more than 256 MiB large and more than 500
+times larger when it is unpacked: real records get 10 to 40 times larger, and a small file must
+not fill the memory. `gunzip` helps if such a record is real after all.
+
 ## Paths
 
 Paths are absolute and use `/` on every system; Windows drive letters are upper case

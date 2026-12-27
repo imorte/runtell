@@ -64,7 +64,7 @@ function shortPath(path, most) {
 /* ---- Words ---- */
 
 /* The runs go by the names of their records, if those can stand in a sentence. */
-const bare = runs.map(r => r.name.replace(/\.rec$/, ''));
+const bare = runs.map(r => r.name.replace(/\.rec(\.gz)?$/, ''));
 /* A record that is called b could be A. */
 const canSay = bare[0] !== bare[1] &&
     bare.every(n => /^\w[\w .-]{0,19}$/.test(n) && !/^[ab]$/i.test(n));

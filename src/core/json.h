@@ -9,11 +9,11 @@
 #define RUNTELL_JSON_H
 
 #include "arena.h"
+#include "text.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 
 typedef enum rt_json_kind {
     RT_JSON_BOOL,
@@ -54,7 +54,7 @@ const char *rt_json_parse(const char *text, size_t length, rt_arena *arena, rt_j
 /* NULL if there is no such key. */
 const rt_json_value *rt_json_get(const rt_json_object *object, const char *key);
 
-/* Writes a quoted string. Errors are left for ferror(). */
-void rt_json_write_string(FILE *out, const char *s);
+/* Adds a quoted string. */
+void rt_json_write_string(rt_text *out, const char *s);
 
 #endif

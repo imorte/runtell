@@ -6,6 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 const [runtell, browser, records, directory] = process.argv.slice(2);
 const profile = path.join(directory, 'profile');
@@ -442,6 +443,12 @@ async function testEnds() {
     const deploy = (name, target, code) => write(name, ['sh'], [start_(1, 0, 0, 'sh'), start_(2, 1000, 1, 'deploy', '--target=' + target), exit_(2, 2000, code), exit_(1, 3000, code)], code);
     await open('diff', deploy('stage', 'staging', 0), deploy('live', 'production', 1));
     check(await headline() === 'deploy --target=production: exit 1 in live, exit 0 in stage', 'the arguments are those of the run that failed: ' + await headline());
+
+    /* A compressed record goes by the same name. */
+    const zipped = path.join(directory, 'zipped.rec.gz');
+    fs.writeFileSync(zipped, gzipSync(fs.readFileSync(run('zipped', 1))));
+    await open('diff', run('plain', 0), zipped);
+    check(await headline() === 'app: exit 1 in zipped, exit 0 in plain', 'a compressed record: ' + await headline());
 
     /* A record with the name of the other run. */
     await open('diff', run('b', 0), run('a', 1));
