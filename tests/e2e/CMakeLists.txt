@@ -15,14 +15,14 @@ endif()
 file(REAL_PATH ${PROJECT_BINARY_DIR} build_dir)
 set(run_dir ${build_dir}/tests/e2e/run)
 set(probe_dir ${build_dir}/tests/probes/bin)
-set(library_dir ${build_dir}/lib/runtell)
+set(library_dir ${tested_libraries})
 
 function(add_e2e_test name level)
   cmake_parse_arguments(PARSE_ARGV 2 arg "" "EXPECT;FILES;TIMEOUT" "COMMAND;ALONE;LABELS;FIXTURES")
   if(level STREQUAL "observe")
-    set(tool $<TARGET_FILE:observe>)
+    set(tool ${tested_observe})
   else()
-    set(tool $<TARGET_FILE:runtell>)
+    set(tool ${tested_runtell})
   endif()
   add_test(NAME ${level}.${name} COMMAND ${CMAKE_COMMAND}
     -DLEVEL=${level}
@@ -62,7 +62,7 @@ add_test(NAME checker COMMAND ${CMAKE_COMMAND}
   -P ${CMAKE_CURRENT_SOURCE_DIR}/checker/test.cmake)
 
 add_test(NAME runtell.contract COMMAND ${CMAKE_COMMAND}
-  -DTOOL=$<TARGET_FILE:runtell>
+  -DTOOL=${tested_runtell}
   -DPROBE_DIR=${probe_dir}
   -DSUFFIX=${CMAKE_EXECUTABLE_SUFFIX}
   -DFIXTURES=${PROJECT_SOURCE_DIR}/tests/fixtures
@@ -71,12 +71,12 @@ add_test(NAME runtell.contract COMMAND ${CMAKE_COMMAND}
   -DOBSERVER_BUILT=${observer_built}
   -P ${CMAKE_CURRENT_SOURCE_DIR}/contract.cmake)
 add_test(NAME runtell.show COMMAND ${CMAKE_COMMAND}
-  -DTOOL=$<TARGET_FILE:runtell>
+  -DTOOL=${tested_runtell}
   -DFIXTURES=${PROJECT_SOURCE_DIR}/tests/fixtures
   -DROOT=${run_dir}/runtell.show
   -P ${CMAKE_CURRENT_SOURCE_DIR}/show.cmake)
 add_test(NAME runtell.diff COMMAND ${CMAKE_COMMAND}
-  -DTOOL=$<TARGET_FILE:runtell>
+  -DTOOL=${tested_runtell}
   -DROOT=${run_dir}/runtell.diff
   -DOBSERVER_BUILT=${observer_built}
   -P ${CMAKE_CURRENT_SOURCE_DIR}/diff.cmake)

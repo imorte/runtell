@@ -58,8 +58,8 @@ function(add_observe_tests program)
   add_executable(${program} ${program}.c harness.c)
   target_link_libraries(${program} PRIVATE runtell_core)
   foreach(name ${ARGN})
-    add_test(NAME macos-${name} COMMAND ${program} $<TARGET_FILE:observe>
-      ${RUNTELL_LIBRARY_DIR} ${programs} ${CMAKE_CURRENT_BINARY_DIR}/work ${name})
+    add_test(NAME macos-${name} COMMAND ${program} ${tested_observe}
+      ${tested_libraries} ${programs} ${CMAKE_CURRENT_BINARY_DIR}/work ${name})
     set_tests_properties(macos-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
   endforeach()
 endfunction()
@@ -92,6 +92,6 @@ add_test(NAME macos-timeline COMMAND test_timeline ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(macos-timeline PROPERTIES TIMEOUT 60)
 
 add_test(NAME macos-oldest-system COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:runtell> -DPROGRAM_OLDEST=${CMAKE_OSX_DEPLOYMENT_TARGET}
+  -DPROGRAM=${tested_runtell} -DPROGRAM_OLDEST=${CMAKE_OSX_DEPLOYMENT_TARGET}
   -DLIBRARY=$<TARGET_FILE:runtell_library> -DLIBRARY_OLDEST=11.0
   -P ${CMAKE_CURRENT_SOURCE_DIR}/oldest.cmake)

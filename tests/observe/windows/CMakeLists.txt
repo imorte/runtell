@@ -54,7 +54,7 @@ endforeach()
 
 foreach(name IN LISTS tests)
   add_test(NAME windows-${name} COMMAND test_windows ${name}
-    $<TARGET_FILE:observe> ${RUNTELL_LIBRARY_DIR} ${PROBE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/scratch)
+    ${tested_observe} ${tested_libraries} ${PROBE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/scratch)
   set_tests_properties(windows-${name} PROPERTIES TIMEOUT 240)
 endforeach()
 # They measure time, or keep all processors busy with new processes.

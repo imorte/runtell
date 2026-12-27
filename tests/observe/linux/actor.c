@@ -45,6 +45,9 @@
 #ifndef SYS_clone3
 #define SYS_clone3 435
 #endif
+#ifndef STATX_ALL /* musl before 1.2.5 */
+#define STATX_ALL 0xfffu
+#endif
 #ifndef SYS_openat2
 #define SYS_openat2 437
 #endif

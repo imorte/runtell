@@ -1,7 +1,8 @@
 # Watching a command on Linux
 
-Works on x86_64 and arm64 with Linux 5.3 or newer. Older systems, and systems that do
-not allow `ptrace`, run the command as usual and report one gap for everything.
+Works on x86_64 and arm64 with Linux 5.3 or newer, as in Ubuntu 20.04, Debian 11 and version 9 of
+Red Hat Enterprise Linux and its relatives. Older systems, such as version 8 of those (Linux 4.18),
+and systems that do not allow `ptrace`, run the command as usual and report one gap for everything.
 
 ## How it works
 
@@ -108,8 +109,8 @@ It must fit every program and not be noticed.
   libraries that the loader keeps for debuggers. Asking the loader could wait for ever in a child
   after `fork`, and sanitizers are in front of it.
 - **It starts first.** glibc starts it before all other libraries, so that none of them can make a
-  copy of the environment with our entry. If another library insists on being the first one, the
-  entry is taken out of the copy.
+  copy of the environment with our entry. If another library insists on being the first one, as
+  the one for threads did before glibc 2.34, the entry is taken out of the copy.
 - **Programs that restrict themselves** with seccomp could be ended for a call that they do not
   expect. The tracer sees the filter coming and tells the library to be quiet, and the library
   asks right before every report. A child has the memory of its parent after `vfork`: the parent
@@ -140,7 +141,8 @@ These are missing without a gap:
   sockets that a static program uses inside `getaddrinfo`.
 - Lookups of variables in the same programs, in those with a `getenv` of their own, such as
   bash, and in those that go through all variables.
-- The outcome of a connection if the program closes it without having asked.
+- The outcome of a connection if the program closes it without having asked. Before Linux 5.6 also
+  if it never asks: the connection stays `pending`.
 - The addresses of a host if a filter was installed while the program was looking it up.
 - An address that is given to io_uring together with data.
 - If Runtell itself was started under seccomp user notification, as some containers are, the
@@ -168,6 +170,23 @@ These are missing without a gap:
   `ENOSYS`.
 - A child started with `clone3` and `CLONE_UNTRACED` is not observed, and its file
   access fails the same way. With `clone` the flag is taken away.
+
+## One program for all distributions
+
+An ordinary build needs the C library of the system it was built on, or a newer one. A static build
+needs none. The library that is loaded into other programs never does, so the same files work on
+Debian, Ubuntu, Fedora, AlmaLinux, Arch and Alpine. On Debian or Ubuntu it takes `musl-gcc`:
+
+```sh
+sudo apt install musl-tools
+cmake -B build-static -DRUNTELL_STATIC=ON -DCMAKE_C_COMPILER=musl-gcc
+cmake --build build-static
+```
+
+On Alpine the compiler of the system does it, without the last option. With `gcc` on other systems
+the program becomes static as well, but musl is what we test. It is as fast as the ordinary build
+and needs as much memory. One thing is different: if `HOME` is not set, a home directory is only
+found in `/etc/passwd` and not in LDAP, for example.
 
 ## Signals to Runtell
 

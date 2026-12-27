@@ -24,16 +24,26 @@ jobs:
           - { name: Linux x64, os: ubuntu-latest, flags: -DRUNTELL_BROWSER=/usr/bin/google-chrome }
           - { name: Linux arm64, os: ubuntu-24.04-arm }
           - { name: Linux x64 sanitizers, os: ubuntu-latest, flags: -DRUNTELL_SANITIZE=ON -DCMAKE_C_COMPILER=clang }
+          - { name: Linux x64 static, os: ubuntu-latest, flags: -DRUNTELL_TESTED_BUILD=build-static, images: archlinux:latest }
+          - { name: Linux arm64 static, os: ubuntu-24.04-arm, flags: -DRUNTELL_TESTED_BUILD=build-static }
           - { name: macOS arm64, os: macos-latest, sanitize: true }
           - { name: Windows x64, os: windows-latest, flags: '"-DRUNTELL_BROWSER=C:/Program Files/Google/Chrome/Application/chrome.exe"' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # For the tests with another C library than the one of the system.
+      # For the static build, and for the tests with another C library than the one of the system.
       - name: Install musl
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
+      # The next steps test the programs of this build, together with ordinary ones of the system.
+      - name: Build and test the static program
+        if: endsWith(matrix.name, 'static')
+        run: |
+          cmake -B build-static -DRUNTELL_WERROR=ON -DRUNTELL_STATIC=ON -DCMAKE_C_COMPILER=musl-gcc
+          cmake --build build-static --parallel
+          ldd build-static/bin/runtell 2>&1 | grep 'not a dynamic executable'
+          python3 .github/test.py build-static --output-on-failure --parallel 4 -LE real
       - name: Configure
         run: cmake -B build -DRUNTELL_WERROR=ON ${{ matrix.flags }}
       - name: Build
@@ -46,10 +56,16 @@ jobs:
       - name: Install and run as in the README
         shell: bash
         run: |
-          cmake --install build --config RelWithDebInfo --prefix "$RUNNER_TEMP/installed"
+          cmake --install ${{ endsWith(matrix.name, 'static') && 'build-static' || 'build' }} \
+            --config RelWithDebInfo --prefix "$RUNNER_TEMP/installed"
           cd "$RUNNER_TEMP"
           installed/bin/runtell cmake -E touch made.txt 2>&1 | tee said.txt
           grep -q '^  wrote .*made\.txt' said.txt
+      - name: Run the same files on other distributions
+        if: endsWith(matrix.name, 'static')
+        run: |
+          sh tests/e2e/systems.sh "$RUNNER_TEMP/installed" debian:11 ubuntu:20.04 almalinux:8 \
+            fedora:latest alpine:latest ${{ matrix.images }}
       # macOS runners are scarce, so both builds share one job.
       - name: Build and test with sanitizers
         if: matrix.sanitize
@@ -69,7 +85,7 @@ jobs:
         run: sudo sh tests/observe/linux/remove-calls.sh "$RUNNER_TEMP/remove-calls"
       # For information only: the tables are on the page of the run.
       - name: Measure noise and slowdown
-        if: ${{ !contains(matrix.flags, 'SANITIZE') }}
+        if: ${{ !contains(matrix.flags, 'SANITIZE') && !endsWith(matrix.name, 'static') }}
         continue-on-error: true
         timeout-minutes: 3
         shell: bash

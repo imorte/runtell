@@ -320,7 +320,9 @@ static void test_same(void) {
     snprintf(command, sizeof command, "LD_TRACE_LOADED_OBJECTS=1 %s/actor | sed 's/ (.*//'",
              actors);
     compare(command);
+#ifdef __GLIBC__ /* the loader of musl does not know this variable */
     if (!strstr(captured, "libc.so")) fail("the loader has printed nothing");
+#endif
     /* It complains about others, but not about us. */
     compare("LD_PRELOAD=/nonexistent/a.so env | sort");
     if (!strstr(captured, "/nonexistent/a.so")) fail("the loader has not complained");
@@ -341,9 +343,13 @@ static void test_early(void) {
         }
     }
     if (count_lines("TEST_EARLY") < 2) fail("got:\n%s", out);
-    /* Others come after our library. */
+    /* Others come after our library, unless the one for threads wants to be the first. */
     use_actor("copying_actor");
+#if defined __GLIBC__ && __GLIBC__ == 2 && __GLIBC_MINOR__ < 34
+    run_scene(usual, "clean-later", NULL);
+#else
     run_scene(usual, "clean-before", NULL);
+#endif
 }
 
 static void test_filters(void) {

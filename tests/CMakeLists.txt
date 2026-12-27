@@ -1,3 +1,17 @@
+# The tests can start the programs of another build: those of a static one, for example, together
+# with small programs that an ordinary compiler has made.
+set(RUNTELL_TESTED_BUILD "" CACHE PATH "Build directory whose programs are tested instead")
+if(RUNTELL_TESTED_BUILD)
+  file(REAL_PATH ${RUNTELL_TESTED_BUILD} tested)
+  set(tested_runtell ${tested}/bin/runtell${CMAKE_EXECUTABLE_SUFFIX})
+  set(tested_observe ${tested}/tests/tools/observe${CMAKE_EXECUTABLE_SUFFIX})
+else()
+  file(REAL_PATH ${PROJECT_BINARY_DIR} tested)
+  set(tested_runtell $<TARGET_FILE:runtell>)
+  set(tested_observe $<TARGET_FILE:observe>)
+endif()
+set(tested_libraries ${tested}/lib/runtell)
+
 add_executable(test_record unit/test_record.c)
 target_link_libraries(test_record PRIVATE runtell_core)
 target_include_directories(test_record PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
@@ -35,14 +49,14 @@ find_program(RUNTELL_NODE node)
 mark_as_advanced(RUNTELL_NODE)
 if(RUNTELL_BROWSER AND RUNTELL_NODE)
   add_test(NAME page COMMAND ${RUNTELL_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/page/test.mjs
-    $<TARGET_FILE:runtell> ${RUNTELL_BROWSER} ${CMAKE_CURRENT_SOURCE_DIR}/unit
+    ${tested_runtell} ${RUNTELL_BROWSER} ${CMAKE_CURRENT_SOURCE_DIR}/unit
     ${CMAKE_CURRENT_BINARY_DIR}/page)
   set_tests_properties(page PROPERTIES TIMEOUT 90)
 endif()
 add_test(NAME made COMMAND test_made)
 
 add_test(NAME cli COMMAND ${CMAKE_COMMAND}
-  -DRUNTELL=$<TARGET_FILE:runtell> -DVERSION=${PROJECT_VERSION}
+  -DRUNTELL=${tested_runtell} -DVERSION=${PROJECT_VERSION}
   -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures -DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cli
   -DMANUAL=${PROJECT_SOURCE_DIR}/docs/runtell.1 -P ${CMAKE_CURRENT_SOURCE_DIR}/cli.cmake)
 
@@ -61,7 +75,7 @@ find_program(RUNTELL_GIT git)
 mark_as_advanced(RUNTELL_GIT)
 if(RUNTELL_GIT)
   add_test(NAME git COMMAND ${CMAKE_COMMAND}
-    -DRUNTELL=$<TARGET_FILE:runtell> -DGIT=${RUNTELL_GIT}
+    -DRUNTELL=${tested_runtell} -DGIT=${RUNTELL_GIT}
     -DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/git
     -P ${CMAKE_CURRENT_SOURCE_DIR}/unit/git.cmake)
   set_tests_properties(git PROPERTIES SKIP_REGULAR_EXPRESSION RUNTELL-TEST-SKIPPED TIMEOUT 60)

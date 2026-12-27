@@ -19,7 +19,9 @@ system = platform.system()
 arm = platform.machine().lower() in ("arm64", "aarch64")
 root = hasattr(os, "geteuid") and os.geteuid() == 0
 with open(os.path.join(build, "CMakeCache.txt"), encoding="utf-8") as cache:
-    sanitize = "RUNTELL_SANITIZE:BOOL=ON" in cache.read()
+    settings = cache.read()
+sanitize = "RUNTELL_SANITIZE:BOOL=ON" in settings
+static = "RUNTELL_STATIC:BOOL=ON" in settings
 
 # Where it is expected, which tests, and why. Keep it short.
 EXPECTED = [
@@ -28,6 +30,8 @@ EXPECTED = [
      "needs root, see ci.yml"),
     (system == "Linux" and arm, "linux-raw-32", "the processor has no 32-bit mode"),
     (system == "Linux" and sanitize, "linux-low-memory", "the sanitizer needs memory itself"),
+    (system == "Linux" and static, "linux-env-sanitizer", "musl has no AddressSanitizer"),
+    (system == "Linux" and static, "linux-raw-32", "musl-gcc cannot build 32-bit programs"),
     (system == "Linux", "linux-command-gdb", "gdb is not installed"),
     (system == "Darwin", "(observe|runtell).real.go-program", "go is not installed"),
 ]

@@ -22,6 +22,13 @@ cmake --build build-asan
 ctest --test-dir build-asan --output-on-failure
 ```
 
+On Linux there is also a [static build](src/observe/linux/README.md#one-program-for-all-distributions).
+To run all tests with the programs of another build, name its directory:
+
+```sh
+cmake -B build -DRUNTELL_TESTED_BUILD=build-static
+```
+
 Every pull request is tested on Linux, macOS and Windows.
 
 ## Where things are

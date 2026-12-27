@@ -10,6 +10,7 @@ project(runtell VERSION 0.4.0 LANGUAGES C)
 
 option(RUNTELL_WERROR "Treat compiler warnings as errors" OFF)
 option(RUNTELL_SANITIZE "Build with address and undefined behaviour sanitizers" OFF)
+option(RUNTELL_STATIC "Linux: a program that needs no C library of the system" OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
@@ -40,6 +41,21 @@ else()
       -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     target_link_options(runtell_options INTERFACE -fsanitize=address,undefined)
     target_compile_definitions(runtell_options INTERFACE RT_ARENA_EXACT RT_SMALL_PIECES)
+  endif()
+endif()
+
+if(RUNTELL_STATIC)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR RUNTELL_SANITIZE)
+    message(FATAL_ERROR "RUNTELL_STATIC is for Linux, and not for a build with sanitizers.")
+  endif()
+  target_link_options(runtell_options INTERFACE -static)
+  # musl-gcc of Debian and Ubuntu does not know where the headers of the kernel are. They are next
+  # to those of another C library, which therefore must come last.
+  include(CheckIncludeFile)
+  check_include_file(linux/audit.h RUNTELL_FINDS_KERNEL_HEADERS)
+  if(NOT RUNTELL_FINDS_KERNEL_HEADERS)
+    add_compile_options("SHELL:-idirafter /usr/include"
+      "SHELL:-idirafter /usr/include/${CMAKE_SYSTEM_PROCESSOR}-linux-gnu")
   endif()
 endif()
 

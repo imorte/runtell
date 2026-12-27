@@ -1,5 +1,6 @@
 # The actors are ordinary programs: no sanitizers, no project options.
 include(CheckCSourceCompiles)
+include(CheckCSourceRuns)
 find_package(Threads REQUIRED)
 
 set(actors ${CMAKE_CURRENT_BINARY_DIR}/actors)
@@ -106,10 +107,10 @@ if(RUNTELL_CAN_LINK_STATIC)
 endif()
 set(CMAKE_REQUIRED_FLAGS -fsanitize=address)
 set(CMAKE_REQUIRED_LINK_OPTIONS -fsanitize=address)
-check_c_source_compiles("int main(void) { return 0; }" RUNTELL_CAN_BUILD_ASAN)
+check_c_source_runs("int main(void) { return 0; }" RUNTELL_CAN_RUN_ASAN)
 unset(CMAKE_REQUIRED_FLAGS)
 unset(CMAKE_REQUIRED_LINK_OPTIONS)
-if(RUNTELL_CAN_BUILD_ASAN)
+if(RUNTELL_CAN_RUN_ASAN) # with musl-gcc it can be built, but not started
   add_executable(env_actor_asan env_actor.c)
   target_compile_options(env_actor_asan PRIVATE -fsanitize=address)
   target_link_options(env_actor_asan PRIVATE -fsanitize=address)
@@ -125,7 +126,7 @@ add_musl_actor(env_actor_musl env_actor.c)
 function(add_scene_test name)
   add_executable(${name} ${name}.c harness.c)
   target_link_libraries(${name} PRIVATE runtell_core)
-  target_compile_definitions(${name} PRIVATE RUNTELL_LIBRARIES="${RUNTELL_LIBRARY_DIR}")
+  target_compile_definitions(${name} PRIVATE RUNTELL_LIBRARIES="${tested_libraries}")
 endfunction()
 add_scene_test(test_observer)
 add_scene_test(test_net)
@@ -136,20 +137,20 @@ foreach(name files static descriptors existed every-call no-files addresses deep
         executes signaled ends-busy threads many untraced leaves-behind killed-observer starting
         signals blocked-signal group-signals ignored-signal alarm stopping low-memory terminal
         traces listener ring forbidden nested other-user unreadable privileges)
-  add_test(NAME linux-${name} COMMAND test_observer $<TARGET_FILE:observe> ${actors} ${name})
+  add_test(NAME linux-${name} COMMAND test_observer ${tested_observe} ${actors} ${name})
   set_tests_properties(linux-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()
 
 foreach(name tcp ipv6 pending unasked thread-asks thread-leaves other-network own-descriptors
         gives-up interrupted hangs fails threads fast-open datagrams unix not-borrowed
         not-borrowed-more silent other names impatient filtered forks real-names musl)
-  add_test(NAME linux-net-${name} COMMAND test_net $<TARGET_FILE:observe> ${actors} ${name})
+  add_test(NAME linux-net-${name} COMMAND test_net ${tested_observe} ${actors} ${name})
   set_tests_properties(linux-net-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()
 
 foreach(name asks threads many-names own-getenv forks levels levels-static scripts secret
         clean same early filters vforks restricted sanitizer musl private mounts odd-directory)
-  add_test(NAME linux-env-${name} COMMAND test_env $<TARGET_FILE:observe> ${actors} ${name})
+  add_test(NAME linux-env-${name} COMMAND test_env ${tested_observe} ${actors} ${name})
   set_tests_properties(linux-env-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 endforeach()
 
@@ -175,6 +176,6 @@ add_order_test(random ends-unseen)
 foreach(name incomplete shell npm git python go busybox strace gdb sudo node-net python-net go-net
         git-net curl)
   add_test(NAME linux-command-${name} COMMAND
-    sh ${CMAKE_CURRENT_SOURCE_DIR}/commands.sh $<TARGET_FILE:observe> ${RUNTELL_LIBRARY_DIR} ${name})
+    sh ${CMAKE_CURRENT_SOURCE_DIR}/commands.sh ${tested_observe} ${tested_libraries} ${name})
   set_tests_properties(linux-command-${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 endforeach()
