@@ -16,6 +16,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 /* The successor of posix_spawn_file_actions_addchdir_np is too new. */
@@ -32,6 +33,7 @@
 #define MAX_TOOL ((off_t)64 * 1024 * 1024)
 #define TRIAL_TIMEOUT_US 5000000
 #define TRIAL_STEP_US 500
+#define A_DAY (24 * 60 * 60)
 
 /* ---- Changing the signature ---- */
 
@@ -183,15 +185,19 @@ static bool make_image(const char *from, image *im) {
  * program at all starts for about a minute. So a copy that works is kept for the next runs, in
  * the directory that macOS has for such files of each user. TMPDIR and HOME do not change where
  * that is, and nobody else can write to it.
+ *
+ * The system finds a program by its name, also later, and kills it if there is nothing under that
+ * name any more. So a copy has only one name that all sessions use, and it is never taken away
+ * from a copy that works: a session has a symbolic link and no name of its own.
  */
 static bool kept_path(char out[RT_PATH_SIZE], const char *name, const char *suffix) {
     struct stat st;
     size_t size = confstr(_CS_DARWIN_USER_CACHE_DIR, out, RT_PATH_SIZE);
     if (size == 0 || size > PATH_MAX || out[0] != '/' || geteuid() != getuid()) return false;
-    strlcat(out, "/runtell", RT_PATH_SIZE);
+    strlcat(out, out[strlen(out) - 1] == '/' ? "runtell" : "/runtell", RT_PATH_SIZE);
     mkdir(out, 0700);
     if (lstat(out, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
-        (st.st_mode & (S_IWGRP | S_IWOTH))) {
+        (st.st_mode & (S_IWGRP | S_IWOTH)) || access(out, W_OK) != 0) {
         return false;
     }
     strlcat(out, "/", RT_PATH_SIZE);
@@ -215,19 +221,50 @@ static bool is_same(const char *path, const image *im) {
     return same;
 }
 
-/* A second name for the same file is enough: the system knows that it has examined it. */
 static bool take_kept(const char *name, const image *im, const char *to) {
     char path[RT_PATH_SIZE];
-    return kept_path(path, name, "") && is_same(path, im) && link(path, to) == 0;
+    return kept_path(path, name, "") && is_same(path, im) && symlink(path, to) == 0;
 }
 
-/* If this fails, for one because the session is on another disk, the next run makes a new one. */
-static void keep(const char *name, const char *copy) {
-    char path[RT_PATH_SIZE], new[RT_PATH_SIZE], suffix[24];
+/* Where a new copy is made: at once where it stays, unless there is no such place. */
+static void new_path(char out[RT_PATH_SIZE], const char *session_dir, const char *name) {
+    char suffix[24];
     snprintf(suffix, sizeof suffix, ".%d", (int)getpid());
-    if (!kept_path(path, name, "") || !kept_path(new, name, suffix)) return;
-    unlink(new); /* of a Runtell with the same number that was killed right here */
-    if (link(copy, new) == 0 && rename(new, path) != 0) unlink(new);
+    if (kept_path(out, name, suffix)) return;
+    rt_path_join(out, session_dir, "/" RT_COPY_DIRECTORY "/", name);
+    strlcat(out, ".new", RT_PATH_SIZE);
+}
+
+/*
+ * Gives a copy that works its name for good. Another Runtell can do the same at this moment. If
+ * its copy was there first, that one stays; if it is replaced nevertheless, it keeps a name until
+ * nobody can need it any more.
+ */
+static bool keep(const char *source, const char *new, const char *path) {
+    image im;
+    if (renamex_np(new, path, RENAME_EXCL) == 0) return true;
+    if (!make_image(source, &im)) return false;
+    bool kept = is_same(path, &im), replaced = false;
+    if (!kept) kept = replaced = renamex_np(new, path, RENAME_SWAP) == 0;
+    if (!replaced || !is_same(new, &im)) unlink(new);
+    munmap(im.data, im.size);
+    return kept;
+}
+
+/* Those of runs that were killed, or that have replaced each other's copies. */
+static void remove_old(void) {
+    char directory[RT_PATH_SIZE];
+    struct dirent *entry;
+    struct stat st;
+    DIR *d = kept_path(directory, "", "") ? opendir(directory) : NULL;
+    while (d && (entry = readdir(d))) {
+        if (entry->d_name[0] == '.' || !strchr(entry->d_name, '.')) continue;
+        if (fstatat(dirfd(d), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            time(NULL) - st.st_ctime > A_DAY) {
+            unlinkat(dirfd(d), entry->d_name, 0);
+        }
+    }
+    if (d) closedir(d);
 }
 
 /* ---- Trying it out ---- */
@@ -324,32 +361,43 @@ static bool begin(const char *session_dir, const char *library, size_t tool) {
     if (is_settled(session_dir, tool, &works)) return true;
     if (trials[tool] || !make_image(source, &im)) return false;
     copy_path(path, session_dir, tool, "");
-    copy_path(new, session_dir, tool, ".new");
     copy_path(trial, session_dir, tool, ".trial");
     /* Without this check it would matter whether there has been a run before. */
     bool possible = rt_may_write(im.size), kept = possible && take_kept(name, &im, path);
-    if (!kept && (!possible || mkdir(trial, 0700) != 0 || !write_all(new, &im) ||
-                  !start_trial(new, trial, library, name, &trials[tool]))) {
-        trials[tool] = 0;
+    if (possible && !kept) {
+        remove_old();
+        new_path(new, session_dir, name);
+        unlink(new); /* of a Runtell with the same number that was killed */
+        if (mkdir(trial, 0700) != 0 || !write_all(new, &im) ||
+            !start_trial(new, trial, library, name, &trials[tool])) {
+            unlink(new);
+            trials[tool] = 0;
+        }
     }
     munmap(im.data, im.size);
     return kept;
 }
 
 static bool finish(const char *session_dir, size_t tool) {
-    char path[RT_PATH_SIZE], new[RT_PATH_SIZE];
+    char path[RT_PATH_SIZE], new[RT_PATH_SIZE], kept[RT_PATH_SIZE];
+    const char *source = rt_copy_sources[tool], *name = rt_copy_name(source);
     bool works;
     if (is_settled(session_dir, tool, &works)) return works;
     copy_path(path, session_dir, tool, ".trial");
-    works = trials[tool] && wait_for_trial(trials[tool]) && has_segment(path);
+    bool ended = trials[tool] && wait_for_trial(trials[tool]);
+    works = ended && has_segment(path);
     trials[tool] = 0;
-    copy_path(new, session_dir, tool, ".new");
+    new_path(new, session_dir, name);
     copy_path(path, session_dir, tool, "");
     /* The system examines a new program when it is first started, not when it is renamed. */
-    if (works && rename(new, path) == 0) {
-        keep(rt_copy_name(rt_copy_sources[tool]), path);
-        return true;
+    if (works && kept_path(kept, name, "")) {
+        works = keep(source, new, kept) && symlink(kept, path) == 0;
+    } else if (works) {
+        works = rename(new, path) == 0;
+    } else if (ended) {
+        unlink(new);
     }
+    if (works) return true;
     strlcat(path, RT_COPY_FAILED, RT_PATH_SIZE);
     mkdir(path, 0700);
     return false;

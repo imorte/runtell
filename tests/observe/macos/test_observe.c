@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -469,37 +470,70 @@ static bool has_tried(const char *tool) {
     return access(trial, F_OK) == 0;
 }
 
-static void run_dash(void) {
-    RUN("/bin/dash", "-c", "exit 3");
-    expect(STARTS | GAPS, "1 start 0 /bin/dash | /bin/dash -c exit 3\n1 exit 3\n");
+/* The directory with the copies of all runs. Those who need tcsh wait here for each other. */
+static void use_kept_tcsh(char kept[PATH_MAX]) {
+    if (confstr(_CS_DARWIN_USER_CACHE_DIR, kept, PATH_MAX - 16) == 0) die("confstr");
+    strlcat(kept, "runtell", PATH_MAX);
+    mkdir(kept, 0700);
+    int fd = open(kept, O_RDONLY | O_CLOEXEC); /* until the test ends */
+    if (fd < 0 || flock(fd, LOCK_EX) != 0) die("flock");
+    strlcat(kept, "/tcsh", PATH_MAX);
+}
+
+static void run_tcsh(void) {
+    RUN("/bin/tcsh", "-f", "-c", "exit 3");
+    /* It makes a copy of itself to look something up. */
+    expect(STARTS | GAPS, "1 start 0 /bin/tcsh | /bin/tcsh -f -c exit 3\n"
+                          "2 start 1 /bin/tcsh | /bin/tcsh -f -c exit 3\n"
+                          "2 exit 0\n"
+                          "1 exit 3\n");
 }
 
 /*
- * A copy that works is there for the next run, but only as long as it is the right one. Other
- * tests can use the same directory at this moment.
+ * It has one name, and a session only a link to it. With a second name macOS would sometimes look
+ * for it under the one that another session has just deleted, and kill the program.
  */
+static void check_kept(const char *kept) {
+    char path[PATH_MAX], target[PATH_MAX] = "";
+    struct stat st;
+    snprintf(path, sizeof path, "%s/copies/tcsh", session_dir);
+    if (readlink(path, target, sizeof target - 1) < 0) fail("%s is no link", path);
+    if (strcmp(target, kept) != 0) fail("the copy is %s, not %s", target, kept);
+    if (lstat(kept, &st) != 0 || !S_ISREG(st.st_mode)) fail("the wrong copy is still there");
+    if (st.st_nlink != 1) fail("the copy has %d names", (int)st.st_nlink);
+}
+
+/* Puts something else in the place of the copy, which keeps a name: somebody can be using it. */
+static void replace_kept(const char *kept, const char *other) {
+    if (renamex_np(other, kept, RENAME_SWAP) != 0) die("renamex_np");
+}
+
+/* A copy that works is there for the next run, but only as long as it is the right one. */
 static void test_kept_copies(void) {
     char kept[PATH_MAX], other[PATH_MAX + 8];
-    struct stat st;
-    bool taken = false;
-    if (confstr(_CS_DARWIN_USER_CACHE_DIR, kept, sizeof kept - 16) == 0) die("confstr");
-    strlcat(kept, "runtell/dash", sizeof kept);
-    snprintf(other, sizeof other, "%s.%d", kept, (int)getpid());
-    run_dash();
-    for (int i = 0; i < 20 && !taken; i++) {
-        run_dash();
-        taken = !has_tried("dash");
-    }
-    if (!taken) fail("the copy is made again every time");
+    use_kept_tcsh(kept);
+    run_tcsh();
+    check_kept(kept);
+    run_tcsh();
+    check_kept(kept);
+    if (has_tried("tcsh")) fail("the copy is made again every time");
 
+    snprintf(other, sizeof other, "%s.a%d", kept, (int)getpid());
     int fd = open(other, O_WRONLY | O_CREAT | O_EXCL, 0700);
     if (fd < 0 || write(fd, "#!/bin/sh\nexit 9\n", 17) != 17) die("write");
     close(fd);
-    if (rename(other, kept) != 0) die("rename");
-    run_dash();
-    if (symlink(actor, other) != 0 || rename(other, kept) != 0) die("symlink");
-    run_dash();
-    if (lstat(kept, &st) != 0 || !S_ISREG(st.st_mode)) fail("the wrong copy is still there");
+    replace_kept(kept, other);
+    run_tcsh();
+    check_kept(kept);
+    if (!has_tried("tcsh")) fail("the wrong copy was taken");
+    unlink(other); /* nobody else has used it */
+
+    snprintf(other, sizeof other, "%s.b%d", kept, (int)getpid());
+    if (symlink(actor, other) != 0) die("symlink");
+    replace_kept(kept, other);
+    run_tcsh();
+    check_kept(kept);
+    unlink(other);
 }
 
 /* What scripts do most of the time. One line for each file tool that there is a copy of. */
@@ -662,6 +696,8 @@ static void test_ksh_same(void) {
 }
 
 static void test_scripts_same(void) {
+    char kept[PATH_MAX];
+    use_kept_tcsh(kept);
     ignore_process_ids = true;
     RUN(actor, "each-script",
         "#!/bin/bash\nset -u\necho $MISSING\necho after\n",

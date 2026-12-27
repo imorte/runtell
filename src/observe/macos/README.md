@@ -19,10 +19,10 @@ belong together: a start, for one, is reported by the parent and by the new prog
 macOS does not load libraries into its own programs. The ones that matter most are shells,
 because they start other programs, `env`, and the tools that scripts use to change files:
 `cat`, `chmod`, `cp`, `install`, `ln`, `ls`, `mkdir`, `mktemp`, `mv`, `rm`, `rmdir`, `tee`
-and `touch`. When one of them is needed for the first time, Runtell copies it into
-the session directory, gives the copy an ad hoc signature and tries it out. The copy is the
-same program without the protection; it gets exactly the arguments and the `argv[0]` that
-the original would have got, and events name the original. If anything about this fails, the
+and `touch`. When one of them is needed for the first time, Runtell makes a copy, gives it an
+ad hoc signature and tries it out. The copy is the same program without the protection; it gets
+exactly the arguments and the `argv[0]` that the original would have got, and events name the
+original. If anything about this fails, the
 original runs and a gap says so. The same happens if Runtell does not answer because it was
 stopped or killed.
 
@@ -33,8 +33,10 @@ macOS examines it, no new program can start on the whole computer for about a mi
 
 A copy that works is kept in `$(getconf DARWIN_USER_CACHE_DIR)/runtell`, 12 MB at most, and later
 runs take it from there. Before that it is compared with what a new copy would be, byte for byte,
-so it is made again after an update of macOS. The directory belongs to one user, and macOS may
-empty it at any time. A program that changes to another user while it runs does not use it.
+so it is made again after an update of macOS. A session has a symbolic link to it, not a second
+name (hard link): macOS looks for a program under any of its names, and kills it if another
+session has just deleted that one. The directory belongs to one user, and macOS may empty it at
+any time. If it cannot be used, the copy is made in the session directory.
 
 A tool gets onto this list only after its copy was compared with the original and did the
 same. Tools with special rights are never copied. `make`, `git`, `python3` and `clang` in
