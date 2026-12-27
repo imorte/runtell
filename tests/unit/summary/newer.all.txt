@@ -1,5 +1,5 @@
 runtell: true
-recorded 2028-01-01T00:00:00Z on linux riscv64 with Runtell 1.4.0
+recorded 2028-01-01T00:00:00Z on freebsd riscv64 with Runtell 1.4.0
 exit code 0 after less than 1 ms, 1 process
 3 unknown events skipped (from a newer Runtell)
 Incomplete recording: helper

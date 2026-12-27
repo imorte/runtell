@@ -67,6 +67,9 @@ static text write_as(const rt_record *r, bool compressed) {
     FILE *f = temporary_file();
     CHECK(rt_writer_begin(&w, f, compressed, &r->header, NULL) == RT_OK);
     for (size_t i = 0; i < r->count; i++) CHECK(rt_writer_event(&w, &r->events[i], NULL) == RT_OK);
+    for (size_t i = 0; i < r->content_count; i++) {
+        CHECK(rt_writer_content(&w, &r->contents[i], NULL) == RT_OK);
+    }
     CHECK(rt_writer_end(&w, r->code, r->signal, NULL) == RT_OK);
     CHECK(rt_writer_close(&w, NULL) == RT_OK);
     rewind(f);
@@ -87,6 +90,18 @@ static rt_status read_bytes(const void *data, size_t length, rt_record *r, rt_er
     rt_status status = rt_record_read(f, r, err);
     fclose(f);
     return status;
+}
+
+static text compress(const char *data, size_t length) {
+    FILE *f = temporary_file();
+    rt_gzip *g = rt_gzip_begin(f);
+    if (!g) abort();
+    rt_gzip_write(g, data, length);
+    rt_gzip_end(g);
+    rewind(f);
+    text t = read_all(f);
+    fclose(f);
+    return t;
 }
 
 /* The fixtures are written exactly as the writer would write them. */
@@ -139,16 +154,65 @@ static void test_contents(const char *dir) {
     }
     rt_record_free(&r);
     free(t.data);
+}
 
-    t = load_fixture(dir, "newer.rec");
+/*
+ * format2.rec has every field and every name of format 2. Neither the file nor this test may ever
+ * change: whoever has such a record expects to read it with every later version, too.
+ */
+static void test_format2(const char *dir) {
+    unsigned types = 0, file_ops = 0, net_ops = 0, protos = 0, results = 0, reasons = 0;
+    rt_record r;
+    text t = load_fixture(dir, "format2.rec");
     CHECK(rt_record_parse(t.data, t.length, &r, NULL) == RT_OK);
-    CHECK(r.count == 3 && r.skipped == 3 && r.complete);
-    if (r.count == 3) {
-        CHECK(r.events[2].type == RT_EVENT_GAP && r.events[2].u.gap.reason == RT_GAP_OTHER);
-        CHECK(r.events[2].u.gap.lost == RT_LOST_FILES);
+    CHECK(r.count == 41 && r.content_count == 2 && r.skipped == 0 && r.complete);
+    for (size_t i = 0; i < r.count; i++) {
+        const rt_event *e = &r.events[i];
+        types |= 1u << e->type;
+        if (e->type == RT_EVENT_FILE) {
+            file_ops |= 1u << e->u.file.op;
+            results |= 1u << e->u.file.result;
+        } else if (e->type == RT_EVENT_NET) {
+            net_ops |= 1u << e->u.net.op;
+            if (e->u.net.op != RT_NET_RESOLVE) protos |= 1u << e->u.net.proto;
+            results |= 1u << e->u.net.result;
+        } else if (e->type == RT_EVENT_GAP) {
+            reasons |= 1u << e->u.gap.reason;
+        }
     }
+    CHECK(types == (2u << RT_EVENT_GAP) - 1);
+    CHECK(file_ops == (2u << RT_FILE_RENAME) - 1);
+    CHECK(net_ops == (1u << RT_NET_RESOLVE | 1u << RT_NET_CONNECT | 1u << RT_NET_LISTEN));
+    CHECK(protos == (2u << RT_PROTO_OTHER) - 1);
+    CHECK(results == (2u << RT_RESULT_PENDING) - 1);
+    CHECK(reasons == (2u << RT_GAP_OTHER) - 1);
+    if (r.content_count == 2) {
+        CHECK(r.contents[0].size == 412 && strcmp(r.contents[0].hash, "cfba") == 0);
+        CHECK(r.contents[1].size == 0 && r.contents[1].hash == NULL);
+    }
+    CHECK(r.code == 2 && r.signal && strcmp(r.signal, "SIGTERM") == 0);
     rt_record_free(&r);
     free(t.data);
+}
+
+/* What later versions may add, see "Compatibility" in docs/format.md. */
+static void test_newer(const char *dir) {
+    text plain = load_fixture(dir, "newer.rec"), packed = compress(plain.data, plain.length);
+    const text *const both[] = {&plain, &packed};
+    for (size_t i = 0; i < 2; i++) {
+        rt_record r;
+        CHECK(read_bytes(both[i]->data, both[i]->length, &r, NULL) == RT_OK);
+        CHECK(r.count == 3 && r.content_count == 1 && r.skipped == 3 && r.complete);
+        if (r.count == 3) {
+            CHECK(strcmp(r.header.os, "freebsd") == 0);
+            CHECK(r.header.watched == (RT_LOST_FILES | RT_LOST_CHILDREN));
+            CHECK(r.events[2].type == RT_EVENT_GAP && r.events[2].u.gap.reason == RT_GAP_OTHER);
+            CHECK(r.events[2].u.gap.lost == RT_LOST_FILES);
+        }
+        rt_record_free(&r);
+    }
+    free(packed.data);
+    free(plain.data);
 }
 
 static void expect(const char *input, rt_status status, size_t line) {
@@ -217,6 +281,18 @@ static void test_new_fields(void) {
            "\"started\":\"s\",\"cwd\":\"/\",\"argv\":[\"x\"]}\n",
            RT_ERR_FORMAT, 1);
 
+    /* An unknown name says nothing about the other fields. A wrong type is no name at all. */
+#define FILE_EVENT(rest) "{\"type\":\"file\",\"proc\":1,\"t\":0," rest "}\n"
+    expect(HEADER FILE_EVENT("\"op\":\"pipe\",\"fd\":3"), RT_OK, 0);
+    expect(HEADER FILE_EVENT("\"op\":\"pipe\",\"result\":3,\"path\":[]"), RT_OK, 0);
+    expect(HEADER FILE_EVENT("\"op\":\"read\",\"result\":\"slow\""), RT_OK, 0);
+    expect(HEADER FILE_EVENT("\"op\":3,\"result\":\"ok\",\"path\":\"/a\""), RT_ERR_FORMAT, 2);
+    expect(HEADER FILE_EVENT("\"result\":\"ok\",\"path\":\"/a\""), RT_ERR_FORMAT, 2);
+    expect(HEADER FILE_EVENT("\"op\":\"read\",\"result\":3,\"path\":\"/a\""), RT_ERR_FORMAT, 2);
+    expect(HEADER NET("\"op\":\"accept\""), RT_OK, 0);
+    expect(HEADER NET("\"op\":\"connect\",\"proto\":\"sctp\""), RT_OK, 0);
+    expect(HEADER NET("\"op\":\"connect\",\"proto\":6,\"result\":\"ok\""), RT_ERR_FORMAT, 2);
+
     /* Neither of the two is something this version knows. */
     static const char newer[] =
         HEADER "{\"type\":\"file\",\"proc\":1,\"t\":0,\"op\":\"read\",\"result\":\"refused\","
@@ -263,6 +339,53 @@ static void test_nesting(void) {
     }
 }
 
+/* No system lets a program have more than 6 MiB of arguments. The worst of them can be read. */
+static void test_long_arguments(void) {
+    const size_t length = (size_t)6 << 20;
+    char *raw = malloc(length + 1);
+    if (!raw) abort();
+    memset(raw, 0xff, length);
+    raw[length] = '\0';
+    const char *const argv[] = {raw, NULL};
+    rt_record r;
+    rt_error err = {RT_OK, 0, ""};
+    rt_header header = {0, "t", "linux", "arm64", "s", 0, "/", argv};
+    rt_writer w;
+    FILE *f = temporary_file();
+    CHECK(rt_writer_begin(&w, f, false, &header, NULL) == RT_OK);
+    CHECK(rt_writer_end(&w, 0, NULL, NULL) == RT_OK);
+    CHECK(rt_writer_close(&w, NULL) == RT_OK);
+    rewind(f);
+    CHECK(rt_record_read(f, &r, &err) == RT_OK);
+    CHECK(r.complete && strcmp(r.header.argv[0], raw) == 0);
+    rt_record_free(&r);
+    fclose(f);
+    free(raw);
+}
+
+/* One line of 64 MiB is read, one more character is too much. */
+static void test_longest_line(void) {
+    static char spaces[1 << 20];
+    static const char rest[] = "{\"type\":\"new\"}";
+    memset(spaces, ' ', sizeof spaces);
+    for (int more = 0; more < 2; more++) {
+        rt_record r;
+        rt_error err = {RT_OK, 0, ""};
+        FILE *f = temporary_file();
+        fputs(HEADER, f);
+        for (int i = 0; i < 63; i++) fwrite(spaces, 1, sizeof spaces, f);
+        fwrite(spaces, 1, sizeof spaces - (sizeof rest - 1) + (size_t)more, f);
+        fputs(rest, f);
+        fputs("\n{\"type\":\"end\",\"events\":1,\"code\":0}\n", f);
+        if (ferror(f)) abort();
+        rewind(f);
+        CHECK(rt_record_read(f, &r, &err) == (more ? RT_ERR_FORMAT : RT_OK));
+        CHECK(more ? strcmp(err.message, "the line is too long") == 0 : r.skipped == 1 && r.complete);
+        rt_record_free(&r);
+        fclose(f);
+    }
+}
+
 static void test_cut_short(const char *dir) {
     text t = load_fixture(dir, "ok.rec");
     size_t header = (size_t)((char *)memchr(t.data, '\n', t.length) - t.data);
@@ -306,18 +429,6 @@ static void test_damaged(const char *dir, const char *name) {
 }
 
 /* ---- Compressed ---- */
-
-static text compress(const char *data, size_t length) {
-    FILE *f = temporary_file();
-    rt_gzip *g = rt_gzip_begin(f);
-    if (!g) abort();
-    rt_gzip_write(g, data, length);
-    rt_gzip_end(g);
-    rewind(f);
-    text t = read_all(f);
-    fclose(f);
-    return t;
-}
 
 static void add(text *t, const void *data, size_t length) {
     memcpy(t->data + t->length, data, length);
@@ -463,7 +574,7 @@ static void test_names(void) {
 }
 
 int main(int argc, char **argv) {
-    static const char *const fixtures[] = {"ok.rec", "fail.rec", "gaps.rec"};
+    static const char *const fixtures[] = {"ok.rec", "fail.rec", "gaps.rec", "format2.rec"};
     if (argc != 2) {
         fprintf(stderr, "usage: test_record <fixtures directory>\n");
         return 2;
@@ -474,7 +585,10 @@ int main(int argc, char **argv) {
         test_compressed(argv[1], fixtures[i]);
         test_damaged(argv[1], fixtures[i]);
     }
+    test_damaged(argv[1], "newer.rec");
     test_contents(argv[1]);
+    test_format2(argv[1]);
+    test_newer(argv[1]);
     test_bad_input();
     test_new_fields();
     test_escapes();
@@ -483,6 +597,8 @@ int main(int argc, char **argv) {
     test_other_gzip(argv[1]);
     test_damaged_gzip(argv[1]);
     test_bomb();
+    test_long_arguments();
+    test_longest_line();
     if (failures) fprintf(stderr, "%d checks failed\n", failures);
     return failures ? 1 : 0;
 }

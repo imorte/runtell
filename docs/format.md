@@ -173,14 +173,54 @@ and often explain why two runs differ: `NODE_ENV`, `CI`, `LANG` and `TZ`. Secret
 paths and all other strings are masked before the record is written. File
 contents and network traffic are never recorded.
 
+## Fields that are always there
+
+| Line | Always | Sometimes |
+| --- | --- | --- |
+| `header` | `format`, `tool`, `os`, `arch`, `started`, `cwd`, `argv` with at least one string, `watched` | |
+| every event | `proc`, `t` | |
+| `process` | `parent`, `path` | `argv`, `script`, `env`, `same_env` |
+| `exit` | `code` | `signal` |
+| `file` | `op`, `result`, `path`, for `rename` also `to` | `existed` |
+| `net` | `op`, `result`, for `resolve` also `host`, for all others `proto` | `host`, `addr`, `addrs`, `port` |
+| `env` | `name`, `set` | `value` |
+| `gap` | `reason`, `lost` with at least one string | `what` |
+| `content` | `path`, `size` | `hash` |
+| `end` | `events`, `code` | `signal` |
+
+`argv`, `watched`, `env`, `addrs` and `lost` are lists of strings, `set`, `same_env` and `existed`
+are `true` or `false`. `format`, `proc`, `t`, `parent`, `code`, `port`, `size` and `events` are
+whole numbers that fit into 64 bits with a sign. All others are strings.
+
+## Limits
+
+- A line is at most 64 MiB long and has at most 32 fields, none of them twice.
+- Values are nested at most 32 deep. The value of a field is the first level.
+- No string contains `\u0000`, or half of a surrogate pair other than the bytes described in
+  [Paths](#paths).
+- There are no empty lines, there is nothing after the end line, and there is no byte order mark at
+  the start. Lines may also end with `\r\n`.
+
+Runtell refuses a record that breaks one of these rules. Only a last line without `\n` may be
+anything: it was cut off, and the record counts as cut short.
+
 ## Compatibility
 
+Format 2 is final. Every later version 1.x of Runtell reads it. The other way round, version 1.0
+reads every record with `"format":2`, also from later versions, and says what it had to skip. For
+that:
+
+- What is described here keeps its name, its type and its meaning, and the fields that are always
+  there stay.
 - Readers ignore fields they do not know.
 - Readers skip events whose `type`, `op`, `proto` or `result` they do not know, and tell the user
-  how many were skipped.
+  how many were skipped. Such an event may lack any of the other fields.
+- `os`, `arch` and `signal` can have new values, too, and `watched` new parts.
 - A `gap` is never skipped because of its `reason`: one that a reader does not know is `other`. It
   is skipped only if the reader knows nothing of what it has in `lost`.
 - New fields and new names can therefore appear without changing `format`. The number
   grows only when old readers would misunderstand a record. They must refuse such a
   record.
-- Until version 1.0 of Runtell the format may still change in any way.
+
+[`format2.rec`](../tests/fixtures/format2.rec) uses every field and every name of this version,
+[`newer.rec`](../tests/fixtures/newer.rec) shows what later ones may add.

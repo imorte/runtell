@@ -1,8 +1,9 @@
-{"type":"header","format":2,"tool":"1.4.0","os":"linux","arch":"riscv64","started":"2028-01-01T00:00:00Z","cwd":"$PROJECT","argv":["true"],"watched":["files","children"],"host":{"cpus":8,"load":[0.5,1e3,null]}}
+{"type":"header","format":2,"tool":"1.4.0","os":"freebsd","arch":"riscv64","started":"2028-01-01T00:00:00Z","cwd":"$PROJECT","argv":["true"],"watched":["files","children","gpu"],"host":{"cpus":8,"load":[0.5,1e3,null]}}
 {"type":"process","proc":1,"t":0,"parent":0,"path":"/usr/bin/true","argv":["true"],"nice":-5}
-{"type":"file","proc":1,"t":5,"op":"chmod","result":"ok","path":"$PROJECT/a"}
+{"type":"file","proc":1,"t":5,"op":"pipe","fd":3}
 {"type":"gpu","proc":1,"t":6,"device":"/dev/dri/card0"}
 {"type":"file","proc":1,"t":7,"op":"read","result":"ok","path":"$PROJECT/a","bytes":99999999999999999999}
 {"type":"gap","proc":1,"t":8,"reason":"service","lost":["files","gpu"],"what":"/usr/bin/helper"}
 {"type":"gap","proc":1,"t":9,"reason":"service","lost":["gpu"],"what":"/usr/bin/helper"}
-{"type":"end","events":6,"code":0}
+{"type":"content","path":"$PROJECT/a","size":5,"hash":"cfba","mode":420}
+{"type":"end","events":7,"code":0,"usage":{"cpu":12}}

@@ -10,8 +10,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A longer line is not something Runtell wrote. */
-#define MAX_LINE ((size_t)16 * 1024 * 1024)
+/*
+ * A longer line is not something Runtell wrote. The longest ones hold the arguments of a program:
+ * Linux allows 6 MiB of them, and a byte that is not UTF-8 takes six characters.
+ */
+#define MAX_LINE ((size_t)64 * 1024 * 1024)
 
 /* ---- Writing ---- */
 
@@ -266,7 +269,8 @@ static rt_status read_header(reader *r) {
 
 /*
  * Names this version does not know come from a newer Runtell with the same format
- * number. Such events are skipped and counted, not treated as damage.
+ * number. Such events are skipped and counted, not treated as damage, whatever other
+ * fields they have or do not have.
  */
 #define KNOWN(r, key, from_name, out) \
     known_name(string_field(r, key, true), from_name(name_or_empty(r, key), out), &known)
@@ -370,12 +374,12 @@ static rt_status read_event(reader *r, const char *type_name) {
         break;
     }
 
-    rt_status status = check_fields(r);
-    if (status != RT_OK) return status;
     if (!known) {
         r->record->skipped++;
         return RT_OK;
     }
+    rt_status status = check_fields(r);
+    if (status != RT_OK) return status;
     void *events = r->record->events;
     if (!reserve(&events, r->record->count, &r->capacity, sizeof e)) {
         return rt_fail(r->err, RT_ERR_NOMEM, r->line, "%s", rt_json_no_memory);
