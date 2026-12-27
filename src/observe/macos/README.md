@@ -38,6 +38,12 @@ name (hard link): macOS looks for a program under any of its names, and kills it
 session has just deleted that one. The directory belongs to one user, and macOS may empty it at
 any time. If it cannot be used, the copy is made in the session directory.
 
+macOS prepares its libraries once more for programs with such a signature, when the first one
+starts, and forgets that when the last one has ended. In a build, where they come one after the
+other, each would have to wait for it: 5 ms on a fast Mac, 0.3 seconds in a virtual machine. So as
+soon as a copy is needed, Runtell starts one of `bash` that waits for input until the run ends. It
+also ends if Runtell is killed.
+
 A tool gets onto this list only after its copy was compared with the original and did the
 same. Tools with special rights are never copied.
 

@@ -53,6 +53,15 @@ bool rt_copy_make(const char *session_dir, const char *library, const char *sour
  */
 void rt_copy_begin(const char *session_dir, const char *library, const char *source);
 
+/*
+ * macOS prepares its libraries when the first program like our copies starts, and forgets that
+ * when the last one has ended. In a build they come one after the other, and each would have to
+ * wait again: 5 ms on a fast Mac, 300 in a virtual machine. So once there is a copy, this keeps
+ * one running until rt_copy_finish: a shell that waits for input. It also ends if Runtell is
+ * killed.
+ */
+void rt_copy_hold(const char *session_dir, const char *library);
+
 /* Waits for the trials that nobody has waited for. They cannot be stopped, see copy_make.c. */
 void rt_copy_finish(const char *session_dir);
 

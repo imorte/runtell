@@ -1120,6 +1120,37 @@ static void wait_for_file(const char *name) {
     for (int i = 0; i < 5000 && access(path, F_OK) != 0; i++) usleep(1000);
 }
 
+static void expect_waiting_copy_gone(void) {
+    char *text = read_file(run_dir, "waiting");
+    pid_t pid = atoi(text);
+    free(text);
+    if (pid <= 1) fail("no copy was waiting");
+    for (int i = 0; pid > 1 && kill(pid, 0) == 0; i++) {
+        if (i == 200) {
+            fail("the copy still waits");
+            return;
+        }
+        usleep(10000);
+    }
+}
+
+/* One copy waits, so that the system stays prepared for the others, but never without Runtell. */
+static void test_waiting_copy(void) {
+    const char *command[] = {
+        "/bin/sh", "-c", "for i in 1 2 3 4 5 6 7 8 9; do sleep 0.1; "
+        "/usr/bin/pgrep -P $PPID -x bash | /usr/bin/grep -vx $$ > found && break; done; "
+        "mv found waiting; until [ -e go ]; do sleep 0.05; done", NULL};
+    for (int killed = 0; killed < 2; killed++) {
+        prepare_directory();
+        pid_t pid = start_observed(command);
+        wait_for_file("waiting");
+        if (killed) kill(pid, SIGKILL);
+        write_file(run_dir, "go", "", 0644);
+        finish(pid);
+        expect_waiting_copy_gone();
+    }
+}
+
 /* Programs in the background go on after Runtell has cleaned up. */
 static void test_outlive(void) {
     char insert[PATH_MAX + 100], session[PATH_MAX + 100];
@@ -1416,6 +1447,7 @@ const test tests[] = {
     {"sh", test_sh},
     {"no-copies", test_no_copies},
     {"kept-copies", test_kept_copies},
+    {"waiting-copy", test_waiting_copy},
     {"file-tools", test_file_tools},
     {"file-tools-same", test_file_tools_same},
     {"developer-tools", test_developer_tools},

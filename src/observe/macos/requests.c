@@ -86,6 +86,7 @@ static void answer(rt_requests *r) {
         rmdir(path);
     }
     if (d) closedir(d);
+    rt_copy_hold(r->session_dir, r->library); /* last, nobody waits for this */
 }
 
 static void add_exit(rt_requests *r, pid_t pid, int status) {

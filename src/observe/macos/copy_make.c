@@ -307,23 +307,13 @@ static void copy_path(char out[RT_PATH_SIZE], const char *session_dir, size_t to
 }
 
 /*
- * Starts the copy with our library, to look later whether the library reports. For
- * --version no tool in the list does more than to print something, not even read start-up
- * files. If one took it for a file, it would find it in the directory of the trial. It has a
+ * Starts a copy that reads `input`, or nothing if it is -1, and whose output nobody sees. It has a
  * process group of its own, because Ctrl+C must not kill it while the system examines it.
- *
- * `make` would look for the developer tools, and macOS offers to install them if there are none.
- * With a directory that has none it only prints an error.
  */
-static bool start_trial(const char *copy, const char *trial, const char *library,
-                        const char *name, pid_t *pid) {
-    char insert[RT_PATH_SIZE + 32], session[RT_PATH_SIZE + 32];
+static bool start(const char *copy, const char *directory, int input, const char *const *argv,
+                  const char *const *env, pid_t *pid) {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attributes;
-    snprintf(insert, sizeof insert, RT_ENV_INSERT "=%s", library);
-    snprintf(session, sizeof session, RT_ENV_SESSION "=0:0:%s", trial);
-    char *argv[] = {(char *)(uintptr_t)name, (char *)(uintptr_t) "--version", NULL};
-    char *env[] = {insert, session, (char *)(uintptr_t) "DEVELOPER_DIR=/var/empty", NULL};
     if (posix_spawn_file_actions_init(&actions) != 0) return false;
     if (posix_spawnattr_init(&attributes) != 0) {
         posix_spawn_file_actions_destroy(&actions);
@@ -331,20 +321,41 @@ static bool start_trial(const char *copy, const char *trial, const char *library
     }
     bool ok = posix_spawnattr_setpgroup(&attributes, 0) == 0 &&
               posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) == 0 &&
-              posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDWR, 0) == 0 &&
-              posix_spawn_file_actions_adddup2(&actions, 0, 1) == 0 &&
-              posix_spawn_file_actions_adddup2(&actions, 0, 2) == 0 &&
-              posix_spawn_file_actions_addchdir_np(&actions, trial) == 0 &&
-              posix_spawn(pid, copy, &actions, &attributes, argv, env) == 0;
+              (input < 0 ? posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDWR, 0)
+                         : posix_spawn_file_actions_adddup2(&actions, input, 0)) == 0 &&
+              posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_RDWR, 0) == 0 &&
+              posix_spawn_file_actions_adddup2(&actions, 1, 2) == 0 &&
+              posix_spawn_file_actions_addchdir_np(&actions, directory) == 0 &&
+              posix_spawn(pid, copy, &actions, &attributes, (char *const *)(uintptr_t)argv,
+                          (char *const *)(uintptr_t)env) == 0;
     posix_spawnattr_destroy(&attributes);
     posix_spawn_file_actions_destroy(&actions);
     return ok;
+}
+
+/*
+ * Starts the copy with our library, to look later whether the library reports. For
+ * --version no tool in the list does more than to print something, not even read start-up
+ * files. If one took it for a file, it would find it in the directory of the trial.
+ *
+ * `make` would look for the developer tools, and macOS offers to install them if there are none.
+ * With a directory that has none it only prints an error.
+ */
+static bool start_trial(const char *copy, const char *trial, const char *library,
+                        const char *name, pid_t *pid) {
+    char insert[RT_PATH_SIZE + 32], session[RT_PATH_SIZE + 32];
+    snprintf(insert, sizeof insert, RT_ENV_INSERT "=%s", library);
+    snprintf(session, sizeof session, RT_ENV_SESSION "=0:0:%s", trial);
+    const char *argv[] = {name, "--version", NULL};
+    const char *env[] = {insert, session, "DEVELOPER_DIR=/var/empty", NULL};
+    return start(copy, trial, -1, argv, env, pid);
 }
 
 /* ---- From the original to a copy that works ---- */
 
 /* The processes that try a copy, by tool. There is one Runtell and it watches one command. */
 static pid_t trials[RT_COPY_SOURCES];
+static bool has_copies;
 
 /* Whether we know if the copy works. */
 static bool is_settled(const char *session_dir, size_t tool, bool *works) {
@@ -415,7 +426,9 @@ static size_t find_tool(const char *source) {
 bool rt_copy_make(const char *session_dir, const char *library, const char *source) {
     size_t tool = find_tool(source);
     begin(session_dir, library, tool);
-    return finish(session_dir, tool);
+    bool works = finish(session_dir, tool);
+    if (works) has_copies = true;
+    return works;
 }
 
 void rt_copy_begin(const char *session_dir, const char *library, const char *source) {
@@ -425,7 +438,30 @@ void rt_copy_begin(const char *session_dir, const char *library, const char *sou
     for (size_t i = RT_COPY_FILE_TOOLS; i < RT_COPY_SOURCES; i++) begin(session_dir, library, i);
 }
 
+/* ---- Between two copies ---- */
+
+static int held = -1; /* the end of the pipe that the shell waits for */
+
+void rt_copy_hold(const char *session_dir, const char *library) {
+    char path[RT_PATH_SIZE];
+    size_t tool = find_tool("/bin/bash");
+    const char *argv[] = {"bash", NULL}, *env[] = {NULL};
+    int ends[2];
+    pid_t pid;
+    bool works;
+    if (held >= 0 || !has_copies) return;
+    begin(session_dir, library, tool);
+    if (!is_settled(session_dir, tool, &works) || !works || pipe(ends) != 0) return;
+    for (int i = 0; i < 2; i++) fcntl(ends[i], F_SETFD, FD_CLOEXEC);
+    copy_path(path, session_dir, tool, "");
+    if (start(path, "/", ends[0], argv, env, &pid)) held = ends[1];
+    else close(ends[1]);
+    close(ends[0]);
+}
+
 void rt_copy_finish(const char *session_dir) {
+    if (held >= 0) close(held);
+    held = -1;
     for (size_t i = 0; i < RT_COPY_SOURCES; i++) {
         if (trials[i]) finish(session_dir, i);
     }
