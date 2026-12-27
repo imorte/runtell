@@ -39,8 +39,15 @@ session has just deleted that one. The directory belongs to one user, and macOS 
 any time. If it cannot be used, the copy is made in the session directory.
 
 A tool gets onto this list only after its copy was compared with the original and did the
-same. Tools with special rights are never copied. `make`, `git`, `python3` and `clang` in
-`/usr/bin` only look for the real program, so a copy of them would not help.
+same. Tools with special rights are never copied.
+
+`make`, `python3`, `cc`, `clang`, `git` and some seventy other names in `/usr/bin` are one and the
+same small program. It looks up the name it was started under in Xcode or the command line tools,
+sets variables such as `SDKROOT` and replaces itself with what it has found. There is one copy for
+all of them, and a link for each name in the session. So they find the same program and set the
+same variables as without Runtell, and if there are no developer tools, macOS offers to install
+them as usual. The program that they find can be observed, except for `git`: Apple has signed it so
+that it refuses libraries, and a gap says so.
 
 | File | What it does |
 | --- | --- |
@@ -111,7 +118,7 @@ and returns. They keep running, without being recorded.
 - A system call that a program makes with its own machine code, not through libc, is
   missed **without a gap**. Apple does not support this and hardly anything does it; Go
   has used libc since 1.12.
-- Other programs of macOS such as `make`, `xargs`, `find`, `sed` or `curl` are reported, but
+- Other programs of macOS such as `xargs`, `find`, `sed`, `curl` or `xcrun` are reported, but
   neither their files nor what they start. A gap says so every time.
 - `zsh` belongs to them on systems where it takes part in the policy for scripts. Before
   it runs a file without `#!`, it asks macOS for permission, and macOS refuses that to a
@@ -137,10 +144,11 @@ and returns. They keep running, without being recorded.
 
 - **Time.** The first use of a shell takes about 0.1 seconds longer, because macOS examines the
   new copy, and so does the first use of a file tool. That happens once, later runs use the same
-  copies. After that, every start costs about 3
-  milliseconds: a `configure` script of 7.5 seconds that starts file tools 480 times takes 1
-  to 2 seconds longer. Looking up a variable takes 0.00002 milliseconds longer, a `connect`
-  that waits 0.005.
+  copies. After that, every start costs about 3 milliseconds: a `configure` script of 7.5 seconds
+  that starts file tools 480 times takes 1 to 2 seconds longer. `cc` starts three programs for each
+  file and takes 25 milliseconds longer: a build of 60 small files with four jobs took 1.2 seconds
+  instead of 0.8. Looking up a variable takes 0.00002 milliseconds longer, a `connect` that waits
+  0.005.
 - **Visible traces.** Our variables are taken out of the environment before the program
   begins, but `ps -E` still shows them, and tools that look up the file of a running shell,
   like `lsof`, find the copy.

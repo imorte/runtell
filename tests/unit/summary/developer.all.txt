@@ -1,0 +1,32 @@
+runtell: make
+recorded 2026-12-27T10:00:00Z on macos arm64 with Runtell test
+exit code 0 after 1 ms, 6 processes
+Incomplete recording: git and xcodebuild
+Changed
+  wrote    ./a.o
+Configuration read
+  ./Makefile
+Environment variables
+  not set        DEVELOPER_DIR, xcrun_verbose, TOOLCHAINS, RELEASE_NAME, bar,
+                 CLANG_MODULE_CACHE_PATH
+  All that make was started with:
+                 HOME, PATH
+  /Applications/Xcode.app/Contents/Developer/usr/bin/make was started with others:
+    added        MANPATH
+  /Applications/Xcode.app/Contents/Developer/Toolchains/Xco... was started with others:
+    added        MANPATH, SDKROOT
+    not there    MANPATH
+Programs started
+  make  [/usr/bin/make]
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -license check  [/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild]
+    sh -c "/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -find make"  [/bin/sh]  then  /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -find make  [/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild]
+    /Applications/Xcode.app/Contents/Developer/usr/bin/make  [/Applications/Xcode.app/Contents/Developer/usr/bin/make]
+      cc -c a.c  [/usr/bin/cc]  then  /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -c a.c  [/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang]
+      git --version  [/usr/bin/git]  then  /Applications/Xcode.app/Contents/Developer/usr/bin/git --version  [/Applications/Xcode.app/Contents/Developer/usr/bin/git]
+      xcodebuild -scheme app build  [/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild]
+Other files read
+  ./a.c
+Not recorded
+  Protected by the system:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild (x3): its files, its connections, programs it started
+    /Applications/Xcode.app/Contents/Developer/usr/bin/git: its files, its connections, programs it started

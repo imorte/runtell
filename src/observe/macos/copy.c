@@ -10,10 +10,12 @@
 #define REQUEST_TIMEOUT_US 5000000
 #define STOPPED_TIMEOUT_US 100000
 #define REQUEST_STEP_US 200
+#define DEVELOPER_TOOL "/usr/bin/make" /* or any other of them */
 
 const char *const rt_copy_sources[RT_COPY_SOURCES] = {
     /* The first three are the ones that /bin/sh accepts. */
     "/bin/bash", "/bin/zsh", "/bin/dash", "/bin/ksh", "/bin/csh", "/bin/tcsh", "/usr/bin/env",
+    DEVELOPER_TOOL,
     /* From RT_COPY_FILE_TOOLS on. */
     "/bin/cat", "/bin/chmod", "/bin/cp", "/usr/bin/install", "/bin/ln", "/bin/ls", "/bin/mkdir",
     "/usr/bin/mktemp", "/bin/mv", "/bin/rm", "/bin/rmdir", "/usr/bin/tee", "/usr/bin/touch"};
@@ -25,9 +27,19 @@ static const char *known(const char *path, size_t count) {
     return NULL;
 }
 
+static bool is_developer_tool(const char *path) {
+    struct stat st, tool;
+    return strncmp(path, "/usr/bin/", 9) == 0 && !strchr(path + 9, '/') &&
+           stat(path, &st) == 0 && stat(DEVELOPER_TOOL, &tool) == 0 &&
+           st.st_ino == tool.st_ino && st.st_dev == tool.st_dev;
+}
+
 const char *rt_copy_source(const char *path) {
     char target[64]; /* longer ones are none of ours */
-    if (strcmp(path, "/bin/sh") != 0) return known(path, RT_COPY_SOURCES);
+    if (strcmp(path, "/bin/sh") != 0) {
+        const char *source = known(path, RT_COPY_SOURCES);
+        return source || !is_developer_tool(path) ? source : DEVELOPER_TOOL;
+    }
     ssize_t n = readlink("/private/var/select/sh", target, sizeof target - 1);
     if (n < 0) return NULL;
     target[n] = '\0';
@@ -45,9 +57,9 @@ const char *rt_copy_source_named(const char *name) {
     return NULL;
 }
 
-bool rt_copy_request(const char *session_dir, uint64_t runtell, const char *source,
-                     char out[RT_PATH_SIZE]) {
-    const char *name = rt_copy_name(source);
+/* For Runtell and every program: the copy in the session, after a request if necessary. */
+static bool request(const char *session_dir, uint64_t runtell, const char *name,
+                    char out[RT_PATH_SIZE]) {
     rt_path_join(out, session_dir, "/" RT_COPY_DIRECTORY "/", name);
     if (access(out, X_OK) == 0) return true;
     strlcat(out, RT_COPY_FAILED, RT_PATH_SIZE);
@@ -73,4 +85,28 @@ bool rt_copy_request(const char *session_dir, uint64_t runtell, const char *sour
     }
     rt_path_join(out, session_dir, "/" RT_COPY_DIRECTORY "/", name);
     return access(out, X_OK) == 0;
+}
+
+/*
+ * A developer tool goes by the name under which it was started. So there is one more link for
+ * each name, to the same place: the library looks there for what is not the command's own.
+ */
+static bool give_name(const char *session_dir, const char *name, char copy[RT_PATH_SIZE]) {
+    char *target = rt_buffer_take();
+    if (!target) return false;
+    ssize_t n = readlink(copy, target, RT_PATH_SIZE - 1);
+    if (n >= 0) target[n] = '\0';
+    else strlcpy(target, copy, RT_PATH_SIZE);
+    rt_path_join(copy, session_dir, "/" RT_COPY_DIRECTORY "/", name);
+    bool ok = symlink(target, copy) == 0 || errno == EEXIST;
+    rt_buffer_give(target);
+    return ok;
+}
+
+bool rt_copy_request(const char *session_dir, uint64_t runtell, const char *path,
+                     char out[RT_PATH_SIZE]) {
+    const char *source = rt_copy_source(path);
+    if (!source || !request(session_dir, runtell, rt_copy_name(source), out)) return false;
+    if (strcmp(source, DEVELOPER_TOOL) != 0 || strcmp(source, path) == 0) return true;
+    return give_name(session_dir, rt_copy_name(path), out);
 }

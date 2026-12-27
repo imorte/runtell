@@ -152,10 +152,34 @@ const char *rt_programs_path(const rt_programs *p, uint64_t process) {
 
 /* ---- What could not be seen ---- */
 
+/* Looking further takes too long if a program has a million arguments. */
+#define MOST_OPTIONS 32
+
 const char *rt_gap_name(const rt_programs *p, const rt_event *e) {
     const char *what = e->u.gap.what;
     if (!what) what = rt_programs_path(p, e->proc);
     return what ? what : "an unknown program";
+}
+
+/*
+ * `make` of macOS asks xcodebuild where the real `make` is and whether somebody has accepted the
+ * licence, if it does not know that from before. The answer is all that comes of it.
+ */
+static bool is_question(const rt_programs *p, const rt_event *e) {
+    size_t *index = rt_map_find(&p->by_number, e->proc);
+    const rt_program *program = index ? p->list[*index].last : NULL;
+    const char *const *argv = program ? program->event->u.process.argv : NULL;
+    if (!argv || !argv[0] || strcmp(rt_base_name(program->event->u.process.path), "xcodebuild")) {
+        return false;
+    }
+    for (size_t i = 1; i < MOST_OPTIONS && argv[i]; i++) {
+        if (strcmp(argv[i], "-find") == 0 || strcmp(argv[i], "-version") == 0) return true;
+        if (strcmp(argv[i], "-license") == 0) {
+            return argv[i + 1] && (strcmp(argv[i + 1], "check") == 0 ||
+                                   strcmp(argv[i + 1], "status") == 0);
+        }
+    }
+    return false;
 }
 
 bool rt_gap_matters(const rt_programs *p, const rt_event *e) {
@@ -166,6 +190,7 @@ bool rt_gap_matters(const rt_programs *p, const rt_event *e) {
         "uname",  "uptime",   "vm_stat", "whoami", "yes",
     };
     const char *path = rt_gap_name(p, e);
+    if (is_question(p, e)) return false;
     if (rt_classify(path) != RT_CLASS_SYSTEM) return true;
     const char *name = rt_base_name(path);
     if (strcmp(name, "env") == 0) return (e->u.gap.lost & RT_LOST_CHILDREN) != 0;
@@ -179,10 +204,8 @@ bool rt_gap_matters(const rt_programs *p, const rt_event *e) {
 
 /*
  * Where in the arguments of an interpreter the script begins, or NULL. Only a few options can be
- * in front of it, and looking further takes too long if there are a million of them.
+ * in front of it.
  */
-#define MOST_OPTIONS 32
-
 static const char *const *find_script(const char *script, const char *const *argv) {
     for (size_t i = 1; i < MOST_OPTIONS && script && argv && argv[0] && argv[i]; i++) {
         if (strcmp(rt_base_name(argv[i]), rt_base_name(script)) == 0) return argv + i;
@@ -240,8 +263,12 @@ static void show_process(rt_text *out, const rt_process *process, bool all) {
     } else {
         const rt_event *first = process->first->event, *last = process->last->event;
         show_name(out, last, rt_program_arguments(last));
-        /* `#!/usr/bin/env node`: that the script came by way of `env` is no news. */
-        if (first != last && !find_script(first->u.process.script, last->u.process.argv)) {
+        /*
+         * `#!/usr/bin/env node`: that the script came by way of `env` is no news, nor that `make`
+         * of macOS looks for the real `make`.
+         */
+        if (first != last && !find_script(first->u.process.script, last->u.process.argv) &&
+            strcmp(name_of(first), name_of(last)) != 0) {
             rt_text_put(out, "  (via ");
             show_name(out, first, NULL);
             rt_text_putc(out, ')');

@@ -21,6 +21,8 @@ static const struct {
     {"TERM_LIMIT", RT_VARIABLE_OWN},
     {"PUBLIC", RT_VARIABLE_OWN},
     {"MAIL", RT_VARIABLE_OWN},
+    {"BARS", RT_VARIABLE_OWN},
+    {"CC_ACCOUNT", RT_VARIABLE_OWN}, /* nothing for a compiler */
     {"ENV", RT_VARIABLE_OWN},
     {"", RT_VARIABLE_OWN},
     /* A tool may ask for it, but without it something will not work. */
@@ -36,6 +38,9 @@ static const struct {
     {"GITHUB_ACTIONS", RT_VARIABLE_TOOL},
     {"SSH_ASKPASS", RT_VARIABLE_TOOL},
     {"HTTPS_PROXY", RT_VARIABLE_TOOL},
+    {"SDKROOT", RT_VARIABLE_TOOL},
+    {"xcrun_verbose", RT_VARIABLE_TOOL},
+    {"CLANG_MODULE_CACHE_PATH", RT_VARIABLE_TOOL},
     {"HOME", RT_VARIABLE_SYSTEM},
     {"LC_ALL", RT_VARIABLE_SYSTEM},
     {"SSH_AUTH_SOCK", RT_VARIABLE_SYSTEM},

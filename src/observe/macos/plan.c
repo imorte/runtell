@@ -173,9 +173,8 @@ static char *const *rewrite_env(planner *p, char *const *argv) {
 
 /* Starts the copy of a system tool in its place. */
 static bool plan_copy(planner *p, const char *original, char *const *argv) {
-    const char *source = rt_copy_source(original);
     char *copy = path_room(p);
-    if (!source || !copy || !p->session->copy(p->session, source, copy)) return false;
+    if (!copy || !p->session->copy(p->session, original, copy)) return false;
     char *const *env = with_variables_for_copy(p, original);
     if (!env) return false;
     p->out->path = copy;

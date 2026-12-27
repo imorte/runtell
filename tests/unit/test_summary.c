@@ -38,6 +38,7 @@ static void summarize(const char *record, size_t length, bool all, rt_text *out)
 static void test_record(const char *name, const rt_text *record) {
     rt_text got = {0}, all_name = {0};
     summarize(record->data, record->length, false, &got);
+    CHECK(got.length > 0); /* else the record is broken */
     compare(name, &got);
     rt_text_clear(&got);
     summarize(record->data, record->length, true, &got);
@@ -276,8 +277,8 @@ int main(int argc, char **argv) {
     static const char *const fixtures[] = {"ok", "fail", "gaps", "newer"};
     static const char *const own[] = {"changes", "opened", "failures", "programs", "hostile",
                                       "existed", "refused",  "cause",    "asked",    "caches",
-                                      "devices", "blind",    "calm",     "takeover", "network", "copies",
-                                      "again"};
+                                      "devices", "blind",    "calm",     "takeover", "network",
+                                      "copies",  "again",    "developer"};
     if (argc < 3) {
         fprintf(stderr, "usage: test_summary <fixtures> <summary directory> [--update]\n");
         return 2;

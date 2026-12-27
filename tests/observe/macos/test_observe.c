@@ -489,6 +489,15 @@ static void run_tcsh(void) {
                           "1 exit 3\n");
 }
 
+/* macOS looks around there when the program starts. That is not what the command does. */
+static void check_hidden(void) {
+    for (size_t i = 0; i < record.count; i++) {
+        const rt_event *e = &record.events[i];
+        if (e->type != RT_EVENT_FILE) continue;
+        if (strstr(e->u.file.path, "/C/runtell")) fail("an event about %s", e->u.file.path);
+    }
+}
+
 /*
  * It has one name, and a session only a link to it. With a second name macOS would sometimes look
  * for it under the one that another session has just deleted, and kill the program.
@@ -501,13 +510,7 @@ static void check_kept(const char *kept) {
     if (strcmp(target, kept) != 0) fail("the copy is %s, not %s", target, kept);
     if (lstat(kept, &st) != 0 || !S_ISREG(st.st_mode)) fail("the wrong copy is still there");
     if (st.st_nlink != 1) fail("the copy has %d names", (int)st.st_nlink);
-
-    /* macOS looks around there when the program starts. That is not what the command does. */
-    for (size_t i = 0; i < record.count; i++) {
-        const rt_event *e = &record.events[i];
-        if (e->type != RT_EVENT_FILE) continue;
-        if (strstr(e->u.file.path, "/C/runtell")) fail("an event about %s", e->u.file.path);
-    }
+    check_hidden();
 }
 
 /* Puts something else in the place of the copy, which keeps a name: somebody can be using it. */
@@ -631,6 +634,90 @@ static void test_file_tools_same(void) {
         "yes | rm -i input.txt; ls");
 #undef LOOK
 #undef PREPARE
+}
+
+/* ---- The developer tools ---- */
+
+static void need_developer_tools(void) {
+    /* Without them macOS would ask the user to install some. */
+    if (system("/usr/bin/xcode-select -p >/dev/null 2>&1") != 0) skip("no developer tools here");
+}
+
+/* If it is not known from before, they ask xcodebuild, which nobody can look into. */
+static void expect_no_other_gaps(void) {
+    char *gaps = all_events(GAPS);
+    for (char *line = strtok(gaps, "\n"); line; line = strtok(NULL, "\n")) {
+        const char *name = strrchr(line, '/');
+        if (!name || strcmp(name, "/xcodebuild") != 0) fail("unexpected: %s", line);
+    }
+    free(gaps);
+}
+
+static void expect_event(unsigned what, const char *part) {
+    char *events = all_events(what);
+    if (!strstr(events, part)) fail("%s is missing:\n%s", part, events);
+    free(events);
+}
+
+/* What is in /usr/bin replaces itself with the real program, and that one can be observed. */
+static void test_developer_tools(void) {
+    need_developer_tools();
+    script("rules", "made: input.txt\n\tcat input.txt > made\n");
+    RUN("/usr/bin/make", "-f", "rules");
+    expect_no_other_gaps();
+    check_hidden();
+    expect_count(1, "1 start 0 /usr/bin/make | /usr/bin/make -f rules");
+    expect_event(STARTS, "\n1 start 0 /"); /* and then the real one */
+    expect_count(1, "1 read ok rules");
+    expect_event(FILES, " read ok input.txt\n");
+    expect_event(FILES, " write ok made\n");
+
+    RUN("/usr/bin/python3", "-c", "open('made', 'w').close()");
+    expect_no_other_gaps();
+    check_hidden();
+    expect_count(1, "1 start 0 /usr/bin/python3 | /usr/bin/python3 -c open('made', 'w').close()");
+    expect_count(1, "1 write ok made");
+
+    script("x.c", "int main(void) { return 3; }\n");
+    RUN("/usr/bin/cc", "-o", "x", "x.c");
+    expect_no_other_gaps();
+    expect_event(FILES, " read ok x.c\n");
+    expect_event(FILES, " write ok x\n");
+    extra_name[0] = '\0';
+
+    /* All of them at the same moment, and none has been used before. */
+    RUN("/bin/sh", "-c", "for i in 1 2 3 4 5 6; do /usr/bin/python3 -c 'print(1)' & done; wait");
+    expect_no_other_gaps();
+
+    no_copies = true;
+    RUN("/usr/bin/python3", "-c", "print(1)");
+    expect(GAPS, "1 gap protected files,net,children /usr/bin/python3\n");
+    no_copies = false;
+}
+
+/*
+ * They find the same program, give it the same variables and fail in the same way. Not tried:
+ * a tool or an SDK that does not exist. macOS then opens a window and offers to install it.
+ */
+static void test_developer_tools_same(void) {
+#define SHOW "'import os, sys; print(sys.executable, sys.argv, os.environ)'"
+    need_developer_tools();
+    RUN(actor, "each-text", "/bin/bash",
+        "printf 'all:\\n\\t@/usr/bin/env\\n\\t@echo $(MAKE) $(MAKEFLAGS) $(CURDIR)\\n' > rules; "
+        "/usr/bin/make -f rules A=1; A=2 /usr/bin/make -s -j2 -f rules; make -f rules",
+        "/usr/bin/python3 -c " SHOW " x 'a b'; cd dir; /usr/bin/python3 -c " SHOW,
+        "SDKROOT=/ MANPATH=/x CPATH=/y /usr/bin/python3 -c " SHOW,
+        "exec -a other /usr/bin/python3 -c " SHOW,
+        "echo 'int main(void) { return 3; }' > x.c; /usr/bin/cc -o x x.c; ./x; echo $?",
+        "/usr/bin/clang -c x.c; /usr/bin/ar rcs x.a x.o; /usr/bin/nm x.a; /usr/bin/c++ --version",
+        "/usr/bin/cc -v -c x.c; /usr/bin/cc missing.c; echo $?",
+        "/usr/bin/make -f missing; echo $?; /usr/bin/python3 -c 'exit(4)'; echo $?",
+        "{ /usr/bin/python3 -c 'import os; os.kill(os.getpid(), 9)'; } 2>/dev/null; echo $?",
+        "/usr/bin/git init -q r && cd r && /usr/bin/git status; echo $?; /usr/bin/git nosuch",
+        "DEVELOPER_DIR=/var/empty /usr/bin/make; echo $?",
+        "DEVELOPER_DIR=/no/such/directory /usr/bin/python3; echo $?",
+        "/usr/bin/xcrun make -f rules");
+#undef SHOW
 }
 
 /*
@@ -1331,6 +1418,8 @@ const test tests[] = {
     {"kept-copies", test_kept_copies},
     {"file-tools", test_file_tools},
     {"file-tools-same", test_file_tools_same},
+    {"developer-tools", test_developer_tools},
+    {"developer-tools-same", test_developer_tools_same},
     {"sh-same", test_sh_same},
     {"bash-same", test_bash_same},
     {"zsh-same", test_zsh_same},

@@ -63,7 +63,8 @@ const char *rt_gap_name(const rt_programs *p, const rt_event *gap);
 
 /*
  * Whether something could be missing in the lists because of a gap. Programs such as `date` do
- * nothing that would be in them, and `env` only starts another program.
+ * nothing that would be in them, `env` only starts another program, and `xcodebuild -find` only
+ * prints a path.
  */
 bool rt_gap_matters(const rt_programs *p, const rt_event *gap);
 

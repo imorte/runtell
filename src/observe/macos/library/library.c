@@ -288,8 +288,8 @@ void rt_change_end(void *mark) {
     }
 }
 
-static bool ask_for_copy(const rt_session *session, const char *source, char out[RT_PATH_SIZE]) {
-    return rt_copy_request(session->directory, session->runtell, source, out);
+static bool ask_for_copy(const rt_session *session, const char *path, char out[RT_PATH_SIZE]) {
+    return rt_copy_request(session->directory, session->runtell, path, out);
 }
 
 bool rt_current_session(rt_session *out) {

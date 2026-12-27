@@ -12,6 +12,9 @@
 #include "runtell/record.h"
 
 #include <stdio.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#endif
 
 typedef struct output {
     rt_writer writer;
@@ -39,6 +42,9 @@ int main(int argc, char **argv) {
         perror(argv[3]);
         return 125;
     }
+#ifndef _WIN32
+    fcntl(fileno(f), F_SETFD, FD_CLOEXEC); /* some programs show which numbers are taken */
+#endif
     const char *const *command = (const char *const *)(argv + 4);
     rt_header header = {RT_FORMAT_VERSION, "test", "raw", "raw", "raw", observer->watches, ".",
                         command};

@@ -23,7 +23,7 @@ typedef struct rt_session {
     bool reachable;        /* false if new programs could not use these paths */
 
     /* Provides the copy of a system tool, see copy.h. False if there is none. */
-    bool (*copy)(const struct rt_session *session, const char *source, char out[RT_PATH_SIZE]);
+    bool (*copy)(const struct rt_session *session, const char *path, char out[RT_PATH_SIZE]);
 } rt_session;
 
 typedef struct rt_plan {

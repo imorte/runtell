@@ -311,6 +311,9 @@ static void copy_path(char out[RT_PATH_SIZE], const char *session_dir, size_t to
  * --version no tool in the list does more than to print something, not even read start-up
  * files. If one took it for a file, it would find it in the directory of the trial. It has a
  * process group of its own, because Ctrl+C must not kill it while the system examines it.
+ *
+ * `make` would look for the developer tools, and macOS offers to install them if there are none.
+ * With a directory that has none it only prints an error.
  */
 static bool start_trial(const char *copy, const char *trial, const char *library,
                         const char *name, pid_t *pid) {
@@ -320,7 +323,7 @@ static bool start_trial(const char *copy, const char *trial, const char *library
     snprintf(insert, sizeof insert, RT_ENV_INSERT "=%s", library);
     snprintf(session, sizeof session, RT_ENV_SESSION "=0:0:%s", trial);
     char *argv[] = {(char *)(uintptr_t)name, (char *)(uintptr_t) "--version", NULL};
-    char *env[] = {insert, session, NULL};
+    char *env[] = {insert, session, (char *)(uintptr_t) "DEVELOPER_DIR=/var/empty", NULL};
     if (posix_spawn_file_actions_init(&actions) != 0) return false;
     if (posix_spawnattr_init(&attributes) != 0) {
         posix_spawn_file_actions_destroy(&actions);

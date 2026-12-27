@@ -1,0 +1,22 @@
+runtell: make
+exit code 0 after 1 ms, 6 processes
+Incomplete recording: git and xcodebuild
+Changed
+  wrote    ./a.o
+Configuration read
+  ./Makefile
+Environment variables
+  not set        RELEASE_NAME
+Programs started
+  make
+    xcodebuild -license check
+    xcodebuild -find make  (via sh)
+    make
+      clang -c a.c  (via cc)
+      git --version
+      xcodebuild -scheme app build
+Other files read
+  ./a.c
+Not recorded
+  Protected by the system: /Applications/Xcode.app/Contents/Developer/usr/bin/git, /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild
+Hidden as noise (--all shows it): 2 harmless programs not recorded, 5 common variables

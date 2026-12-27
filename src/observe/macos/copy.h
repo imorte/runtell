@@ -13,15 +13,21 @@
 
 /*
  * What there can be a copy of: shells, because they start programs, env, because so many
- * scripts begin with it, and the tools that scripts use to change files.
+ * scripts begin with it, make, see below, and the tools that scripts use to change files.
  */
-#define RT_COPY_SOURCES 20
-#define RT_COPY_FILE_TOOLS 7 /* the first of them */
+#define RT_COPY_SOURCES 21
+#define RT_COPY_FILE_TOOLS 8 /* the first of them */
 extern const char *const rt_copy_sources[RT_COPY_SOURCES];
 
 /*
  * The program to copy if somebody wants to start `path`: /bin/bash for /bin/sh, which
- * only starts the shell that the system has selected. NULL for everything else.
+ * only starts the shell that the system has selected.
+ *
+ * It is /usr/bin/make for python3, cc, git and some seventy others. All of them are the same
+ * file, a small program that looks up its own name in Xcode or the command line tools, sets a
+ * few variables and replaces itself with what it has found. That one can mostly be observed.
+ *
+ * NULL for everything else.
  */
 const char *rt_copy_source(const char *path);
 
@@ -29,11 +35,11 @@ const char *rt_copy_source(const char *path);
 const char *rt_copy_name(const char *source);
 
 /*
- * For programs: where the copy is, after asking Runtell to make it if necessary. False
- * if there is none. `runtell` is its process id: programs can outlive it, and the
- * directory as well, and must not wait then. Only uses system calls.
+ * For programs: where the copy to start instead of `path` is, after asking Runtell to make it
+ * if necessary. False if there is none. `runtell` is its process id: programs can outlive it,
+ * and the directory as well, and must not wait then. Only uses system calls.
  */
-bool rt_copy_request(const char *session_dir, uint64_t runtell, const char *source,
+bool rt_copy_request(const char *session_dir, uint64_t runtell, const char *path,
                      char out[RT_PATH_SIZE]);
 
 /* For Runtell: makes the copy and tries it out, or takes the one that was kept. False if it
