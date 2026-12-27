@@ -93,5 +93,5 @@ set_tests_properties(macos-timeline PROPERTIES TIMEOUT 60)
 
 add_test(NAME macos-oldest-system COMMAND ${CMAKE_COMMAND}
   -DPROGRAM=${tested_runtell} -DPROGRAM_OLDEST=${CMAKE_OSX_DEPLOYMENT_TARGET}
-  -DLIBRARY=$<TARGET_FILE:runtell_library> -DLIBRARY_OLDEST=11.0
+  -DLIBRARY=${tested_libraries}/runtell-observe.dylib -DLIBRARY_OLDEST=11.0
   -P ${CMAKE_CURRENT_SOURCE_DIR}/oldest.cmake)

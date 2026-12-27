@@ -1,14 +1,19 @@
 # The tests can start the programs of another build: those of a static one, for example, together
-# with small programs that an ordinary compiler has made.
+# with small programs that an ordinary compiler has made. Or they take the program and its library
+# from an unpacked archive, and only the test tool from a build.
 set(RUNTELL_TESTED_BUILD "" CACHE PATH "Build directory whose programs are tested instead")
+set(RUNTELL_TESTED_FILES "" CACHE PATH "Directory with bin and lib that are tested instead")
+file(REAL_PATH ${PROJECT_BINARY_DIR} tested)
+set(tested_runtell $<TARGET_FILE:runtell>)
+set(tested_observe $<TARGET_FILE:observe>)
 if(RUNTELL_TESTED_BUILD)
   file(REAL_PATH ${RUNTELL_TESTED_BUILD} tested)
   set(tested_runtell ${tested}/bin/runtell${CMAKE_EXECUTABLE_SUFFIX})
   set(tested_observe ${tested}/tests/tools/observe${CMAKE_EXECUTABLE_SUFFIX})
-else()
-  file(REAL_PATH ${PROJECT_BINARY_DIR} tested)
-  set(tested_runtell $<TARGET_FILE:runtell>)
-  set(tested_observe $<TARGET_FILE:observe>)
+endif()
+if(RUNTELL_TESTED_FILES)
+  file(REAL_PATH ${RUNTELL_TESTED_FILES} tested)
+  set(tested_runtell ${tested}/bin/runtell${CMAKE_EXECUTABLE_SUFFIX})
 endif()
 set(tested_libraries ${tested}/lib/runtell)
 

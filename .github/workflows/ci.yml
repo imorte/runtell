@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  workflow_call: # by release.yml
 
 permissions:
   contents: read
@@ -24,10 +26,28 @@ jobs:
           - { name: Linux x64, os: ubuntu-latest, flags: -DRUNTELL_BROWSER=/usr/bin/google-chrome }
           - { name: Linux arm64, os: ubuntu-24.04-arm }
           - { name: Linux x64 sanitizers, os: ubuntu-latest, flags: -DRUNTELL_SANITIZE=ON -DCMAKE_C_COMPILER=clang }
-          - { name: Linux x64 static, os: ubuntu-latest, flags: -DRUNTELL_TESTED_BUILD=build-static, images: archlinux:latest }
-          - { name: Linux arm64 static, os: ubuntu-24.04-arm, flags: -DRUNTELL_TESTED_BUILD=build-static }
-          - { name: macOS arm64, os: macos-latest, sanitize: true }
-          - { name: Windows x64, os: windows-latest, flags: '"-DRUNTELL_BROWSER=C:/Program Files/Google/Chrome/Application/chrome.exe"' }
+          # These make the archives of a release, and test what is in them.
+          - name: Linux x64 static
+            os: ubuntu-latest
+            archive: linux-x64
+            release: -DRUNTELL_STATIC=ON -DCMAKE_C_COMPILER=musl-gcc -DRUNTELL_TESTED_FILES=unpacked
+            flags: -DRUNTELL_TESTED_BUILD=build-release
+            images: archlinux:latest
+          - name: Linux arm64 static
+            os: ubuntu-24.04-arm
+            archive: linux-arm64
+            release: -DRUNTELL_STATIC=ON -DCMAKE_C_COMPILER=musl-gcc -DRUNTELL_TESTED_FILES=unpacked
+            flags: -DRUNTELL_TESTED_BUILD=build-release
+          - name: macOS arm64
+            os: macos-latest
+            archive: macos
+            release: -DBUILD_TESTING=OFF "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+            sanitize: true
+          - name: Windows x64
+            os: windows-latest
+            archive: windows-x64
+            release: -DBUILD_TESTING=OFF
+            flags: '"-DRUNTELL_BROWSER=C:/Program Files/Google/Chrome/Application/chrome.exe"'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,16 +56,35 @@ jobs:
       - name: Install musl
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
-      # The next steps test the programs of this build, together with ordinary ones of the system.
-      - name: Build and test the static program
-        if: endsWith(matrix.name, 'static')
+      - name: Make the archive
+        if: matrix.archive
+        shell: bash
         run: |
-          cmake -B build-static -DRUNTELL_WERROR=ON -DRUNTELL_STATIC=ON -DCMAKE_C_COMPILER=musl-gcc
-          cmake --build build-static --parallel
-          ldd build-static/bin/runtell 2>&1 | grep 'not a dynamic executable'
-          python3 .github/test.py build-static --output-on-failure --parallel 4 -LE real
+          cmake -B build-release -DRUNTELL_WERROR=ON ${{ matrix.release }}
+          cmake --build build-release --config Release --parallel
+          cmake --install build-release --config Release --strip --prefix installed
+          python=$(command -v python3 || command -v python)
+          "$python" .github/pack.py installed ${{ matrix.archive }} archive
+          cmake -E tar xf archive/runtell-*
+          mv runtell-* unpacked
+      - name: Check what the program needs from the system
+        if: matrix.archive
+        shell: bash
+        run: |
+          case $RUNNER_OS in
+            Linux) file unpacked/bin/runtell | grep 'statically linked' ;;
+            macOS)
+              lipo unpacked/bin/runtell -verify_arch arm64 x86_64
+              lipo unpacked/lib/runtell/runtell-observe.dylib -verify_arch arm64 arm64e x86_64 ;;
+            Windows) ! grep -a -i -E 'vcruntime|api-ms-win-crt' unpacked/bin/runtell.exe unpacked/lib/runtell/*.dll ;;
+          esac
+      # The next steps test the same files together with ordinary programs of the system.
+      - name: Test the static program with musl
+        if: endsWith(matrix.name, 'static')
+        run: python3 .github/test.py build-release --output-on-failure --parallel 4 -LE real
       - name: Configure
-        run: cmake -B build -DRUNTELL_WERROR=ON ${{ matrix.flags }}
+        shell: bash
+        run: cmake -B build -DRUNTELL_WERROR=ON ${{ matrix.archive && '-DRUNTELL_TESTED_FILES=unpacked' }} ${{ matrix.flags }}
       - name: Build
         run: cmake --build build --config RelWithDebInfo --parallel
       - name: Test
@@ -56,16 +95,33 @@ jobs:
       - name: Install and run as in the README
         shell: bash
         run: |
-          cmake --install ${{ endsWith(matrix.name, 'static') && 'build-static' || 'build' }} \
-            --config RelWithDebInfo --prefix "$RUNNER_TEMP/installed"
+          cmake --install build --config RelWithDebInfo --prefix "$RUNNER_TEMP/installed"
           cd "$RUNNER_TEMP"
           installed/bin/runtell cmake -E touch made.txt 2>&1 | tee said.txt
           grep -q '^  wrote .*made\.txt' said.txt
+      - name: Unpack the archive into a directory with a space and run it
+        if: matrix.archive
+        shell: bash
+        run: |
+          mkdir 'any place' && cd 'any place'
+          cmake -E tar xf ../archive/runtell-*
+          runtell-*/bin/runtell --all cmake -E touch made.txt 2>&1 | tee said.txt
+          grep -q '^  wrote .*made\.txt' said.txt
+          grep -q -E '^  (not )?set  ' said.txt # only our library in the program can tell this
+          ! grep 'Not recorded' said.txt
       - name: Run the same files on other distributions
         if: endsWith(matrix.name, 'static')
         run: |
-          sh tests/e2e/systems.sh "$RUNNER_TEMP/installed" debian:11 ubuntu:20.04 almalinux:8 \
+          sh tests/e2e/systems.sh unpacked debian:11 ubuntu:20.04 almalinux:8 \
             fedora:latest alpine:latest ${{ matrix.images }}
+      - name: Keep the archive
+        if: matrix.archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-${{ matrix.archive }}
+          path: archive/
+          if-no-files-found: error
+          retention-days: 7
       # macOS runners are scarce, so both builds share one job.
       - name: Build and test with sanitizers
         if: matrix.sanitize
@@ -92,3 +148,26 @@ jobs:
         run: |
           python=$(command -v python3 || command -v python)
           (echo "## ${{ matrix.name }}"; "$python" tests/e2e/measure.py) | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # What a release would consist of. It exists only if all tests have passed.
+  files:
+    name: Release files
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tested-*
+          merge-multiple: true
+      - name: Write the checksums
+        run: |
+          sha256sum runtell-*-linux-x64.tar.gz runtell-*-linux-arm64.tar.gz runtell-*-macos.tar.gz \
+            runtell-*-windows-x64.zip | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            runtell-*
+            SHA256SUMS
+          retention-days: 7

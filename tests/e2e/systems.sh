@@ -11,9 +11,9 @@ for image; do
         docker pull --quiet "$image" >/dev/null && break
         sleep $((attempt * 5))
     done
-    if docker run --rm --interactive --volume "$directory:/given:ro" "$image" sh -s <<'END'; then
+    if docker run --rm --interactive --volume "$directory:/any place:ro" "$image" sh -s <<'END'; then
 set -u
-export PATH="/given/bin:$PATH"
+export PATH="/any place/bin:$PATH"
 cd /tmp || exit 1
 . /etc/os-release
 echo "$PRETTY_NAME, $(ldd --version 2>&1 | head -n 1)"

@@ -29,7 +29,19 @@ To run all tests with the programs of another build, name its directory:
 cmake -B build -DRUNTELL_TESTED_BUILD=build-static
 ```
 
+`-DRUNTELL_TESTED_FILES=<directory>` takes `runtell` and its library from an unpacked archive.
+
 Every pull request is tested on Linux, macOS and Windows.
+
+## Release files
+
+CI makes four archives: Linux x64 and arm64, macOS for both processors, Windows x64. It unpacks
+them and runs the tests with what was in them. If everything passes, the run has them with their
+checksums as `release-files`.
+
+A tag like `v1.0.0`, which must be the version in `CMakeLists.txt`, does the same, attests which
+commit and run the files come from, and puts them into a draft of a release. Only the owner can
+publish it. To check a file: `gh attestation verify <file> --repo imorte/runtell`.
 
 ## Where things are
 

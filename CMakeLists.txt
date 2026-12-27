@@ -19,6 +19,8 @@ endif()
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
+# A new Windows does not have the library of Visual Studio that a program needs otherwise.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_library(runtell_options INTERFACE)
 target_include_directories(runtell_options INTERFACE include)
@@ -166,9 +168,18 @@ if(MSVC)
   target_sources(runtell PRIVATE src/cli/runtell.manifest)
 endif()
 
+# .github/pack.py knows this list, too.
 install(TARGETS runtell)
-if(NOT WIN32)
-  install(FILES docs/runtell.1 DESTINATION share/man/man1)
+install(FILES docs/runtell.1 DESTINATION share/man/man1)
+install(FILES LICENSE DESTINATION share/doc/runtell)
+install(FILES third_party/miniz/LICENSE DESTINATION share/doc/runtell RENAME LICENSE.miniz)
+if(RUNTELL_STATIC)
+  # A static program contains musl. This is where Debian and Ubuntu keep its license.
+  find_file(RUNTELL_MUSL_LICENSE copyright PATHS /usr/share/doc/musl NO_DEFAULT_PATH)
+  mark_as_advanced(RUNTELL_MUSL_LICENSE)
+  if(RUNTELL_MUSL_LICENSE)
+    install(FILES ${RUNTELL_MUSL_LICENSE} DESTINATION share/doc/runtell RENAME LICENSE.musl)
+  endif()
 endif()
 
 include(CTest)
