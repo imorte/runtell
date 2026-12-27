@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      measure:
+        description: Take 15 minutes more and measure the slowdown for the README
+        type: boolean
   workflow_call: # by release.yml
 
 permissions:
@@ -18,7 +22,7 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.measure && 40 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -139,15 +143,16 @@ jobs:
       - name: Check that a test notices every missing call
         if: matrix.name == 'Linux x64'
         run: sudo sh tests/observe/linux/remove-calls.sh "$RUNNER_TEMP/remove-calls"
-      # For information only: the tables are on the page of the run.
+      # For information only: the tables are on the page of the run. If a command has become much
+      # slower, there is a warning.
       - name: Measure noise and slowdown
         if: ${{ !contains(matrix.flags, 'SANITIZE') && !endsWith(matrix.name, 'static') }}
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: ${{ inputs.measure && 22 || 4 }}
         shell: bash
         run: |
           python=$(command -v python3 || command -v python)
-          (echo "## ${{ matrix.name }}"; "$python" tests/e2e/measure.py) | tee -a "$GITHUB_STEP_SUMMARY"
+          (echo "## ${{ matrix.name }}"; "$python" tests/e2e/measure.py ${{ inputs.measure && '--runs 20 --seconds 900' || '' }}) | tee -a "$GITHUB_STEP_SUMMARY"
 
   # What a release would consist of. It exists only if all tests have passed.
   files:

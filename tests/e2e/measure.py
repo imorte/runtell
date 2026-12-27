@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Measures how much two runs differ (noise) and how much slower commands get.
 
-usage: measure.py [--build DIR] [--runs N] [noise|slowdown]
+usage: measure.py [--build DIR] [--runs N] [--seconds N] [noise|slowdown]
 
 Prints Markdown tables. For information only: exits with 0 even if something cannot be
 measured. Needs a build; uses runtell, or the observe test tool if runtell cannot run
 commands yet.
+
+The numbers in the README come from `measure.py slowdown --runs 20 --seconds 900`. A run of CI that
+is started by hand with the option "measure" does the same.
 """
 
 import argparse
@@ -13,6 +16,7 @@ import collections
 import json
 import os
 import pathlib
+import platform
 import shutil
 import statistics
 import subprocess
@@ -22,7 +26,14 @@ import time
 
 WINDOWS = os.name == "nt"
 SUFFIX = ".exe" if WINDOWS else ""
-TIME_LIMIT = 30  # seconds for each of the two measurements
+SOURCE = pathlib.Path(__file__).resolve().parents[2]
+TIME_LIMIT = 30  # seconds for measuring noise
+JOBS = (1, 4)
+
+# Runtell without -o makes a command that much slower before there is a warning: by so many
+# milliseconds and so many times. Generous, because shared machines are noisy.
+MOST_ADDED = 150
+MOST_TIMES = 3
 
 
 def find(build, name):
@@ -55,10 +66,11 @@ class Watcher:
 
     def run(self, command, record, cwd, environment=None):
         if self.name == "runtell":
-            return run([self.runtell, "-o", record, "--", *command], cwd, environment)
+            options = ["-o", record] if record else []
+            return run([self.runtell, *options, "--", *command], cwd, environment)
         with tempfile.TemporaryDirectory() as session:
-            return run([self.observe, self.library_dir, session, record, *command], cwd,
-                       environment)
+            return run([self.observe, self.library_dir, session, record or os.devnull, *command],
+                       cwd, environment)
 
 
 def commands(build):
@@ -150,29 +162,106 @@ def measure_noise(watcher, build):
     print()
 
 
-def measure_slowdown(watcher, build, runs):
-    print(f"### Slowdown\n\nMedian of up to {runs} runs, milliseconds.\n")
-    print("| Command | Alone | Watched | Times slower |\n| --- | ---: | ---: | ---: |")
-    chosen = commands(build)
-    for name, command, prepare in chosen:
-        deadline = time.monotonic() + TIME_LIMIT / len(chosen)
-        times = {"alone": [], "watched": []}
-        with tempfile.TemporaryDirectory() as parent:
-            parent = pathlib.Path(parent).resolve()
-            prepare(parent)
-            # Taking turns spreads whatever else the machine does over both.
-            for _ in range(runs):
-                start = time.perf_counter()
-                run(command, parent)
-                middle = time.perf_counter()
-                watcher.run(command, str(parent / "x.rec"), parent)
-                times["alone"].append(middle - start)
-                times["watched"].append(time.perf_counter() - middle)
-                if time.monotonic() > deadline:
-                    break
-        alone, watched = (statistics.median(times[key]) * 1000 for key in ("alone", "watched"))
-        print(f"| {name} | {alone:.0f} | {watched:.0f} | {watched / alone:.1f} |")
+def first_line(*command):
+    """What a program says about its version."""
+    found = shutil.which(command[0])
+    if not found:
+        return f"no {command[0]}"
+    result = subprocess.run([found, *command[1:]], capture_output=True, text=True)
+    return ((result.stdout or result.stderr).strip().splitlines() or ["?"])[0]
+
+
+def describe_machine():
+    name = platform.processor() or platform.machine()
+    if platform.system() == "Darwin":
+        name = first_line("sysctl", "-n", "machdep.cpu.brand_string")
+    elif platform.system() == "Linux":
+        lines = pathlib.Path("/proc/cpuinfo").read_text().splitlines()
+        name = next((line.split(": ")[1] for line in lines if line.startswith("model name")), name)
+    print(f"{platform.platform()}, {name}, {os.cpu_count()} processors<br>")
+    print(", ".join([first_line("git", "--version"), f"Python {platform.python_version()}",
+                     "node " + first_line("node", "-v"), "npm " + first_line("npm", "-v"),
+                     first_line("cmake", "--version")]) + "\n")
+
+
+def builds(directory):
+    """The core of Runtell is a small project with a compiler for each of its 40 files."""
+    options = ["-DBUILD_TESTING=OFF", *(["-DCMAKE_C_FLAGS=/DWIN32 /MP"] if WINDOWS else [])]
+    result = run(["cmake", "-S", str(SOURCE), "-B", str(directory / "project"), *options], directory)
+    if result.returncode != 0:
+        print(result.stderr.decode(errors="replace"))
+        return []
+
+    def clean(_):
+        for path in (directory / "project").rglob("*"):
+            if path.suffix in (".o", ".obj", ".a", ".lib"):
+                path.unlink()
+
+    return [(f"build, {jobs} job{'s' if jobs > 1 else ''}",
+             ["cmake", "--build", str(directory / "project"), "--target", "runtell_core",
+              "--config", "RelWithDebInfo", "--parallel", str(jobs),
+              *(["--", f"/p:CL_MPCount={jobs}"] if WINDOWS else [])], clean) for jobs in JOBS]
+
+
+def measure_command(watcher, command, before, directory, runs, deadline):
+    """The seconds of each run: alone, under Runtell, and with a record."""
+    record = str(directory / "x.rec")
+    ways = [lambda: run(command, directory),
+            lambda: watcher.run(command, None, directory),
+            lambda: watcher.run(command, record, directory)]
+    times = [[], [], []]
+    before(directory)
+    ways[2]()  # fills caches, so it does not count
+    # Taking turns spreads whatever else the machine does over all.
+    for _ in range(runs):
+        for way, taken in zip(ways, times):
+            before(directory)
+            start = time.perf_counter()
+            result = way()
+            taken.append(time.perf_counter() - start)
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr.decode(errors="replace")[-400:])
+        if time.monotonic() > deadline:
+            break
+    return times
+
+
+def measure_slowdown(watcher, build, runs, seconds):
+    print(f"### Slowdown\n\nMilliseconds, the best of up to {runs} runs and in brackets the median. "
+          "The factors compare the best ones.\n")
+    describe_machine()
+    print("| Command | Runs | Alone | Runtell | With `-o` | Runtell | With `-o` |\n"
+          "| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    warnings = []
+    nothing = lambda _: None
+    with tempfile.TemporaryDirectory() as parent:
+        parent = pathlib.Path(parent).resolve()
+        chosen = [(name, command, prepare, nothing) for name, command, prepare in commands(build)
+                  if name not in ("3 programs", "node -v")]
+        chosen += [(name, command, nothing, clean) for name, command, clean in builds(parent)]
+        start = time.monotonic()
+        for number, (name, command, prepare, before) in enumerate(chosen):
+            directory = parent / str(number)
+            directory.mkdir()
+            prepare(directory)
+            # What one command does not need is left for the others.
+            left = max(0, start + seconds - time.monotonic())
+            deadline = time.monotonic() + left / (len(chosen) - number)
+            try:
+                times = measure_command(watcher, command, before, directory, runs, deadline)
+            except RuntimeError as error:
+                print(f"| {name} | failed: {error} |")
+                continue
+            best = [min(taken) * 1000 for taken in times]
+            cells = [f"{low:.0f} ({statistics.median(taken) * 1000:.0f})"
+                     for low, taken in zip(best, times)]
+            print(f"| {name} | {len(times[0])} | {' | '.join(cells)} | {best[1] / best[0]:.2f} "
+                  f"| {best[2] / best[0]:.2f} |", flush=True)
+            if best[1] - best[0] > MOST_ADDED and best[1] / best[0] > MOST_TIMES:
+                warnings.append(f"{name} takes {best[1] / best[0]:.1f} times as long under Runtell")
     print()
+    for warning in warnings:
+        print(f"::warning title=Slowdown::{warning}", file=sys.stderr)
 
 
 def main():
@@ -180,6 +269,7 @@ def main():
     parser.add_argument("what", nargs="?", choices=["noise", "slowdown"])
     parser.add_argument("--build", type=pathlib.Path, default=pathlib.Path("build"))
     parser.add_argument("--runs", type=int, default=9)
+    parser.add_argument("--seconds", type=int, default=60, help="about how long slowdown may take")
     arguments = parser.parse_args()
     build = arguments.build.resolve()
     if not find(build, "observe") or not find(build, "runtell"):
@@ -195,7 +285,7 @@ def main():
     if arguments.what != "slowdown":
         measure_noise(watcher, build)
     if arguments.what != "noise":
-        measure_slowdown(watcher, build, arguments.runs)
+        measure_slowdown(watcher, build, arguments.runs, arguments.seconds)
 
 
 main()
