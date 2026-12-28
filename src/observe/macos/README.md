@@ -35,8 +35,12 @@ A copy that works is kept in `$(getconf DARWIN_USER_CACHE_DIR)/runtell`, 12 MB a
 runs take it from there. Before that it is compared with what a new copy would be, byte for byte,
 so it is made again after an update of macOS. A session has a symbolic link to it, not a second
 name (hard link): macOS looks for a program under any of its names, and kills it if another
-session has just deleted that one. The directory belongs to one user, and macOS may empty it at
-any time. If it cannot be used, the copy is made in the session directory.
+session has just deleted that one. If the directory cannot be used, the copy is made in the session
+directory. A Runtell that is killed while it makes a copy leaves a file with its process id in the
+name. Later runs ignore it and delete it after a day.
+
+The directory belongs to one user. macOS or the user can empty it at any time: programs that run go
+on, and the next one gets a new copy, see also below.
 
 macOS prepares its libraries once more for programs with such a signature, when the first one
 starts, and forgets that when the last one has ended. In a build, where they come one after the
@@ -161,6 +165,10 @@ and returns. They keep running, without being recorded.
 - **Identity.** A copy is not a part of macOS any more. Whatever asks for that, as the
   policy for scripts does, gets a different answer. A tool that is known to ask is not
   copied. Not compared so far: folders that macOS guards with a question, such as Documents.
+- **Emptied directory.** If somebody deletes the kept copies, see above, at the moment when one of
+  them starts, macOS does not find the program that it wants to examine and kills it. With four
+  commands that started tools all the time, that happened three times when the directory was emptied
+  twelve times. So delete it only while no command runs under Runtell.
 - There is one more process in the group of the command, see below, and for a moment one for
   each tool that is tried.
 

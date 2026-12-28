@@ -38,6 +38,7 @@ extern const test tests[];
 
 extern const char *observe, *library_dir, *programs;
 extern char work[PATH_MAX]; /* new for every test, with the next three in it */
+void use_work(const char *name); /* another one below it, for several commands at once */
 extern char home[PATH_MAX], run_dir[PATH_MAX], session_dir[PATH_MAX];
 extern char record_path[PATH_MAX], actor[PATH_MAX];
 extern int failures;
@@ -58,10 +59,15 @@ void write_file(const char *directory, const char *name, const char *text, mode_
 char *read_file(const char *directory, const char *name); /* up to a limit; to be freed */
 void clear_directory(const char *path);
 void prepare_directory(void);
+void wait_for_file(const char *name); /* in the directory of the command, for a while */
 
 /* The heart of it: nothing may change when we watch. Leaves the events in `record`. */
 #define RUN(...) run_both((const char *const[]){__VA_ARGS__, NULL})
 void run_both(const char *const *command);
+void run_plain(const char *const *command); /* the first half */
+void run_observed(const char *const *command); /* the second, any number of times */
+void check_observed(int status); /* its end, for a command that was started with start_observed */
+void compare_outputs(void);
 extern bool ignore_process_ids; /* in messages of shells */
 extern rt_record record;
 

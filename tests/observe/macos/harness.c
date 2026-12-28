@@ -99,6 +99,26 @@ void prepare_directory(void) {
     if (no_copies) write_file(session_dir, "copies", "", 0600);
 }
 
+void wait_for_file(const char *name) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", run_dir, name);
+    for (int i = 0; i < 5000 && access(path, F_OK) != 0; i++) usleep(1000);
+}
+
+static void set_paths(void) {
+    snprintf(run_dir, sizeof run_dir, "%s/run", work);
+    snprintf(session_dir, sizeof session_dir, "%s/session", work);
+    snprintf(record_path, sizeof record_path, "%s/record", work);
+}
+
+static char all_work[PATH_MAX];
+
+void use_work(const char *name) {
+    snprintf(work, sizeof work, "%s/%s", all_work, name);
+    if (mkdir(work, 0755) != 0 && errno != EEXIST) die(work);
+    set_paths();
+}
+
 /* ---- Running ---- */
 
 pid_t start(const char *const *argv, const char *out, const char *err) {
@@ -186,20 +206,27 @@ static bool is_same(const char *a, const char *b) {
     return a && b ? strcmp(a, b) == 0 : a == b;
 }
 
-void run_both(const char *const *command) {
+void compare_outputs(void) {
+    compare_files("plain.out", "observed.out");
+    compare_files("plain.err", "observed.err");
+}
+
+static int plain; /* how the command ends without Runtell */
+
+void run_plain(const char *const *command) {
     prepare_directory();
-    int plain = finish(start(command, "plain.out", "plain.err"));
+    plain = finish(start(command, "plain.out", "plain.err"));
     if (WIFEXITED(plain) && WEXITSTATUS(plain) == NOT_STARTED) skip("this cannot be run here");
-    prepare_directory();
-    int observed = finish(start_observed(command));
-    if (observed != 0) {
+}
+
+void check_observed(int status) {
+    if (status != 0) {
         char *err = read_file(work, "observed.err");
-        fail("observe failed with %x: %s", observed, err);
+        fail("observe failed with %x: %s", status, err);
         exit(1);
     }
     read_record();
-    compare_files("plain.out", "observed.out");
-    compare_files("plain.err", "observed.err");
+    compare_outputs();
     int code = WIFEXITED(plain) ? WEXITSTATUS(plain) : 0;
     const char *signal_name = rt_signal_name(WIFSIGNALED(plain) ? WTERMSIG(plain) : 0);
     if (record.code != code || !is_same(record.signal, signal_name)) {
@@ -207,6 +234,16 @@ void run_both(const char *const *command) {
              record.signal ? record.signal : "no signal", code,
              signal_name ? signal_name : "no signal");
     }
+}
+
+void run_observed(const char *const *command) {
+    prepare_directory();
+    check_observed(finish(start_observed(command)));
+}
+
+void run_both(const char *const *command) {
+    run_plain(command);
+    run_observed(command);
 }
 
 /* ---- Events as text ---- */
@@ -365,9 +402,8 @@ int main(int argc, char **argv) {
     char made[PATH_MAX];
     snprintf(made, sizeof made, "%s/%s.XXXXXX", argv[4], argv[5]);
     if (!mkdtemp(made) || !realpath(made, work)) die(made);
-    snprintf(run_dir, sizeof run_dir, "%s/run", work);
-    snprintf(session_dir, sizeof session_dir, "%s/session", work);
-    snprintf(record_path, sizeof record_path, "%s/record", work);
+    strcpy(all_work, work);
+    set_paths();
     snprintf(actor, sizeof actor, "%s/actor", programs);
 
     /*
@@ -395,6 +431,7 @@ int main(int argc, char **argv) {
         tests[i].run();
         rt_record_free(&record);
         if (failures) return 1; /* the files stay for a look */
+        strcpy(work, all_work);
         clear_directory(work);
         return 0;
     }

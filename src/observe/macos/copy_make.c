@@ -9,6 +9,7 @@
 #include <libkern/OSByteOrder.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
+#include <removefile.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -189,6 +190,9 @@ static bool make_image(const char *from, image *im) {
  * The system finds a program by its name, also later, and kills it if there is nothing under that
  * name any more. So a copy has only one name that all sessions use, and it is never taken away
  * from a copy that works: a session has a symbolic link and no name of its own.
+ *
+ * Somebody else can empty the directory at any time. Then the link leads nowhere until this
+ * session or another one has made the copy again.
  */
 static bool kept_path(char out[RT_PATH_SIZE], const char *name, const char *suffix) {
     struct stat st;
@@ -221,9 +225,13 @@ static bool is_same(const char *path, const image *im) {
     return same;
 }
 
+static bool link_to(const char *kept, const char *path) {
+    return symlink(kept, path) == 0 || (errno == EEXIST && access(path, X_OK) == 0);
+}
+
 static bool take_kept(const char *name, const image *im, const char *to) {
     char path[RT_PATH_SIZE];
-    return kept_path(path, name, "") && is_same(path, im) && symlink(path, to) == 0;
+    return kept_path(path, name, "") && is_same(path, im) && link_to(path, to);
 }
 
 /* Where a new copy is made: at once where it stays, unless there is no such place. */
@@ -379,9 +387,9 @@ static bool begin(const char *session_dir, const char *library, size_t tool) {
     /* Without this check it would matter whether there has been a run before. */
     bool possible = rt_may_write(im.size), kept = possible && take_kept(name, &im, path);
     if (possible && !kept) {
-        remove_old();
         new_path(new, session_dir, name);
         unlink(new); /* of a Runtell with the same number that was killed */
+        removefile(trial, NULL, REMOVEFILE_RECURSIVE); /* of a copy that somebody has deleted */
         if (mkdir(trial, 0700) != 0 || !write_all(new, &im) ||
             !start_trial(new, trial, library, name, &trials[tool])) {
             unlink(new);
@@ -396,7 +404,7 @@ static bool finish(const char *session_dir, size_t tool) {
     char path[RT_PATH_SIZE], new[RT_PATH_SIZE], kept[RT_PATH_SIZE];
     const char *source = rt_copy_sources[tool], *name = rt_copy_name(source);
     bool works;
-    if (is_settled(session_dir, tool, &works)) return works;
+    if (!trials[tool] && is_settled(session_dir, tool, &works)) return works;
     copy_path(path, session_dir, tool, ".trial");
     bool ended = trials[tool] && wait_for_trial(trials[tool]);
     works = ended && has_segment(path);
@@ -405,7 +413,7 @@ static bool finish(const char *session_dir, size_t tool) {
     copy_path(path, session_dir, tool, "");
     /* The system examines a new program when it is first started, not when it is renamed. */
     if (works && kept_path(kept, name, "")) {
-        works = keep(source, new, kept) && symlink(kept, path) == 0;
+        works = keep(source, new, kept) && link_to(kept, path);
     } else if (works) {
         works = rename(new, path) == 0;
     } else if (ended) {
@@ -465,4 +473,5 @@ void rt_copy_finish(const char *session_dir) {
     for (size_t i = 0; i < RT_COPY_SOURCES; i++) {
         if (trials[i]) finish(session_dir, i);
     }
+    if (has_copies) remove_old();
 }

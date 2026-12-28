@@ -74,6 +74,7 @@ add_observe_tests(test_observe
     sandbox close-all threads end-busy kill-unnoticed no-descriptors file-limit small-stack outlive background background-shell
     wrecked-session killed stopped signals alone stop terminal
     npm git python)
+add_observe_tests(test_copies side-by-side emptied-copies killed-while-copying)
 add_observe_tests(test_network
     tcp connectx net-syscall later never-asked undecided net-threads listen datagrams unix
     resolve give-up framework net-architectures getenv names own-insert secret

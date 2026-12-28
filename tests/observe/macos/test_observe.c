@@ -1114,12 +1114,6 @@ static void test_small_stack(void) {
     }
 }
 
-static void wait_for_file(const char *name) {
-    char path[PATH_MAX];
-    snprintf(path, sizeof path, "%s/%s", run_dir, name);
-    for (int i = 0; i < 5000 && access(path, F_OK) != 0; i++) usleep(1000);
-}
-
 static void expect_waiting_copy_gone(void) {
     char *text = read_file(run_dir, "waiting");
     pid_t pid = atoi(text);
