@@ -688,6 +688,13 @@ static int do_start(bool stay) {
     return 0;
 }
 
+/* A parent that ends has asked Runtell to watch its child. This is gone when Runtell does. */
+static void wait_until_watched(pid_t pid) {
+    char request[100];
+    snprintf(request, sizeof request, "../session/requests/%d", (int)pid);
+    for (int i = 0; i < 5000 && access(request, F_OK) == 0; i++) usleep(1000);
+}
+
 /*
  * Kills a program that nobody waits for: a child, a grandchild whose parent has ended, or
  * both of them.
@@ -700,6 +707,7 @@ static int do_kill_unnoticed(const char *whom) {
     if (strcmp(whom, "grandchild") == 0) spawn(self, leave, environ, NULL);
     if (strcmp(whom, "both") == 0) posix_spawn(&parent, self, NULL, NULL, stay, environ);
     if ((pid = read_ready()) == 0) return 1;
+    wait_until_watched(pid);
     if (parent) kill(parent, SIGSTOP);
     kill(pid, SIGKILL);
     if (parent) kill(parent, SIGKILL);
