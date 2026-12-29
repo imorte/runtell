@@ -177,9 +177,13 @@ No root or administrator rights are needed. What cannot be seen differs between 
 | [Linux](src/observe/linux/README.md) | 32-bit programs, and the names of hosts that static programs and those written in Go look up: their connections are shown by address. `sudo` inside a script fails, as it does under `strace` |
 | [Windows](src/observe/windows/README.md) | Programs started by a service, for example with "Run as administrator". ARM64 is not supported yet |
 
+In a container, Linux must allow tracing, as it does with the default settings of Docker. If it does
+not, the command runs as usual and the summary says "No system call tracing".
+
 So far it has been tested on macOS 26 and 27 with Apple Silicon, on Debian and Ubuntu, and
-on Windows Server 2025, but not yet on Windows 10 or 11, in WSL or on Macs with Intel
-processors.
+on Windows Server 2025. On Macs with Intel processors, Fedora, AlmaLinux, Arch Linux, Alpine and
+Windows Server 2022 only the main functions have been tried, and nothing yet on Windows 10 or 11 or
+in WSL.
 
 Commands take longer under Runtell:
 
@@ -283,8 +287,31 @@ $path = [Environment]::GetEnvironmentVariable("Path", "User")
 Then open a new terminal.
 
 To try Runtell without installing it, use `build/bin/runtell`. The program needs the files in
-`lib/runtell` next to its `bin` directory, so do not copy it on its own. To remove it, delete
-`bin/runtell` and `lib/runtell` where you have installed it.
+`lib/runtell` next to its `bin` directory, so do not copy it on its own.
+
+### Remove it
+
+On macOS and Linux:
+
+```sh
+cd ~/.local
+rm -r bin/runtell lib/runtell share/doc/runtell share/man/man1/runtell.1
+```
+
+On macOS Runtell also keeps [copies of system tools](src/observe/macos/README.md), 12 MB at most.
+Delete them only while no command runs under Runtell:
+
+```sh
+rm -r "$(getconf DARWIN_USER_CACHE_DIR)/runtell"
+```
+
+On Windows, delete the directory and take it out of your `Path` again:
+
+```powershell
+Remove-Item -Recurse "$HOME\runtell"
+$path = [Environment]::GetEnvironmentVariable("Path", "User").Replace(";$HOME\runtell\bin", "")
+[Environment]::SetEnvironmentVariable("Path", $path, "User")
+```
 
 ## More
 
