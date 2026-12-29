@@ -26,9 +26,10 @@ original. If anything about this fails, the
 original runs and a gap says so. The same happens if Runtell does not answer because it was
 stopped or killed.
 
-On Apple silicon with macOS 15 it always fails. The tools of macOS are arm64e programs, and its
-kernel starts those only with Apple's signature ("not running binary built against preview arm64e
-ABI"). So there `sh` and the file tools are not seen.
+On Apple silicon the tools of macOS are arm64e programs. Before macOS 26 the kernel starts those only
+with Apple's signature ("not running binary built against preview arm64e ABI"), so the header of the
+copy says arm64. The code is the same. What arm64e adds, signed pointers, is switched off for such a
+process.
 
 macOS examines every new program, which takes a moment, but it examines several at the same
 time. So when a script needs the first file tool, Runtell tries all of them and waits for

@@ -173,7 +173,7 @@ No root or administrator rights are needed. What cannot be seen differs between 
 
 | System | Not recorded |
 | --- | --- |
-| [macOS](src/observe/macos/README.md) | Most programs that come with macOS, among them `find`, `sed`, `curl`, `zsh` and Apple's own `git`, and apps that are signed to refuse libraries. `sh`, `bash`, file tools such as `cp`, `mv`, `rm`, `mkdir` and `cat`, and `make`, `python3` and `cc` from Xcode or the command line tools are seen (on Apple Silicon only since macOS 26), and so are programs from Homebrew |
+| [macOS](src/observe/macos/README.md) | Most programs that come with macOS, among them `find`, `sed`, `curl`, `zsh` and Apple's own `git`, and apps that are signed to refuse libraries. `sh`, `bash`, file tools such as `cp`, `mv`, `rm`, `mkdir` and `cat`, and `make`, `python3` and `cc` from Xcode or the command line tools are seen, and so are programs from Homebrew |
 | [Linux](src/observe/linux/README.md) | 32-bit programs, and the names of hosts that static programs and those written in Go look up: their connections are shown by address. `sudo` inside a script fails, as it does under `strace` |
 | [Windows](src/observe/windows/README.md) | Programs started by a service, for example with "Run as administrator". ARM64 is not supported yet |
 

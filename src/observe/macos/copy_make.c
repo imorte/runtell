@@ -3,6 +3,7 @@
 #include "channel.h"
 #include "segment.h"
 
+#include <CommonCrypto/CommonDigest.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -28,8 +29,18 @@
 #define ENTITLEMENTS_MAGIC 0xfade7171u
 #define SLOT_CERTIFICATE 0x10000u
 #define FLAG_AD_HOC 0x2u
-#define PLATFORM_AT 38 /* in a code directory, see program.c */
+#define HASH_SHA256 2
+#define HASH_SHA256_SHORT 3
+
+/* Where to find it in a code directory, see also program.c. */
 #define FLAGS_AT 12
+#define HASHES_AT 16
+#define PAGES_AT 28
+#define LIMIT_AT 32
+#define HASH_SIZE_AT 36
+#define HASH_TYPE_AT 37
+#define PLATFORM_AT 38
+#define PAGE_BITS_AT 39
 
 #define MAX_TOOL ((off_t)64 * 1024 * 1024)
 #define TRIAL_TIMEOUT_US 5000000
@@ -58,12 +69,31 @@ static void set32(image *im, size_t at, uint32_t v) {
     memcpy(im->data + at, &v, sizeof v);
 }
 
+/* `slice` is the program for one processor, and its first page has the header. */
+static bool renew_first_hash(image *im, size_t slice, size_t directory) {
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+    const unsigned char *d = im->data + directory;
+    size_t size = d[HASH_SIZE_AT], page = get32(im, directory + LIMIT_AT);
+    size_t at = directory + get32(im, directory + HASHES_AT);
+    if (d[PAGE_BITS_AT] && d[PAGE_BITS_AT] < 32 && page >> d[PAGE_BITS_AT]) {
+        page = (size_t)1 << d[PAGE_BITS_AT];
+    }
+    if ((d[HASH_TYPE_AT] != HASH_SHA256 && d[HASH_TYPE_AT] != HASH_SHA256_SHORT) ||
+        size > sizeof hash || get32(im, directory + PAGES_AT) == 0 || !inside(im, slice, page) ||
+        !inside(im, at, size)) {
+        return false;
+    }
+    CC_SHA256(im->data + slice, (CC_LONG)page, hash);
+    memcpy(im->data + at, hash, size);
+    return true;
+}
+
 /*
- * The signature lists the hashes of all pages. The pages stay as they are, so the hashes
- * stay valid: it is enough to say that nobody vouches for them, and that this is not a
+ * The signature lists the hashes of all pages. All but the first stay as they are, so their
+ * hashes stay valid: it is enough to say that nobody vouches for them, and that this is not a
  * part of macOS.
  */
-static bool make_ad_hoc(image *im, size_t base) {
+static bool make_ad_hoc(image *im, size_t slice, size_t base) {
     if (!inside(im, base, 12) || get32(im, base) != SIGNATURE_MAGIC) return false;
     uint32_t count = get32(im, base + 8), kept = 0;
     bool found = false;
@@ -78,6 +108,7 @@ static bool make_ad_hoc(image *im, size_t base) {
         if (magic == DIRECTORY_MAGIC) {
             set32(im, base + offset + FLAGS_AT, get32(im, base + offset + FLAGS_AT) | FLAG_AD_HOC);
             im->data[base + offset + PLATFORM_AT] = 0;
+            if (!renew_first_hash(im, slice, base + offset)) return false;
             found = true;
         }
         set32(im, base + 12 + kept * (size_t)8, slot);
@@ -88,17 +119,31 @@ static bool make_ad_hoc(image *im, size_t base) {
     return found;
 }
 
+static bool is_arm64e(uint32_t type, uint32_t subtype) {
+    return type == (uint32_t)CPU_TYPE_ARM64 &&
+           (subtype & ~(uint32_t)CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E;
+}
+
+/*
+ * The tools of macOS are arm64e programs. Before macOS 26 the kernel starts those only if Apple
+ * has signed them, but it starts them as arm64: their code is the same, and what arm64e adds,
+ * signed pointers, is switched off for such a process.
+ */
 static bool change_slice(image *im, size_t base) {
     struct mach_header_64 h;
     size_t at = base + sizeof h;
     if (!inside(im, base, sizeof h)) return false;
     memcpy(&h, im->data + base, sizeof h);
     if (h.magic != MH_MAGIC_64) return false;
+    if (is_arm64e((uint32_t)h.cputype, (uint32_t)h.cpusubtype)) {
+        h.cpusubtype = CPU_SUBTYPE_ARM64_ALL;
+        memcpy(im->data + base, &h, sizeof h);
+    }
     for (uint32_t i = 0; i < h.ncmds; i++) {
         struct linkedit_data_command c;
         if (!inside(im, at, sizeof c)) return false;
         memcpy(&c, im->data + at, sizeof c);
-        if (c.cmd == LC_CODE_SIGNATURE) return make_ad_hoc(im, base + c.dataoff);
+        if (c.cmd == LC_CODE_SIGNATURE) return make_ad_hoc(im, base, base + c.dataoff);
         if (c.cmdsize < sizeof(struct load_command)) return false;
         at += c.cmdsize;
     }
@@ -108,9 +153,6 @@ static bool change_slice(image *im, size_t base) {
 static bool library_has(uint32_t type, uint32_t subtype) {
 #ifdef RT_LIBRARY_X86_64
     if (type == (uint32_t)CPU_TYPE_X86_64) return true;
-#endif
-#ifdef RT_LIBRARY_ARM64E
-    if (type == (uint32_t)CPU_TYPE_ARM64 && subtype == CPU_SUBTYPE_ARM64E) return true;
 #endif
     return type == (uint32_t)CPU_TYPE_ARM64 && subtype == CPU_SUBTYPE_ARM64_ALL;
 }
@@ -128,12 +170,14 @@ static bool change_tool(image *im) {
     if (count > 32 || !inside(im, first, count * size)) return false;
     for (uint32_t i = 0; i < count; i++) {
         size_t at = first + i * size;
+        if (is_arm64e(get32(im, at), get32(im, at + 4))) set32(im, at + 4, CPU_SUBTYPE_ARM64_ALL);
         uint32_t subtype = get32(im, at + 4) & ~(uint32_t)CPU_SUBTYPE_MASK;
         if (!library_has(get32(im, at), subtype)) continue;
         if (!change_slice(im, get32(im, at + 8))) return false;
         memmove(im->data + first + kept++ * size, im->data + at, size);
     }
     set32(im, 4, kept);
+    memset(im->data + first + kept * size, 0, (count - kept) * size);
     return kept > 0;
 }
 

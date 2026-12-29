@@ -6,7 +6,10 @@
 #include "harness.h"
 
 #include <dirent.h>
+#include <libkern/OSByteOrder.h>
 #include <libproc.h>
+#include <mach-o/fat.h>
+#include <mach-o/loader.h>
 #include <removefile.h>
 #include <signal.h>
 #include <stdio.h>
@@ -171,6 +174,50 @@ static void test_side_by_side(void) {
     }
 }
 
+/* ---- Their architecture ---- */
+
+/* Returns the number of architectures, or 0 if there is one that macOS 15 would not start. */
+static uint32_t count_architectures(FILE *f) {
+    struct fat_header fat;
+    struct mach_header_64 h;
+    struct fat_arch list[8];
+    if (fread(&fat, sizeof fat, 1, f) != 1 || OSSwapBigToHostInt32(fat.magic) != FAT_MAGIC) return 0;
+    uint32_t count = OSSwapBigToHostInt32(fat.nfat_arch);
+    if (count > 8 || fread(list, sizeof *list, count, f) != count) return 0;
+    for (uint32_t i = 0; i < count; i++) {
+        if (fseek(f, OSSwapBigToHostInt32(list[i].offset), SEEK_SET) != 0 ||
+            fread(&h, sizeof h, 1, f) != 1 ||
+            (cpu_type_t)OSSwapBigToHostInt32(list[i].cputype) != h.cputype ||
+            (cpu_subtype_t)OSSwapBigToHostInt32(list[i].cpusubtype) != h.cpusubtype ||
+            (h.cputype == CPU_TYPE_ARM64 && h.cpusubtype != CPU_SUBTYPE_ARM64_ALL)) {
+            return 0;
+        }
+    }
+    return count;
+}
+
+/* The system that this runs on may not mind if a copy is still arm64e, but macOS 15 does. */
+static void test_plain_copies(void) {
+    const char *command[] = {"/bin/sh", "-c", "echo 1 > a; cat a; rm a; exit 7", NULL};
+    char path[PATH_MAX + 300];
+    struct dirent *entry;
+    use_own_directory();
+    use_work("plain");
+    run_both(command);
+    expect_no_gaps();
+    if (count_copies(true) < 3) fail("no copies in %s", copies);
+    DIR *d = opendir(copies);
+    while (d && (entry = readdir(d))) {
+        if (strchr(entry->d_name, '.')) continue;
+        snprintf(path, sizeof path, "%s/%s", copies, entry->d_name);
+        FILE *f = fopen(path, "rb");
+        if (!f) die(path);
+        if (count_architectures(f) == 0) fail("%s is not for arm64", path);
+        fclose(f);
+    }
+    if (d) closedir(d);
+}
+
 /* ---- When something goes wrong ---- */
 
 /*
@@ -239,6 +286,7 @@ static void test_killed_while_copying(void) {
 
 const test tests[] = {
     {"side-by-side", test_side_by_side},
+    {"plain-copies", test_plain_copies},
     {"emptied-copies", test_emptied_copies},
     {"killed-while-copying", test_killed_while_copying},
     {NULL, NULL},
