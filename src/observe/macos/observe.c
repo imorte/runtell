@@ -324,7 +324,6 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
         status = rt_requests_open(&r->requests, r->directory, r->library, &r->signals, err);
         if (status == RT_OK) status = start_command(r, options, err);
         if (status == RT_OK) {
-            rt_copy_hold(r->directory, r->library);
             wait_for_command(r, result);
             report(r, result, t, sink);
         }

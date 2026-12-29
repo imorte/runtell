@@ -180,7 +180,7 @@ No root or administrator rights are needed. What cannot be seen differs between 
 In a container, Linux must allow tracing, as it does with the default settings of Docker. If it does
 not, the command runs as usual and the summary says "No system call tracing".
 
-So far it has been tested on macOS 26 and 27 with Apple Silicon, on Debian and Ubuntu, and
+So far it has been tested on macOS 15, 26 and 27 with Apple Silicon, on Debian and Ubuntu, and
 on Windows Server 2025. On Fedora, AlmaLinux, Arch Linux, Alpine and Windows Server 2022 only the
 main functions have been tried, and nothing yet on Windows 10 or 11 or in WSL.
 

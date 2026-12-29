@@ -224,7 +224,6 @@ static void test_emptied_copies(void) {
         pids[i] = start_observed(command);
         wait_for_file("ready");
     }
-    usleep(200000); /* until the copy runs that waits, see rt_copy_hold */
     if (count_copies(false) != 0) fail("a copy is not finished");
     if (removefile(copies, NULL, REMOVEFILE_RECURSIVE) != 0) die(copies);
     for (int i = 0; i < 2; i++) {

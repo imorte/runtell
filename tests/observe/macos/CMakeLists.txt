@@ -68,7 +68,7 @@ endfunction()
 add_observe_tests(test_observe
     open probe list change copy existed every-call newer-calls syscall deep load
     load-missing descriptors bind spawn spawn-open exec fork shell-functions failures
-    sh no-copies kept-copies waiting-copy file-tools file-tools-same
+    sh no-copies kept-copies file-tools file-tools-same
     developer-tools developer-tools-same sh-same bash-same zsh-same dash-same ksh-same scripts-same startup-files
     shell-options signal-to-shell env
     signed arm64e intel never-ran

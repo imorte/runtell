@@ -349,10 +349,10 @@ static void copy_path(char out[RT_PATH_SIZE], const char *session_dir, size_t to
 }
 
 /*
- * Starts a copy that reads `input`, or nothing if it is -1, and whose output nobody sees. It has a
- * process group of its own, because Ctrl+C must not kill it while the system examines it.
+ * Starts a copy that has no input and whose output nobody sees. It has a process group of its own,
+ * because Ctrl+C must not kill it while the system examines it.
  */
-static bool start(const char *copy, const char *directory, int input, const char *const *argv,
+static bool start(const char *copy, const char *directory, const char *const *argv,
                   const char *const *env, pid_t *pid) {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attributes;
@@ -363,8 +363,7 @@ static bool start(const char *copy, const char *directory, int input, const char
     }
     bool ok = posix_spawnattr_setpgroup(&attributes, 0) == 0 &&
               posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) == 0 &&
-              (input < 0 ? posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDWR, 0)
-                         : posix_spawn_file_actions_adddup2(&actions, input, 0)) == 0 &&
+              posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDWR, 0) == 0 &&
               posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_RDWR, 0) == 0 &&
               posix_spawn_file_actions_adddup2(&actions, 1, 2) == 0 &&
               posix_spawn_file_actions_addchdir_np(&actions, directory) == 0 &&
@@ -390,7 +389,7 @@ static bool start_trial(const char *copy, const char *trial, const char *library
     snprintf(session, sizeof session, RT_ENV_SESSION "=0:0:%s", trial);
     const char *argv[] = {name, "--version", NULL};
     const char *env[] = {insert, session, "DEVELOPER_DIR=/var/empty", NULL};
-    return start(copy, trial, -1, argv, env, pid);
+    return start(copy, trial, argv, env, pid);
 }
 
 /* ---- From the original to a copy that works ---- */
@@ -480,30 +479,7 @@ void rt_copy_begin(const char *session_dir, const char *library, const char *sou
     for (size_t i = RT_COPY_FILE_TOOLS; i < RT_COPY_SOURCES; i++) begin(session_dir, library, i);
 }
 
-/* ---- Between two copies ---- */
-
-static int held = -1; /* the end of the pipe that the shell waits for */
-
-void rt_copy_hold(const char *session_dir, const char *library) {
-    char path[RT_PATH_SIZE];
-    size_t tool = find_tool("/bin/bash");
-    const char *argv[] = {"bash", NULL}, *env[] = {NULL};
-    int ends[2];
-    pid_t pid;
-    bool works;
-    if (held >= 0 || !has_copies) return;
-    begin(session_dir, library, tool);
-    if (!is_settled(session_dir, tool, &works) || !works || pipe(ends) != 0) return;
-    for (int i = 0; i < 2; i++) fcntl(ends[i], F_SETFD, FD_CLOEXEC);
-    copy_path(path, session_dir, tool, "");
-    if (start(path, "/", ends[0], argv, env, &pid)) held = ends[1];
-    else close(ends[1]);
-    close(ends[0]);
-}
-
 void rt_copy_finish(const char *session_dir) {
-    if (held >= 0) close(held);
-    held = -1;
     for (size_t i = 0; i < RT_COPY_SOURCES; i++) {
         if (trials[i]) finish(session_dir, i);
     }

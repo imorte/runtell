@@ -2,7 +2,7 @@
 
 Works without special rights and with System Integrity Protection on. Built for macOS 11
 and newer on Apple silicon, whatever version it is built on, unless the builder sets another
-deployment target. So far tested with macOS 26 and 27.
+deployment target. So far tested with macOS 15, 26 and 27.
 
 ## How it works
 
@@ -45,12 +45,6 @@ name. Later runs ignore it and delete it after a day.
 
 The directory belongs to one user. macOS or the user can empty it at any time: programs that run go
 on, and the next one gets a new copy, see also below.
-
-macOS prepares its libraries once more for programs with such a signature, when the first one
-starts, and forgets that when the last one has ended. In a build, where they come one after the
-other, each would have to wait for it: 5 ms on a fast Mac, 0.3 seconds in a virtual machine. So as
-soon as a copy is needed, Runtell starts one of `bash` that waits for input until the run ends. It
-also ends if Runtell is killed.
 
 A tool gets onto this list only after its copy was compared with the original and did the
 same. Tools with special rights are never copied.
