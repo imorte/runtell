@@ -1,7 +1,8 @@
 name: Release
 
 # A tag like v1.0.0 runs all tests. If they pass, the archives that were tested are put into a
-# draft of a release. Nobody else sees it until the owner publishes it by hand.
+# draft of a release. Then the files of the draft are tried on clean systems. Nobody else sees the
+# draft until the owner publishes it by hand, which should wait until everything here is green.
 on:
   push:
     tags: ['v*']
@@ -51,3 +52,26 @@ jobs:
             --draft --verify-tag --title "Runtell ${GITHUB_REF_NAME#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+      # What people will get, not what was sent.
+      - run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir draft
+          cd draft
+          sha256sum --check --strict SHA256SUMS
+          diff ../SHA256SUMS SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: draft-files
+          path: draft/
+          if-no-files-found: error
+          retention-days: 7
+
+  clean:
+    name: Clean systems
+    needs: draft
+    permissions:
+      contents: read
+    uses: ./.github/workflows/clean.yml
+    with:
+      files: draft-files

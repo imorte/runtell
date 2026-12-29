@@ -39,9 +39,15 @@ CI makes four archives: Linux x64 and arm64, macOS for both processors, Windows 
 them and runs the tests with what was in them. If everything passes, the run has them with their
 checksums as `release-files`.
 
+`tests/release/` installs an archive like a new user, uses it, removes it as the README says and
+checks that nothing is left. Every run does that where the archive was made. After a merge, "Clean
+systems" does it on machines that have not built it: in containers of several Linux distributions,
+on macOS with both processors, and on Windows with and without Visual Studio. To try a Linux archive
+yourself: `sh tests/release/linux.sh <archive>`. It needs Docker.
+
 A tag like `v1.0.0`, which must be the version in `CMakeLists.txt`, does the same, attests which
-commit and run the files come from, and puts them into a draft of a release. Only the owner can
-publish it. To check a file: `gh attestation verify <file> --repo imorte/runtell`.
+commit and run the files come from, puts them into a draft of a release, and tries the files of the
+draft on the clean systems. Only the owner can publish it, once all of that is green. To check a file: `gh attestation verify <file> --repo imorte/runtell`.
 
 ## Where things are
 
@@ -58,6 +64,7 @@ publish it. To check a file: `gh attestation verify <file> --repo imorte/runtell
 | `tests/unit/` | Tests of the core |
 | `tests/observe/<system>/` | Tests of one observer |
 | `tests/probes/`, `tests/e2e/` | Programs with known behaviour, and tests of the whole |
+| `tests/release/` | Trying the archives of a release |
 | `tests/tools/observe.c` | Runs an observer on its own and saves the raw events |
 
 Observers only report events. The summary and the comparison only read records. Neither side knows about the other, so they can be worked on separately.
