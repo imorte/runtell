@@ -52,6 +52,8 @@
 typedef struct image {
     unsigned char *data;
     size_t size;
+    void *file; /* what `data` is a part of */
+    size_t file_size;
 } image;
 
 static bool inside(const image *im, size_t at, size_t size) {
@@ -69,8 +71,8 @@ static void set32(image *im, size_t at, uint32_t v) {
     memcpy(im->data + at, &v, sizeof v);
 }
 
-/* `slice` is the program for one processor, and its first page has the header. */
-static bool renew_first_hash(image *im, size_t slice, size_t directory) {
+/* Of the first page, which has the header. */
+static bool renew_first_hash(image *im, size_t directory) {
     unsigned char hash[CC_SHA256_DIGEST_LENGTH];
     const unsigned char *d = im->data + directory;
     size_t size = d[HASH_SIZE_AT], page = get32(im, directory + LIMIT_AT);
@@ -79,11 +81,11 @@ static bool renew_first_hash(image *im, size_t slice, size_t directory) {
         page = (size_t)1 << d[PAGE_BITS_AT];
     }
     if ((d[HASH_TYPE_AT] != HASH_SHA256 && d[HASH_TYPE_AT] != HASH_SHA256_SHORT) ||
-        size > sizeof hash || get32(im, directory + PAGES_AT) == 0 || !inside(im, slice, page) ||
+        size > sizeof hash || get32(im, directory + PAGES_AT) == 0 || !inside(im, 0, page) ||
         !inside(im, at, size)) {
         return false;
     }
-    CC_SHA256(im->data + slice, (CC_LONG)page, hash);
+    CC_SHA256(im->data, (CC_LONG)page, hash);
     memcpy(im->data + at, hash, size);
     return true;
 }
@@ -93,7 +95,7 @@ static bool renew_first_hash(image *im, size_t slice, size_t directory) {
  * hashes stay valid: it is enough to say that nobody vouches for them, and that this is not a
  * part of macOS.
  */
-static bool make_ad_hoc(image *im, size_t slice, size_t base) {
+static bool make_ad_hoc(image *im, size_t base) {
     if (!inside(im, base, 12) || get32(im, base) != SIGNATURE_MAGIC) return false;
     uint32_t count = get32(im, base + 8), kept = 0;
     bool found = false;
@@ -108,7 +110,7 @@ static bool make_ad_hoc(image *im, size_t slice, size_t base) {
         if (magic == DIRECTORY_MAGIC) {
             set32(im, base + offset + FLAGS_AT, get32(im, base + offset + FLAGS_AT) | FLAG_AD_HOC);
             im->data[base + offset + PLATFORM_AT] = 0;
-            if (!renew_first_hash(im, slice, base + offset)) return false;
+            if (!renew_first_hash(im, base + offset)) return false;
             found = true;
         }
         set32(im, base + 12 + kept * (size_t)8, slot);
@@ -119,9 +121,25 @@ static bool make_ad_hoc(image *im, size_t slice, size_t base) {
     return found;
 }
 
-static bool is_arm64e(uint32_t type, uint32_t subtype) {
-    return type == (uint32_t)CPU_TYPE_ARM64 &&
-           (subtype & ~(uint32_t)CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E;
+/* Of a universal program only the part for arm64 is needed. */
+static bool keep_arm64(image *im) {
+    size_t at = sizeof(struct fat_header);
+    if (!inside(im, 0, at)) return false;
+    if (get32(im, 0) != FAT_MAGIC) return true;
+    for (uint32_t i = 0, count = get32(im, 4); i < count; i++, at += sizeof(struct fat_arch)) {
+        if (!inside(im, at, sizeof(struct fat_arch))) return false;
+        uint32_t subtype = get32(im, at + 4) & ~(uint32_t)CPU_SUBTYPE_MASK;
+        size_t offset = get32(im, at + 8), size = get32(im, at + 12);
+        if (get32(im, at) != (uint32_t)CPU_TYPE_ARM64 ||
+            (subtype != CPU_SUBTYPE_ARM64_ALL && subtype != CPU_SUBTYPE_ARM64E)) {
+            continue;
+        }
+        if (!inside(im, offset, size)) return false;
+        im->data += offset;
+        im->size = size;
+        return true;
+    }
+    return false;
 }
 
 /*
@@ -129,56 +147,23 @@ static bool is_arm64e(uint32_t type, uint32_t subtype) {
  * has signed them, but it starts them as arm64: their code is the same, and what arm64e adds,
  * signed pointers, is switched off for such a process.
  */
-static bool change_slice(image *im, size_t base) {
+static bool change_tool(image *im) {
     struct mach_header_64 h;
-    size_t at = base + sizeof h;
-    if (!inside(im, base, sizeof h)) return false;
-    memcpy(&h, im->data + base, sizeof h);
-    if (h.magic != MH_MAGIC_64) return false;
-    if (is_arm64e((uint32_t)h.cputype, (uint32_t)h.cpusubtype)) {
-        h.cpusubtype = CPU_SUBTYPE_ARM64_ALL;
-        memcpy(im->data + base, &h, sizeof h);
-    }
+    size_t at = sizeof h;
+    if (!keep_arm64(im) || !inside(im, 0, sizeof h)) return false;
+    memcpy(&h, im->data, sizeof h);
+    if (h.magic != MH_MAGIC_64 || h.cputype != CPU_TYPE_ARM64) return false;
+    h.cpusubtype = CPU_SUBTYPE_ARM64_ALL;
+    memcpy(im->data, &h, sizeof h);
     for (uint32_t i = 0; i < h.ncmds; i++) {
         struct linkedit_data_command c;
         if (!inside(im, at, sizeof c)) return false;
         memcpy(&c, im->data + at, sizeof c);
-        if (c.cmd == LC_CODE_SIGNATURE) return make_ad_hoc(im, base, base + c.dataoff);
+        if (c.cmd == LC_CODE_SIGNATURE) return make_ad_hoc(im, c.dataoff);
         if (c.cmdsize < sizeof(struct load_command)) return false;
         at += c.cmdsize;
     }
     return false;
-}
-
-static bool library_has(uint32_t type, uint32_t subtype) {
-#ifdef RT_LIBRARY_X86_64
-    if (type == (uint32_t)CPU_TYPE_X86_64) return true;
-#endif
-    return type == (uint32_t)CPU_TYPE_ARM64 && subtype == CPU_SUBTYPE_ARM64_ALL;
-}
-
-/*
- * Leaves the slices out that our library has no counterpart for. The others keep their
- * places, so the system chooses between them as it would in the original: under Rosetta
- * shells run as x86_64 too.
- */
-static bool change_tool(image *im) {
-    if (!inside(im, 0, sizeof(struct fat_header))) return false;
-    if (get32(im, 0) != FAT_MAGIC) return change_slice(im, 0);
-    uint32_t count = get32(im, 4), kept = 0;
-    size_t first = sizeof(struct fat_header), size = sizeof(struct fat_arch);
-    if (count > 32 || !inside(im, first, count * size)) return false;
-    for (uint32_t i = 0; i < count; i++) {
-        size_t at = first + i * size;
-        if (is_arm64e(get32(im, at), get32(im, at + 4))) set32(im, at + 4, CPU_SUBTYPE_ARM64_ALL);
-        uint32_t subtype = get32(im, at + 4) & ~(uint32_t)CPU_SUBTYPE_MASK;
-        if (!library_has(get32(im, at), subtype)) continue;
-        if (!change_slice(im, get32(im, at + 8))) return false;
-        memmove(im->data + first + kept++ * size, im->data + at, size);
-    }
-    set32(im, 4, kept);
-    memset(im->data + first + kept * size, 0, (count - kept) * size);
-    return kept > 0;
 }
 
 /*
@@ -206,19 +191,24 @@ static bool write_all(const char *path, const image *im) {
     return close(fd) == 0 && done == im->size;
 }
 
-/* What a copy of this tool has to be, byte for byte. Unmapped by the caller. */
+static void free_image(image *im) {
+    munmap(im->file, im->file_size);
+}
+
+/* What a copy of this tool has to be, byte for byte. Freed by the caller. */
 static bool make_image(const char *from, image *im) {
     struct stat st;
     int fd = open(from, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
               st.st_size <= MAX_TOOL && !(st.st_mode & (S_ISUID | S_ISGID));
-    im->size = ok ? (size_t)st.st_size : 0;
-    if (ok) im->data = mmap(NULL, im->size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    im->size = im->file_size = ok ? (size_t)st.st_size : 0;
+    if (ok) im->file = mmap(NULL, im->size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
     close(fd);
-    if (!ok || im->data == MAP_FAILED) return false;
+    if (!ok || im->file == MAP_FAILED) return false;
+    im->data = im->file;
     if (!asks_for_policy(im) && change_tool(im)) return true;
-    munmap(im->data, im->size);
+    free_image(im);
     return false;
 }
 
@@ -299,7 +289,7 @@ static bool keep(const char *source, const char *new, const char *path) {
     bool kept = is_same(path, &im), replaced = false;
     if (!kept) kept = replaced = renamex_np(new, path, RENAME_SWAP) == 0;
     if (!replaced || !is_same(new, &im)) unlink(new);
-    munmap(im.data, im.size);
+    free_image(&im);
     return kept;
 }
 
@@ -422,7 +412,7 @@ static bool is_settled(const char *session_dir, size_t tool, bool *works) {
 static bool begin(const char *session_dir, const char *library, size_t tool) {
     char path[RT_PATH_SIZE], new[RT_PATH_SIZE], trial[RT_PATH_SIZE];
     const char *source = rt_copy_sources[tool], *name = rt_copy_name(source);
-    image im = {NULL, 0};
+    image im;
     bool works;
     if (is_settled(session_dir, tool, &works)) return true;
     if (trials[tool] || !make_image(source, &im)) return false;
@@ -440,7 +430,7 @@ static bool begin(const char *session_dir, const char *library, size_t tool) {
             trials[tool] = 0;
         }
     }
-    munmap(im.data, im.size);
+    free_image(&im);
     return kept;
 }
 

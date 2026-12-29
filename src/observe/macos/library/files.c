@@ -762,14 +762,6 @@ void rt_report_rename(rt_change change, int from_dir, const char *from, int to_d
     renamed(change, from_dir, from, to_dir, to, error ? -1 : 0);
 }
 
-#ifdef __x86_64__
-/* Programs built for macOS 10.5 and older use another struct stat. */
-int stat_old(const char *path, void *st) __asm("_stat");
-int lstat_old(const char *path, void *st) __asm("_lstat");
-PATH_HOOK(RT_FILE_PROBE, stat_old, (const char *path, void *st), (path, st));
-PATH_HOOK(RT_FILE_PROBE, lstat_old, (const char *path, void *st), (path, st));
-#endif
-
 /* ---- Renaming ---- */
 
 static int hook_rename(const char *from, const char *to) {

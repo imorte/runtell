@@ -43,8 +43,8 @@ jobs:
             flags: -DRUNTELL_TESTED_BUILD=build-release
           - name: macOS arm64
             os: macos-latest
-            archive: macos
-            release: -DBUILD_TESTING=OFF "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+            archive: macos-arm64
+            release: -DBUILD_TESTING=OFF
             sanitize: true
           - name: Windows x64
             os: windows-latest
@@ -76,9 +76,8 @@ jobs:
         run: |
           case $RUNNER_OS in
             Linux) file unpacked/bin/runtell | grep 'statically linked' ;;
-            macOS)
-              lipo unpacked/bin/runtell -verify_arch arm64 x86_64
-              lipo unpacked/lib/runtell/runtell-observe.dylib -verify_arch arm64 arm64e x86_64 ;;
+            # For x86_64 the library is empty, see src/observe/macos/library/empty.c.
+            macOS) lipo unpacked/lib/runtell/runtell-observe.dylib -verify_arch arm64 arm64e x86_64 ;;
             Windows) ! grep -a -i -E 'vcruntime|api-ms-win-crt' unpacked/bin/runtell.exe unpacked/lib/runtell/*.dll ;;
           esac
       # The next steps test the same files together with ordinary programs of the system.
@@ -160,7 +159,7 @@ jobs:
           merge-multiple: true
       - name: Write the checksums
         run: |
-          sha256sum runtell-*-linux-x64.tar.gz runtell-*-linux-arm64.tar.gz runtell-*-macos.tar.gz \
+          sha256sum runtell-*-linux-x64.tar.gz runtell-*-linux-arm64.tar.gz runtell-*-macos-arm64.tar.gz \
             runtell-*-windows-x64.zip | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -170,7 +169,7 @@ jobs:
             SHA256SUMS
           retention-days: 7
 
-  # Not for pull requests, because it needs three more Macs. A release does it with its draft.
+  # Not for pull requests, because it needs one more Mac. A release does it with its draft.
   clean:
     name: Clean systems
     needs: files

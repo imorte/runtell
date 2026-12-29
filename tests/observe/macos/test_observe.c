@@ -961,30 +961,56 @@ static void test_signed(void) {
     check_signed("actor-entitled", NULL);
 }
 
-static void test_architectures(void) {
-    static const char *const names[] = {"actor-x86_64", "actor-arm64e"};
-    int tried = 0;
-    for (size_t i = 0; i < 2; i++) {
-        char path[PATH_MAX];
-        snprintf(path, sizeof path, "%s/%s", programs, names[i]);
-        if (access(path, X_OK) != 0) continue;
-        prepare_directory();
-        const char *command[] = {path, "exit", "0", NULL};
-        if (finish(start(command, "plain.out", "plain.err")) != 0) {
-            printf("%s does not run on this machine\n", names[i]);
-            continue;
-        }
-        tried++;
-        check_signed(names[i], NULL);
-        RUN(path, "open");
-        expect_count(1, "1 read missing nodir/x");
-        expect_count(1, "1 write ok dir/made.txt");
-        RUN(path, "list");
-        expect_count(3, "1 list ok dir");
-        RUN(path, "exec");
-        expect_count(1, "4 write ok three");
-    }
-    if (!tried) skip("no other architectures here");
+/* False if this program was not built or does not run on this machine. */
+static bool can_run(const char *name, char path[PATH_MAX]) {
+    snprintf(path, PATH_MAX, "%s/%s", programs, name);
+    if (access(path, X_OK) != 0) return false;
+    const char *command[] = {path, "exit", "0", NULL};
+    prepare_directory();
+    return finish(start(command, "plain.out", "plain.err")) == 0;
+}
+
+static void test_arm64e(void) {
+    char path[PATH_MAX];
+    if (!can_run("actor-arm64e", path)) skip("arm64e programs do not run here");
+    check_signed("actor-arm64e", NULL);
+    RUN(path, "open");
+    expect_count(1, "1 read missing nodir/x");
+    expect_count(1, "1 write ok dir/made.txt");
+    RUN(path, "list");
+    expect_count(3, "1 list ok dir");
+    RUN(path, "exec");
+    expect_count(1, "4 write ok three");
+}
+
+/* They are not observed, but they run as usual, and of a universal program the other half is. */
+static void test_intel(void) {
+    char path[PATH_MAX];
+    if (!can_run("actor-intel", path)) skip("programs for Intel processors do not run here");
+    check_signed("actor-intel", "arch files,net,children");
+    check_signed("actor-universal", NULL);
+    snprintf(path, sizeof path, "%s/actor-universal", programs);
+    RUN(actor, "spawn-intel", path);
+    expect_count(1, "2 gap inject files,net,children BIN/actor-universal");
+    expect_count(0, "2 write ok one");
+
+    /* In a terminal under Rosetta macOS prefers that half, and so do the programs started there. */
+    const char *command[] = {"/usr/bin/arch", "-x86_64", "/bin/sh", "-c", "exec \"$@\"", "sh",
+                             "/bin/sh", "-c", "\"$0\" touch one; exit 3", path, NULL};
+    const char *observed[20];
+    size_t n = 0;
+    for (size_t i = 0; i < 6; i++) observed[n++] = command[i];
+    observed[n++] = observe;
+    observed[n++] = library_dir;
+    observed[n++] = session_dir;
+    observed[n++] = record_path;
+    for (size_t i = 6; command[i]; i++) observed[n++] = command[i];
+    observed[n] = NULL;
+    run_plain(command);
+    prepare_directory();
+    check_observed(finish(start(observed, "observed.out", "observed.err")));
+    expect_count(1, "2 gap inject files,net,children BIN/actor-universal");
+    expect_count(1, "1 exit 3");
 }
 
 /* The library should have loaded, and nothing else says that it did not. */
@@ -1099,7 +1125,7 @@ static void test_file_limit(void) {
 
 /* Threads can have very small stacks, and the program needs some of that itself. */
 static void test_small_stack(void) {
-    static const char *const names[] = {"actor", "actor-x86_64", "actor-arm64e"};
+    static const char *const names[] = {"actor", "actor-arm64e"};
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
         char path[PATH_MAX];
         snprintf(path, sizeof path, "%s/%s", programs, names[i]);
@@ -1457,7 +1483,8 @@ const test tests[] = {
     {"signal-to-shell", test_signal_to_shell},
     {"env", test_env},
     {"signed", test_signed},
-    {"architectures", test_architectures},
+    {"arm64e", test_arm64e},
+    {"intel", test_intel},
     {"never-ran", test_never_ran},
     {"sandbox", test_sandbox},
     {"close-all", test_close_all},

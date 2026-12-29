@@ -24,9 +24,7 @@ jobs:
         include:
           - { name: Linux x64, os: ubuntu-latest, archive: linux-x64.tar.gz }
           - { name: Linux arm64, os: ubuntu-24.04-arm, archive: linux-arm64.tar.gz }
-          - { name: macOS 26 arm64, os: macos-26, archive: macos.tar.gz }
-          - { name: macOS 26 x64, os: macos-26-intel, archive: macos.tar.gz }
-          - { name: macOS 15 x64, os: macos-15-intel, archive: macos.tar.gz }
+          - { name: macOS arm64, os: macos-latest, archive: macos-arm64.tar.gz }
           - { name: Windows Server 2025, os: windows-2025, archive: windows-x64.zip }
           - { name: Windows Server 2022, os: windows-2022, archive: windows-x64.zip, container: ltsc2022 }
     defaults:

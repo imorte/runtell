@@ -237,33 +237,26 @@ static void test_framework(void) {
     expect(NET | GAPS, "1 gap dropped net BIN/talker\n");
 }
 
-/* The other architectures pass arguments in their own way. */
-static void test_architectures(void) {
-    static const char *const names[] = {"talker-x86_64", "talker-arm64e"};
-    int tried = 0;
-    for (size_t i = 0; i < 2; i++) {
-        char path[PATH_MAX];
-        snprintf(path, sizeof path, "%s/%s", programs, names[i]);
-        if (access(path, X_OK) != 0) continue;
-        prepare_directory();
-        const char *command[] = {path, "nothing", NULL};
-        if (finish(start(command, "plain.out", "plain.err")) != 0) continue;
-        tried++;
-        RUN(path, "syscall");
-        expect_count(2, "1 connect ok tcp 127.0.0.1 PORT");
-        expect_count(1, "1 connect ok udp 127.0.0.1 2");
-        RUN(path, "connectx");
-        expect_count(1, "1 connect refused tcp 127.0.0.1 1");
-        RUN(path, "later");
-        expect_count(1, "1 connect refused tcp ::1 2");
-        RUN(path, "resolve");
-        expect_count(3, "1 resolve missing no-such-host.invalid");
-        RUN(path, "give-up");
-        expect_count(1, "1 connect refused tcp 127.0.0.1 1");
-        RUN(path, "getenv");
-        expect_count(1, "1 env NODE_ENV=production");
-    }
-    if (!tried) skip("no other architectures here");
+static void test_arm64e(void) {
+    char path[PATH_MAX];
+    const char *command[] = {path, "nothing", NULL};
+    snprintf(path, sizeof path, "%s/talker-arm64e", programs);
+    if (access(path, X_OK) != 0) skip("arm64e programs cannot be built here");
+    prepare_directory();
+    if (finish(start(command, "plain.out", "plain.err")) != 0) skip("arm64e programs do not run here");
+    RUN(path, "syscall");
+    expect_count(2, "1 connect ok tcp 127.0.0.1 PORT");
+    expect_count(1, "1 connect ok udp 127.0.0.1 2");
+    RUN(path, "connectx");
+    expect_count(1, "1 connect refused tcp 127.0.0.1 1");
+    RUN(path, "later");
+    expect_count(1, "1 connect refused tcp ::1 2");
+    RUN(path, "resolve");
+    expect_count(3, "1 resolve missing no-such-host.invalid");
+    RUN(path, "give-up");
+    expect_count(1, "1 connect refused tcp 127.0.0.1 1");
+    RUN(path, "getenv");
+    expect_count(1, "1 env NODE_ENV=production");
 }
 
 /* ---- Environment ---- */
@@ -493,7 +486,7 @@ const test tests[] = {
     {"resolve", test_resolve},
     {"give-up", test_give_up},
     {"framework", test_framework},
-    {"net-architectures", test_architectures},
+    {"net-arm64e", test_arm64e},
     {"getenv", test_getenv},
     {"names", test_names},
     {"own-insert", test_own_insert},

@@ -1,9 +1,8 @@
 # Watching a command on macOS
 
 Works without special rights and with System Integrity Protection on. Built for macOS 11
-and newer on Apple silicon and Intel, whatever version it is built on, unless the builder
-sets another deployment target. So far tested on Apple silicon with macOS 26 and 27, Intel
-programs only under Rosetta. The release files were also tried on Intel with macOS 15 and 26.
+and newer on Apple silicon, whatever version it is built on, unless the builder sets another
+deployment target. So far tested with macOS 26 and 27.
 
 ## How it works
 
@@ -26,7 +25,7 @@ original. If anything about this fails, the
 original runs and a gap says so. The same happens if Runtell does not answer because it was
 stopped or killed.
 
-On Apple silicon the tools of macOS are arm64e programs. Before macOS 26 the kernel starts those only
+The tools of macOS are arm64e programs. Before macOS 26 the kernel starts those only
 with Apple's signature ("not running binary built against preview arm64e ABI"), so the header of the
 copy says arm64. The code is the same. What arm64e adds, signed pointers, is switched off for such a
 process.
@@ -36,7 +35,7 @@ time. So when a script needs the first file tool, Runtell tries all of them and 
 that one only. The others are waited for when the command has ended: if a program is killed while
 macOS examines it, no new program can start on the whole computer for about a minute.
 
-A copy that works is kept in `$(getconf DARWIN_USER_CACHE_DIR)/runtell`, 12 MB at most, and later
+A copy that works is kept in `$(getconf DARWIN_USER_CACHE_DIR)/runtell`, about 4 MB, and later
 runs take it from there. Before that it is compared with what a new copy would be, byte for byte,
 so it is made again after an update of macOS. A session has a symbolic link to it, not a second
 name (hard link): macOS looks for a program under any of its names, and kills it if another
@@ -122,9 +121,9 @@ and returns. They keep running, without being recorded.
 | Reason | When |
 | --- | --- |
 | `protected` | A program of macOS other than those above, one with the hardened runtime or library validation and without an exception for it, or one with special rights |
-| `arch` | A program for an architecture that the library was not built for |
+| `arch` | A program for another architecture, such as those for Intel processors |
 | `static` | A program that does not use dyld |
-| `inject` | The library should have loaded but did not report, for example because a sandbox keeps the program away from the session directory |
+| `inject` | The library should have loaded but did not report, for example because a sandbox keeps the program away from the session directory, or because the part of a universal program for Intel processors runs |
 | `dropped` | An event could not be written or read, for one because `ulimit -f` does not allow files of 1 MB; the program is in a directory whose path is longer than 1024 bytes; it used a rare call through `syscall()`; it was in the middle of a call that changes files, or of looking up a host name, when it ended; a framework of Apple used the network without sockets or looked up a name in its own way; a program sent datagrams to more than about 2500 addresses; it could not load a library whose name starts with `@`; it was killed and nobody was there to see it |
 | `running` | The process outlived the command |
 
@@ -170,6 +169,10 @@ and returns. They keep running, without being recorded.
 - **Identity.** A copy is not a part of macOS any more. Whatever asks for that, as the
   policy for scripts does, gets a different answer. A tool that is known to ask is not
   copied. Not compared so far: folders that macOS guards with a question, such as Documents.
+- **Rosetta.** Programs for Intel processors run as usual, but are not observed. A terminal under
+  Rosetta prefers the part of a universal program that is for Intel, and dyld ends a program if our
+  library has nothing for that processor. So the library has an empty part for x86_64. The copies
+  are arm64 only: in such a terminal `bash` says `arm64` in `$HOSTTYPE`.
 - **Emptied directory.** If somebody deletes the kept copies, see above, at the moment when one of
   them starts, macOS does not find the program that it wants to examine and kills it. With four
   commands that started tools all the time, that happened three times when the directory was emptied

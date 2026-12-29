@@ -9,14 +9,17 @@ endfunction()
 
 foreach(program actor talker)
   add_program(${program} ${program}.c)
-  foreach(architecture x86_64 arm64e)
-    if(RUNTELL_BUILDS_${architecture})
-      add_program(${program}-${architecture} ${program}.c)
-      set_target_properties(${program}-${architecture} PROPERTIES
-        OSX_ARCHITECTURES ${architecture})
-    endif()
-  endforeach()
+  if(RUNTELL_BUILDS_arm64e)
+    add_program(${program}-arm64e ${program}.c)
+    set_target_properties(${program}-arm64e PROPERTIES OSX_ARCHITECTURES arm64e)
+  endif()
 endforeach()
+if(RUNTELL_BUILDS_x86_64)
+  add_program(actor-intel actor.c)
+  add_program(actor-universal actor.c)
+  set_target_properties(actor-intel PROPERTIES OSX_ARCHITECTURES x86_64)
+  set_target_properties(actor-universal PROPERTIES OSX_ARCHITECTURES "x86_64;arm64")
+endif()
 add_program(framework framework.c)
 target_link_libraries(framework PRIVATE "-framework Network")
 
@@ -26,11 +29,9 @@ set_target_properties(plugin inserted PROPERTIES PREFIX ""
   LIBRARY_OUTPUT_DIRECTORY ${programs})
 # Without System Integrity Protection dyld also inserts it into the programs of macOS.
 set(architectures arm64)
-foreach(architecture x86_64 arm64e)
-  if(RUNTELL_BUILDS_${architecture})
-    list(APPEND architectures ${architecture})
-  endif()
-endforeach()
+if(RUNTELL_BUILDS_arm64e)
+  list(APPEND architectures arm64e)
+endif()
 set_target_properties(inserted PROPERTIES OSX_ARCHITECTURES "${architectures}")
 
 # The same program with the protections of macOS.
@@ -70,14 +71,14 @@ add_observe_tests(test_observe
     sh no-copies kept-copies waiting-copy file-tools file-tools-same
     developer-tools developer-tools-same sh-same bash-same zsh-same dash-same ksh-same scripts-same startup-files
     shell-options signal-to-shell env
-    signed architectures never-ran
+    signed arm64e intel never-ran
     sandbox close-all threads end-busy kill-unnoticed no-descriptors file-limit small-stack outlive background background-shell
     wrecked-session killed stopped signals alone stop terminal
     npm git python)
 add_observe_tests(test_copies side-by-side plain-copies emptied-copies killed-while-copying)
 add_observe_tests(test_network
     tcp connectx net-syscall later never-asked undecided net-threads listen datagrams unix
-    resolve give-up framework net-architectures getenv names own-insert secret
+    resolve give-up framework net-arm64e getenv names own-insert secret
     real-node real-python real-git)
 
 add_executable(test_address test_address.c

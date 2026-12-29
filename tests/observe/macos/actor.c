@@ -517,6 +517,20 @@ static int do_never_ran(void) {
     return 0;
 }
 
+/* Asks for the part of a universal program that is for Intel processors. */
+static int do_spawn_intel(char *program) {
+    char *plain[] = {program, "touch", "one", NULL};
+    cpu_type_t type = CPU_TYPE_X86_64;
+    posix_spawnattr_t attributes;
+    size_t set;
+    pid_t pid;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setbinpref_np(&attributes, 1, &type, &set);
+    if (posix_spawn(&pid, program, NULL, &attributes, plain, environ) != 0) return 1;
+    wait_for(pid);
+    return 0;
+}
+
 static int do_exec(void) {
     char *plain[] = {"actor", "touch", "one", NULL};
     fflush(stdout);
@@ -763,8 +777,8 @@ static int do_threads(void) {
 }
 
 /*
- * As small as they can be, 8 KB on x86_64, and partly used. Printing needs more than is
- * left, so that comes later.
+ * As small as they can be, and partly used. Printing needs more than is left, so that comes
+ * later.
  */
 static int small_results[16];
 
@@ -933,6 +947,7 @@ int main(int argc, char **argv) {
     if (strcmp(what, "spawn") == 0) return do_spawn();
     if (strcmp(what, "newer-calls") == 0) return do_newer_calls();
     if (strcmp(what, "never-ran") == 0) return do_never_ran();
+    if (strcmp(what, "spawn-intel") == 0) return do_spawn_intel(argv[2]);
     if (strcmp(what, "exec") == 0) return do_exec();
     if (strcmp(what, "fork") == 0) return do_fork();
     if (strcmp(what, "shell") == 0) return do_shell();

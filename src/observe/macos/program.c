@@ -84,9 +84,6 @@ static void read_signature(int fd, uint64_t base, rt_scratch *memory, image *out
 }
 
 static bool library_has(cpu_type_t type, bool arm64e) {
-#ifdef RT_LIBRARY_X86_64
-    if (type == CPU_TYPE_X86_64) return true;
-#endif
 #ifdef RT_LIBRARY_ARM64E
     if (type == CPU_TYPE_ARM64 && arm64e) return true;
 #endif
@@ -155,10 +152,15 @@ static rt_program judge(const image *im) {
     return loads;
 }
 
-/* The slice that will run depends on the machine and the caller: the worst one counts. */
+/*
+ * Which slice for arm64 will run depends on the machine: the worst one counts. A caller can also
+ * ask for the one for Intel processors. Then our library is empty, and a gap says that the program
+ * did not report.
+ */
 static rt_program inspect_fat(int fd, uint32_t magic, uint32_t count, rt_scratch *memory) {
     bool wide = magic == FAT_MAGIC_64;
     rt_program worst = {RT_PROGRAM_NONE, RT_GAP_ARCH, false, NULL, 0};
+    bool has_other = false;
     if (count > 32) return worst; /* a Java class has the same magic number */
     for (uint32_t i = 0; i < count; i++) {
         struct fat_arch_64 a64;
@@ -174,13 +176,15 @@ static rt_program inspect_fat(int fd, uint32_t magic, uint32_t count, rt_scratch
             type = big32((uint32_t)a32.cputype);
             offset = big32(a32.offset);
         }
-        if (type != (uint32_t)CPU_TYPE_ARM64 && type != (uint32_t)CPU_TYPE_X86_64) continue;
+        if (type == (uint32_t)CPU_TYPE_X86_64) has_other = true;
+        if (type != (uint32_t)CPU_TYPE_ARM64) continue;
         image im;
         read_image(fd, offset, memory, &im);
         rt_program p = judge(&im);
         if (worst.kind == RT_PROGRAM_NONE || p.kind == RT_PROGRAM_BLIND) worst = p;
         if (p.kind == RT_PROGRAM_BLIND && !p.keeps_env) break;
     }
+    if (worst.kind == RT_PROGRAM_NONE && has_other) return blind(RT_GAP_ARCH, false);
     return worst;
 }
 

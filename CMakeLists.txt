@@ -8,6 +8,11 @@ if(NOT CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET}
 endif()
 project(runtell VERSION 0.4.0 LANGUAGES C)
 
+if(APPLE AND NOT "${CMAKE_OSX_ARCHITECTURES}" STREQUAL "arm64" AND
+   NOT ("${CMAKE_OSX_ARCHITECTURES}" STREQUAL "" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64"))
+  message(FATAL_ERROR "On macOS Runtell is only for Apple Silicon")
+endif()
+
 option(RUNTELL_WERROR "Treat compiler warnings as errors" OFF)
 option(RUNTELL_SANITIZE "Build with address and undefined behaviour sanitizers" OFF)
 option(RUNTELL_STATIC "Linux: a program that needs no C library of the system" OFF)

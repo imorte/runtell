@@ -173,7 +173,7 @@ No root or administrator rights are needed. What cannot be seen differs between 
 
 | System | Not recorded |
 | --- | --- |
-| [macOS](src/observe/macos/README.md) | Most programs that come with macOS, among them `find`, `sed`, `curl`, `zsh` and Apple's own `git`, and apps that are signed to refuse libraries. `sh`, `bash`, file tools such as `cp`, `mv`, `rm`, `mkdir` and `cat`, and `make`, `python3` and `cc` from Xcode or the command line tools are seen, and so are programs from Homebrew |
+| [macOS](src/observe/macos/README.md) | Most programs that come with macOS, among them `find`, `sed`, `curl`, `zsh` and Apple's own `git`, apps that are signed to refuse libraries, and programs for Intel processors. `sh`, `bash`, file tools such as `cp`, `mv`, `rm`, `mkdir` and `cat`, and `make`, `python3` and `cc` from Xcode or the command line tools are seen, and so are programs from Homebrew |
 | [Linux](src/observe/linux/README.md) | 32-bit programs, and the names of hosts that static programs and those written in Go look up: their connections are shown by address. `sudo` inside a script fails, as it does under `strace` |
 | [Windows](src/observe/windows/README.md) | Programs started by a service, for example with "Run as administrator". ARM64 is not supported yet |
 
@@ -181,9 +181,8 @@ In a container, Linux must allow tracing, as it does with the default settings o
 not, the command runs as usual and the summary says "No system call tracing".
 
 So far it has been tested on macOS 26 and 27 with Apple Silicon, on Debian and Ubuntu, and
-on Windows Server 2025. On Macs with Intel processors, Fedora, AlmaLinux, Arch Linux, Alpine and
-Windows Server 2022 only the main functions have been tried, and nothing yet on Windows 10 or 11 or
-in WSL.
+on Windows Server 2025. On Fedora, AlmaLinux, Arch Linux, Alpine and Windows Server 2022 only the
+main functions have been tried, and nothing yet on Windows 10 or 11 or in WSL.
 
 Commands take longer under Runtell:
 
@@ -215,8 +214,8 @@ compiler, and no other libraries.
 
 ### macOS
 
-macOS 11 or newer, Apple Silicon or Intel. The first two commands install the compiler, Git and
-CMake, skip what you have:
+macOS 11 or newer on Apple Silicon. Macs with Intel processors are not supported. The first two
+commands install the compiler, Git and CMake, skip what you have:
 
 ```sh
 xcode-select --install
@@ -298,7 +297,7 @@ cd ~/.local
 rm -r bin/runtell lib/runtell share/doc/runtell share/man/man1/runtell.1
 ```
 
-On macOS Runtell also keeps [copies of system tools](src/observe/macos/README.md), 12 MB at most.
+On macOS Runtell also keeps [copies of system tools](src/observe/macos/README.md), about 4 MB.
 Delete them only while no command runs under Runtell:
 
 ```sh

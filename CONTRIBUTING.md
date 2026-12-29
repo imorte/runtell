@@ -35,14 +35,14 @@ Every pull request is tested on Linux, macOS and Windows.
 
 ## Release files
 
-CI makes four archives: Linux x64 and arm64, macOS for both processors, Windows x64. It unpacks
+CI makes four archives: Linux x64 and arm64, macOS arm64, Windows x64. It unpacks
 them and runs the tests with what was in them. If everything passes, the run has them with their
 checksums as `release-files`.
 
 `tests/release/` installs an archive like a new user, uses it, removes it as the README says and
 checks that nothing is left. Every run does that where the archive was made. After a merge, "Clean
 systems" does it on machines that have not built it: in containers of several Linux distributions,
-on macOS with both processors, and on Windows with and without Visual Studio. To try a Linux archive
+on macOS, and on Windows with and without Visual Studio. To try a Linux archive
 yourself: `sh tests/release/linux.sh <archive>`. It needs Docker.
 
 A tag like `v1.0.0`, which must be the version in `CMakeLists.txt`, does the same, attests which

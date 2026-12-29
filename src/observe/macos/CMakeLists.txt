@@ -21,17 +21,17 @@ endif()
 
 # The library must fit every program it is loaded into: dyld ends a program that is
 # told to load a library without code for its architecture. arm64e is for programs
-# built with pointer authentication.
+# built with pointer authentication. For x86_64 there is only an empty library.
 include(CheckCSourceCompiles)
-set(architectures arm64)
 foreach(architecture x86_64 arm64e)
   set(CMAKE_REQUIRED_FLAGS "-arch ${architecture} -mmacosx-version-min=11.0")
   check_c_source_compiles("int main(void) { return 0; }" RUNTELL_BUILDS_${architecture})
-  if(RUNTELL_BUILDS_${architecture})
-    list(APPEND architectures ${architecture})
-  endif()
 endforeach()
 unset(CMAKE_REQUIRED_FLAGS)
+set(architectures arm64)
+if(RUNTELL_BUILDS_arm64e)
+  list(APPEND architectures arm64e)
+endif()
 
 add_library(runtell_library SHARED
   library/address.c
@@ -74,16 +74,22 @@ set_target_properties(runtell_library PROPERTIES
   SUFFIX .dylib
   OSX_ARCHITECTURES "${architectures}"
   LIBRARY_OUTPUT_DIRECTORY ${RUNTELL_LIBRARY_DIR})
+if(RUNTELL_BUILDS_x86_64)
+  add_library(runtell_empty SHARED library/empty.c)
+  target_compile_options(runtell_empty PRIVATE -mmacosx-version-min=11.0)
+  target_link_options(runtell_empty PRIVATE -mmacosx-version-min=11.0)
+  set_target_properties(runtell_empty PROPERTIES OSX_ARCHITECTURES x86_64)
+  add_dependencies(runtell_library runtell_empty)
+  add_custom_command(TARGET runtell_library POST_BUILD VERBATIM
+    COMMAND lipo -create $<TARGET_FILE:runtell_library> $<TARGET_FILE:runtell_empty>
+      -output $<TARGET_FILE:runtell_library>)
+endif()
 
-# What program.c and copy_make.c need to know about the library.
-foreach(target runtell_observe runtell_library)
-  if(RUNTELL_BUILDS_x86_64)
-    target_compile_definitions(${target} PRIVATE RT_LIBRARY_X86_64)
-  endif()
-  if(RUNTELL_BUILDS_arm64e)
-    target_compile_definitions(${target} PRIVATE RT_LIBRARY_ARM64E)
-  endif()
-endforeach()
+# What program.c needs to know about the library.
+if(RUNTELL_BUILDS_arm64e)
+  target_compile_definitions(runtell_observe PRIVATE RT_LIBRARY_ARM64E)
+  target_compile_definitions(runtell_library PRIVATE RT_LIBRARY_ARM64E)
+endif()
 add_dependencies(runtell_observe runtell_library)
 
 install(TARGETS runtell_library LIBRARY DESTINATION lib/runtell)
