@@ -3,7 +3,7 @@
 Works without special rights and with System Integrity Protection on. Built for macOS 11
 and newer on Apple silicon and Intel, whatever version it is built on, unless the builder
 sets another deployment target. So far tested on Apple silicon with macOS 26 and 27, Intel
-programs only under Rosetta.
+programs only under Rosetta. The release files were also tried on Intel with macOS 15 and 26.
 
 ## How it works
 
@@ -25,6 +25,10 @@ exactly the arguments and the `argv[0]` that the original would have got, and ev
 original. If anything about this fails, the
 original runs and a gap says so. The same happens if Runtell does not answer because it was
 stopped or killed.
+
+On Apple silicon with macOS 15 it always fails. The tools of macOS are arm64e programs, and its
+kernel starts those only with Apple's signature ("not running binary built against preview arm64e
+ABI"). So there `sh` and the file tools are not seen.
 
 macOS examines every new program, which takes a moment, but it examines several at the same
 time. So when a script needs the first file tool, Runtell tries all of them and waits for
