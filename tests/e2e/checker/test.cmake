@@ -60,7 +60,8 @@ set(raw [[
 {"type":"file","proc":700,"t":80,"op":"list","result":"ok","path":"/w/dir"}
 {"type":"exit","proc":700,"t":90,"code":0}
 @END@]])
-set(options --work /w/dir --home /h/dir --tmp /t/dir/ --bin /bin/dir --forbid /s/dir)
+set(options --work /w/dir --home /h/dir --tmp /t/dir/ --bin /bin/dir
+  --forbid /s/dir --forbid /h/dir/lib/runtell)
 set(clean "${raw}")
 string(REPLACE "\"os\":\"raw\",\"arch\":\"raw\",\"started\":\"raw\",\"cwd\":\".\""
   "\"os\":\"linux\",\"arch\":\"x86_64\",\"started\":\"2026-12-25T09:00:00Z\",\"cwd\":\"$PROJECT\""
@@ -127,6 +128,44 @@ spoil(raw extra-in-home "seen, not expected:  main read ok ~/x"
 spoil(raw never "must not happen:     main read missing secret.txt"
   "/usr/lib/libc.so" "/w/dir/secret.txt" [["load","result":"ok"]] [["read","result":"missing"]])
 spoil(raw own-files "Runtell's own:" "/usr/lib/libc.so" "/s/dir/1.ev")
+spoil(raw own-rename "Runtell's own:" "/w/dir/made/1.txt" "/s/dir/moved")
+spoil(raw own-script "Runtell's own:" [["parent":700]] [["parent":700,"script":"/s/dir/script"]])
+spoil(raw own-socket "Runtell's own:" "/w/dir/s.sock" "/s/dir/socket")
+spoil(raw own-gap "Runtell's own:" "${list}"
+  [[{"type":"gap","proc":700,"t":80,"reason":"trace","lost":["files"],"what":"/s/dir/tool"}]])
+spoil(clean own-library "Runtell's own:" "/usr/lib/libc.so" "~/lib/runtell/observer")
+spoil(clean own-session "Runtell's own:" "/usr/lib/libc.so" "$TMP/runtell-aB123x/session/1.ev")
+spoil(clean own-content "Runtell's own:" "@END@"
+  [[{"type":"content","path":"~/lib/runtell/observer","size":1}NEWLINE@END@]])
+spoil(raw own-variable "Runtell's own:       DYLD_RUNTELL " [["CI=1","KEY"]]
+  [["CI=1","KEY","DYLD_RUNTELL=private"]])
+spoil(clean own-child-variable "Runtell's own:       DYLD_RUNTELL_PROGRAM"
+  [=["env":["CI=1"]]=] [=["env":["CI=1","DYLD_RUNTELL_PROGRAM"]]=])
+spoil(raw own-lookup "Runtell's own:       DYLD_RUNTELL_SCRIPT" [["name":"HOME"]]
+  [["name":"DYLD_RUNTELL_SCRIPT"]])
+
+# Also exercise the other systems' cleaned paths on each host.
+string(REPLACE [["os":"linux"]] [["os":"macos"]] mac "${good_clean}")
+string(REPLACE "/usr/lib/libc.so" "/var/cache/runtell/Info.plist" mac "${mac}")
+check(own-copy 1 "Runtell's own:" ${here}/example.expect "${mac}"
+  --clean macos ${options} --forbid /private/var/cache/runtell)
+string(REPLACE [["os":"linux"]] [["os":"windows"]] win "${good_clean}")
+file(READ ${here}/example.expect example)
+file(WRITE ${ROOT}/loose.expect "others allowed\n${example}")
+string(REPLACE "/usr/lib/libc.so" "$TMP/RUNTELL-1AF-1234567/runtell.lock" win "${win}")
+check(own-windows-session 1 "Runtell's own:" ${ROOT}/loose.expect "${win}"
+  --clean windows ${options})
+string(REPLACE "RUNTELL-1AF-1234567" "RUNTELL-1AF-1234567-extra" win "${win}")
+check(windows-lookalike 0 "" ${ROOT}/loose.expect "${win}"
+  --clean windows ${options})
+
+# A sibling directory, ordinary loader settings and a similar user name are fine.
+string(REPLACE "/usr/lib/libc.so" "/s/dir-extra/foo" sibling "${good_raw}")
+string(REPLACE [["CI=1","KEY"]]
+  [["CI=1","KEY","DYLD_RUNTELL_USER","LD_PRELOAD","DYLD_INSERT_LIBRARIES"]]
+  sibling "${sibling}")
+check(own-lookalikes 0 "" ${here}/example.expect "${sibling}" ${options})
+
 spoil(raw too-early "too early:" "${list}NEWLINE" nothing "${read}" "${list}NEWLINE${read}")
 spoil(raw time "not in time order:   main read ok a.txt" "\"t\":10," "\"t\":4,")
 spoil(raw relative "not absolute:        a.txt" "/w/dir/a.txt" "a.txt")

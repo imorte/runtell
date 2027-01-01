@@ -26,6 +26,11 @@ set(session ${ROOT}/session)
 set(record ${ROOT}/record.rec)
 set(input ${ROOT}/input.txt)
 
+# Without SHELL, macOS looks for Info.plist next to the copy of sh (see HEAP-36).
+if(SYSTEM STREQUAL "macos" AND EXPECT MATCHES "/start-shell[.]expect$")
+  unset(ENV{SHELL})
+endif()
+
 set(ENV{HOME} ${home})
 set(ENV{USERPROFILE} ${home})
 foreach(name TMPDIR TMP TEMP)
@@ -192,9 +197,16 @@ foreach(file IN LISTS written ITEMS ${record} ${ROOT}/watched.err)
   endif()
 endforeach()
 
+set(forbidden --forbid ${session} --forbid ${LIBRARY_DIR})
+if(SYSTEM STREQUAL "macos")
+  # Kept copies are outside both the session and the test's temporary directory.
+  execute_process(COMMAND /usr/bin/getconf DARWIN_USER_CACHE_DIR
+    OUTPUT_VARIABLE cache OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  list(APPEND forbidden --forbid "${cache}/runtell")
+endif()
 execute_process(RESULT_VARIABLE code COMMAND ${CHECK} ${form}
   --work ${work} --home ${home} --tmp ${tmp} --bin ${PROBE_DIR}
-  --forbid ${session} --forbid ${LIBRARY_DIR} ${record} ${EXPECT})
+  ${forbidden} ${record} ${EXPECT})
 if(NOT code EQUAL 0)
   fail("the record is wrong")
 endif()

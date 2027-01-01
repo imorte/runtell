@@ -55,6 +55,7 @@
  *   others allowed    more events and programs than those described are fine
  *   gaps allowed      an expected event may be missing if a gap admits it
  *
+ * Neither line allows Runtell's own paths or private environment variables.
  * Lines that start with "given" or "needs" are for run.cmake and ignored here.
  */
 #include "runtell/record.h"
@@ -125,9 +126,10 @@ static const char *root_directory[ROOT_OTHER]; /* cleaned, or NULL if not given 
 static const char *forbidden[8];
 static size_t forbidden_count;
 static const char *clean_os; /* NULL for raw events */
+static bool windows_paths = ON_WINDOWS; /* raw events come from this host */
 
 static bool same_char(char a, char b) {
-    if (ON_WINDOWS) return tolower((unsigned char)a) == tolower((unsigned char)b);
+    if (windows_paths) return tolower((unsigned char)a) == tolower((unsigned char)b);
     return a == b;
 }
 
@@ -202,11 +204,49 @@ static place find_root(const char *absolute) {
     return p;
 }
 
-static bool is_forbidden(const char *absolute) {
+/* Raw events and cleaned records can spell the same Mac directory differently. */
+static const char *without_private(const char *path) {
+    if (strcmp(clean_os ? clean_os : SYSTEM, "macos") == 0 &&
+        (inside(path, "/private/var") || inside(path, "/private/tmp"))) {
+        return path + strlen("/private");
+    }
+    return path;
+}
+
+/* For a shortened path, compare relative to its root without rebuilding the full path. */
+static bool is_forbidden(const char *path, const char *base) {
+    if (base) base = without_private(base);
+    else path = without_private(path);
     for (size_t i = 0; i < forbidden_count; i++) {
-        if (inside(absolute, forbidden[i])) return true;
+        const char *dir = without_private(forbidden[i]);
+        if (base) {
+            if (inside(base, dir)) return true;
+            dir = inside(dir, base);
+        }
+        if (dir && inside(path, dir)) return true;
     }
     return false;
+}
+
+/* Unlike observe, the CLI chooses a fresh name in $TMP and removes it before we run. */
+static bool is_session(const char *rest) {
+    const char *name = rest;
+    for (const char *p = "runtell-"; *p; p++, name++) {
+        if (!same_char(*name, *p)) return false;
+    }
+    size_t n = strcspn(name, "/");
+    if (windows_paths) {
+        const char *hex = "0123456789abcdefABCDEF";
+        size_t pid = strspn(name, hex);
+        if (!pid || pid > 8 || name[pid] != '-') return false;
+        size_t ticks = strspn(name + pid + 1, hex);
+        return ticks && ticks <= 16 && pid + 1 + ticks == n;
+    }
+    if (n != 6) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (!isalnum((unsigned char)name[i])) return false;
+    }
+    return true;
 }
 
 /* ---- Printing ---- */
@@ -262,7 +302,6 @@ typedef struct seen_event {
     size_t process;
     place path, to;
     bool own;       /* in a directory that belongs to the test */
-    bool forbidden; /* in a directory that belongs to Runtell */
     bool used;      /* described by a statement */
     size_t next;    /* the next event with the same hash */
 } seen_event;
@@ -441,8 +480,30 @@ static place find_clean_root(const char *path) {
     return q.root == ROOT_BIN ? q : p;
 }
 
+static void report_own(const char *name, size_t line) {
+    if (problems >= MAX_SHOWN) {
+        problems++;
+        return;
+    }
+    problem("Runtell's own:");
+    put_name("", name);
+    printf("   (line %zu)\n", line);
+}
+
+/* LD_PRELOAD and DYLD_INSERT_LIBRARIES also belong to ordinary programs. */
+static void check_variable(const char *entry, size_t line) {
+    static const char *const names[] = {"DYLD_RUNTELL", "DYLD_RUNTELL_PROGRAM",
+                                       "DYLD_RUNTELL_SCRIPT"};
+    size_t length = strcspn(entry, "=");
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        if (strlen(names[i]) == length && strncmp(entry, names[i], length) == 0) {
+            report_own(names[i], line);
+        }
+    }
+}
+
 /* Turns a path of the record into a place and complains if its form is wrong. */
-static place read_path(const char *path, bool *is_forbidden_out) {
+static place read_path(const char *path, size_t line) {
     if (clean_os) {
         static const struct {
             const char *name;
@@ -458,6 +519,11 @@ static place read_path(const char *path, bool *is_forbidden_out) {
                     printf("%s\n", path);
                 }
                 place p = {names[i].root, resolved + 1};
+                const char *base = root_directory[p.root];
+                if ((p.root == ROOT_TMP && is_session(p.rest)) ||
+                    (base && is_forbidden(p.rest, base))) {
+                    report_own(path, line);
+                }
                 return p;
             }
         }
@@ -472,7 +538,7 @@ static place read_path(const char *path, bool *is_forbidden_out) {
     }
     const char *resolved = resolve(path);
     place p = clean_os ? find_clean_root(resolved) : find_root(resolved);
-    if (is_forbidden(resolved)) *is_forbidden_out = true;
+    if (is_forbidden(resolved, NULL)) report_own(path, line);
     if (clean_os && p.root < ROOT_BIN) {
         problem("path not shortened:");
         printf("%s\n", path);
@@ -488,7 +554,7 @@ static size_t hash_place(place p) {
     size_t hash = 5381 + (size_t)p.root;
     for (const char *c = p.rest; *c; c++) {
         unsigned char byte = (unsigned char)*c;
-        hash = hash * 33 + (ON_WINDOWS ? (size_t)tolower(byte) : byte);
+        hash = hash * 33 + (windows_paths ? (size_t)tolower(byte) : byte);
     }
     return hash & (hash_size - 1);
 }
@@ -542,7 +608,10 @@ static void read_events(void) {
                     if (processes[p].parent == p) processes[p].parent = NONE;
                 }
             }
-            s->path = read_path(e->u.process.path, &s->forbidden);
+            s->path = read_path(e->u.process.path, i + 2);
+            if (e->u.process.script) read_path(e->u.process.script, i + 2);
+            const char *const *env = e->u.process.env;
+            for (size_t j = 0; env && env[j]; j++) check_variable(env[j], i + 2);
             if (clean_os) check_arguments_are_clean(e->u.process.argv);
             s->process = p;
             if (processes[p].start == i && e->u.process.parent == 0) {
@@ -557,16 +626,23 @@ static void read_events(void) {
         }
         s->process = p;
         if (e->type == RT_EVENT_FILE) {
-            s->path = read_path(e->u.file.path, &s->forbidden);
+            s->path = read_path(e->u.file.path, i + 2);
             s->own = s->path.root < ROOT_BIN;
             if (e->u.file.to) {
-                s->to = read_path(e->u.file.to, &s->forbidden);
+                s->to = read_path(e->u.file.to, i + 2);
                 s->own = s->own || s->to.root < ROOT_BIN;
             }
         }
         if (e->type == RT_EVENT_NET && e->u.net.proto == RT_PROTO_UNIX && e->u.net.addr &&
             e->u.net.addr[0] != '@') {
-            s->path = read_path(e->u.net.addr, &s->forbidden);
+            s->path = read_path(e->u.net.addr, i + 2);
+        }
+        if (e->type == RT_EVENT_ENV) check_variable(e->u.env.name, i + 2);
+        if (e->type == RT_EVENT_GAP && e->u.gap.what) {
+            const char *what = e->u.gap.what;
+            if (is_absolute(with_slashes(what)) || (clean_os && (*what == '$' || *what == '~'))) {
+                read_path(what, i + 2);
+            }
         }
         if (e->type != RT_EVENT_PROCESS && ended) event_problem("after its exit:", i);
         if (e->type == RT_EVENT_EXIT && !ended) processes[p].exit = i;
@@ -976,7 +1052,7 @@ static bool same_place(place wanted, place got, bool is_prefix) {
 static bool same_program(const char *wanted, place got) {
     if (!wanted) return true;
     size_t length = strlen(got.rest);
-    if (ON_WINDOWS && length > 4 && same_text(got.rest + length - 4, ".exe")) length -= 4;
+    if (windows_paths && length > 4 && same_text(got.rest + length - 4, ".exe")) length -= 4;
     return got.root == ROOT_BIN && same_text(wanted, copy_text(got.rest, length));
 }
 
@@ -1239,8 +1315,6 @@ static void compare_rest(void) {
         const char *kind = NULL;
         if (described(i, NEVER, &found)) {
             kind = "must not happen:";
-        } else if (s->forbidden) {
-            kind = "Runtell's own:";
         } else if (s->used || described(i, MAY, &found)) {
             continue;
         } else if (e->type == RT_EVENT_FILE && s->own && !others_allowed) {
@@ -1297,6 +1371,7 @@ int main(int argc, char **argv) {
         }
         if (strcmp(argv[i], "--clean") == 0) {
             clean_os = value;
+            windows_paths = strcmp(value, "windows") == 0;
         } else if (strcmp(argv[i], "--forbid") == 0) {
             if (forbidden_count == sizeof forbidden / sizeof *forbidden) die("too many --forbid");
             forbidden[forbidden_count++] = resolve(with_slashes(value));
@@ -1323,6 +1398,9 @@ int main(int argc, char **argv) {
 
     if (clean_os) check_header();
     read_events();
+    for (size_t j = 0; j < record.content_count; j++) {
+        read_path(record.contents[j].path, record.count + j + 2);
+    }
     if (labelled("main") == NONE) {
         problem("no command:");
         printf("no process has parent 0\n");
