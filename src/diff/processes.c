@@ -284,8 +284,7 @@ static bool find_pairs(pairing *p) {
 /* ---- Comparing them ---- */
 
 static void put_command(rt_text *out, const rt_event *e, bool arguments) {
-    rt_show_command(out, rt_base_name(rt_program_path(e)),
-                    arguments ? rt_program_arguments(e) : NULL, COLUMNS);
+    rt_show_program(out, e, arguments, COLUMNS);
 }
 
 static const char *file_of(const rt_event *e) {
@@ -306,7 +305,7 @@ static void compare_paths(rt_comparison *c, const size_t pair[2], const char *a,
                       !rt_contents_differ(c, a, b, &ignored);
     rt_text_free(&ignored);
     if (same) return;
-    rt_show_string(&name, rt_base_name(b));
+    rt_show_base_name(&name, b);
     rt_show_path(&first, a, false);
     rt_show_path(&second, b, false);
     set_processes(rt_rows_add_both(&c->programs, 0, &name, &first, &second), pair);

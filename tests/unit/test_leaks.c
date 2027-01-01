@@ -1,9 +1,11 @@
 /*
  * Puts a secret into every string of every kind of event and looks for it in the record,
- * in the text of the record, and in the summary.
+ * in the summary and in the HTML reports.
  */
 #include "check.h"
 #include "clean.h"
+#include "diff.h"
+#include "report.h"
 #include "secrets.h"
 #include "summary.h"
 
@@ -164,6 +166,30 @@ static void check_summary(const char *where, const char *form, const rt_record *
     }
 }
 
+static void check_reports(const char *form, const rt_record *record) {
+    const rt_report_options options = {{"a.rec", "b.rec"}, "test"};
+    rt_text page = {0};
+    bool differs;
+    CHECK(rt_report_show(record, &options, &page, NULL) == RT_OK);
+    look_for_secret("report", form, &page);
+    rt_text_clear(&page);
+    rt_record other = {0};
+    other.header = record->header;
+    other.complete = true;
+    CHECK(rt_report_diff(&other, record, &options, &page, &differs, NULL) == RT_OK);
+    look_for_secret("comparison", form, &page);
+    rt_text_free(&page);
+
+    const rt_diff_options diff = {true, false, {"a.rec", "b.rec"}};
+    FILE *f = tmpfile();
+    if (!f) abort();
+    rt_text text = {0};
+    CHECK(rt_diff_print(&other, record, &diff, f, &differs, NULL) == RT_OK);
+    read_stream(f, &text);
+    look_for_secret("text comparison", form, &text);
+    rt_text_free(&text);
+}
+
 static void test_events(const char *form, const char *const *argv) {
     const char *const list[] = {form, NULL};
     const char *const other_list[] = {form, "CI", NULL};
@@ -200,6 +226,7 @@ static void test_events(const char *form, const char *const *argv) {
     read_stream(f, &text);
     look_for_secret("record", form, &text);
     check_summary("summary", form, &record);
+    check_reports(form, &record);
     rt_text_free(&text);
     rt_record_free(&record);
     rt_paths_free(&paths);
@@ -213,6 +240,7 @@ static void test_events(const char *form, const char *const *argv) {
     raw.count = count;
     raw.complete = true;
     check_summary("summary of a foreign record", form, &raw);
+    check_reports(form, &raw);
 }
 
 int main(void) {
