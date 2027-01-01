@@ -26,7 +26,7 @@ order, and after those what the files were like.
 | `started` | Start time, UTC, ISO 8601 |
 | `cwd` | Directory the command ran in |
 | `argv` | The command and its arguments |
-| `watched` | What Runtell looked at: `files`, `net`, `env`, `children`. If one is not here, the record says nothing about it |
+| `watched` | What Runtell can report as missing: `files`, `net`, `env`, `children`, `arguments` |
 
 ## Events
 
@@ -90,7 +90,9 @@ once, so if a lookup is not here, the program may still have used the variable. 
 where `Path` and `PATH` are the same, all names are in upper case.
 
 **`gap`**: something could not be seen.
-`lost` lists what is missing from the record: `files`, `net`, `env`, `children`.
+`lost` lists what is missing from the record: `files`, `net`, `env`, `children`, `arguments`.
+A gap for `arguments` means the program's argument list could not be read in full. Records
+without `arguments` in `watched` can still contain `argv` but do not report its loss.
 `what` is the program concerned, if known. `reason` is one of:
 
 | Reason | Meaning |
@@ -222,5 +224,5 @@ that:
   grows only when old readers would misunderstand a record. They must refuse such a
   record.
 
-[`format2.rec`](../tests/fixtures/format2.rec) uses every field and every name of this version,
+[`format2.rec`](../tests/fixtures/format2.rec) covers the original fields and names of format 2,
 [`newer.rec`](../tests/fixtures/newer.rec) shows what later ones may add.

@@ -43,6 +43,7 @@ static const struct {
     {RT_LOST_NET, "net"},
     {RT_LOST_ENV, "env"},
     {RT_LOST_CHILDREN, "children"},
+    {RT_LOST_ARGUMENTS, "arguments"},
 };
 
 const char *rt_lost_name(rt_lost single_bit) {

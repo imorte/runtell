@@ -374,6 +374,26 @@ static void test_nesting(void) {
     }
 }
 
+static void test_lost_arguments(void) {
+    const char *const argv[] = {"test", NULL};
+    rt_event gap = {.type = RT_EVENT_GAP, .proc = 1};
+    gap.u.gap.reason = RT_GAP_DROPPED;
+    gap.u.gap.lost = RT_LOST_ARGUMENTS;
+    rt_record r = {0}, copy;
+    r.header = (rt_header){RT_FORMAT_VERSION, "t", "linux", "arm64", "s",
+                           RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN |
+                               RT_LOST_ARGUMENTS,
+                           "/", argv};
+    r.events = &gap;
+    r.count = 1;
+    text t = write_record(&r);
+    CHECK(read_bytes(t.data, t.length, &copy, NULL) == RT_OK);
+    CHECK(copy.header.watched == r.header.watched);
+    CHECK(copy.count == 1 && copy.events[0].u.gap.lost == RT_LOST_ARGUMENTS);
+    rt_record_free(&copy);
+    free(t.data);
+}
+
 /* No system lets a program have more than 6 MiB of arguments. The worst of them can be read. */
 static void test_long_arguments(void) {
     const size_t length = (size_t)6 << 20;
@@ -654,6 +674,7 @@ int main(int argc, char **argv) {
     test_other_gzip(argv[1]);
     test_damaged_gzip(argv[1]);
     test_bomb();
+    test_lost_arguments();
     test_long_arguments();
     test_longest_line();
     if (failures) fprintf(stderr, "%d checks failed\n", failures);

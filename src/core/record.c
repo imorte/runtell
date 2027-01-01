@@ -34,9 +34,9 @@ static void put_strings(rt_text *out, const char *key, const char *const *list) 
 }
 
 static void put_parts(rt_text *out, const char *key, unsigned parts) {
-    const char *names[5];
+    const char *names[6];
     size_t n = 0;
-    for (unsigned bit = 1; bit <= RT_LOST_CHILDREN; bit <<= 1) {
+    for (unsigned bit = 1; bit <= RT_LOST_ARGUMENTS; bit <<= 1) {
         if (parts & bit) names[n++] = rt_lost_name((rt_lost)bit);
     }
     names[n] = NULL;
