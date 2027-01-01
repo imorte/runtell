@@ -2,7 +2,7 @@
 
 ## Build and test
 
-You need CMake 3.20 or newer and a C11 compiler. The [README](README.md#build-and-install) says how
+You need CMake 3.20 or newer and a C11 compiler. The [build instructions](docs/build.md) say how
 to get them on each system.
 
 ```sh
