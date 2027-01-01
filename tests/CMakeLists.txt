@@ -60,6 +60,9 @@ if(RUNTELL_BROWSER AND RUNTELL_NODE)
 endif()
 add_test(NAME made COMMAND test_made)
 
+add_test(NAME release-version COMMAND ${CMAKE_COMMAND}
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/release/version.cmake)
+
 add_test(NAME cli COMMAND ${CMAKE_COMMAND}
   -DRUNTELL=${tested_runtell} -DVERSION=${PROJECT_VERSION}
   -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures -DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cli

@@ -156,6 +156,17 @@ it wasn't found, 126 means it couldn't start and 125 means Runtell itself failed
 `runtell diff` returns 0 for no differences besides noise, 1 for differences and 125
 if it can't compare the records. The same codes apply with `--html`.
 
+## Compatibility in 1.x
+
+Throughout 1.x, existing commands and options keep their meaning, as do the
+[exit codes](#exit-codes). All 1.x versions read [record format 2](docs/format.md#compatibility).
+Later versions can add fields and events. Older readers ignore unknown fields and
+report how many events they skipped.
+
+For scripts, use exit codes and saved records. The wording and layout of summaries
+and `diff`, the HTML page and the rules for filtering noise can change. A change to
+those rules can affect whether `diff` finds a difference.
+
 ## Limits
 
 Runtell needs no administrator rights. It observes commands and places no restrictions on
@@ -235,6 +246,7 @@ you put them.
 
 ## More
 
+- [Changelog](CHANGELOG.md)
 - [Build from source](docs/build.md)
 - [Record format](docs/format.md)
 - [Contributing](CONTRIBUTING.md)

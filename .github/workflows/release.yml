@@ -11,7 +11,7 @@ permissions: {}
 
 jobs:
   version:
-    name: The tag is the version
+    name: Check the tag, CMake version and changelog
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: grep -F "project(runtell VERSION ${GITHUB_REF_NAME#v} " CMakeLists.txt
+      - run: cmake -S . -B build -DBUILD_TESTING=OFF -DRUNTELL_RELEASE_TAG:STRING="$GITHUB_REF_NAME"
 
   test:
     name: CI

@@ -45,9 +45,9 @@ systems" does it on machines that have not built it: in containers of several Li
 on macOS, and on Windows with and without Visual Studio. To try a Linux archive
 yourself: `sh tests/release/linux.sh <archive>`. It needs Docker.
 
-A tag like `v1.0.0`, which must be the version in `CMakeLists.txt`, does the same, attests which
-commit and run the files come from, puts them into a draft of a release, and tries the files of the
-draft on the clean systems. Only the owner can publish it, once all of that is green. To check a file: `gh attestation verify <file> --repo imorte/runtell`.
+For a release, the tag, CMake version and first entry in the [changelog](CHANGELOG.md)
+must agree. See [how to release](docs/releasing.md) for the checks, the draft and
+what to do if a release goes wrong.
 
 ## Where things are
 
