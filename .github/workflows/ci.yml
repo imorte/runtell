@@ -158,9 +158,17 @@ jobs:
           pattern: tested-*
           merge-multiple: true
       - name: Write the checksums
+        shell: bash
         run: |
+          # The draft uploads every runtell-* file. Each must have exactly one checksum.
+          set -- runtell-*
+          if [ "$#" -ne 4 ]; then
+            echo "Expected four release archives, found $#"
+            exit 1
+          fi
           sha256sum runtell-*-linux-x64.tar.gz runtell-*-linux-arm64.tar.gz runtell-*-macos-arm64.tar.gz \
-            runtell-*-windows-x64.zip | tee SHA256SUMS
+            runtell-*-windows-x64.zip > SHA256SUMS
+          cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files

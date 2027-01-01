@@ -130,30 +130,47 @@ static rt_status cut_short(rt_source *s) {
     return RT_OK;
 }
 
-static void skip(rt_source *s, int count) {
-    while (count-- > 0 && next_byte(s) != EOF) {}
+/* The optional header checksum includes every byte before the checksum itself. */
+static int header_byte(rt_source *s) {
+    if (!fill(s)) return EOF;
+    s->checksum = mz_crc32(s->checksum, s->input + s->at, 1);
+    return s->input[s->at++];
 }
 
-static void skip_string(rt_source *s) {
+static bool skip_string(rt_source *s) {
     int c;
-    do c = next_byte(s);
+    do c = header_byte(s);
     while (c != EOF && c != 0);
+    return c != EOF;
 }
 
 static rt_status begin_part(rt_source *s, rt_error *err) {
-    if (next_byte(s) != MAGIC_1 || next_byte(s) != MAGIC_2) {
+    s->checksum = MZ_CRC32_INIT;
+    const int first = header_byte(s), second = header_byte(s);
+    if (first == MAGIC_1 && second == EOF) return cut_short(s);
+    if (first != MAGIC_1 || second != MAGIC_2) {
         return rt_fail(err, RT_ERR_FORMAT, 0, "there is something after the compressed data");
     }
-    const int method = next_byte(s), flags = next_byte(s);
-    skip(s, 6); /* time, how it was compressed, and where */
-    if (flags != EOF && (method != METHOD_DEFLATE || (flags & RESERVED))) return damaged(err);
-    if (flags != EOF && (flags & HAS_EXTRA)) {
-        const int low = next_byte(s), high = next_byte(s);
-        if (high != EOF) skip(s, high << 8 | low);
+    const int method = header_byte(s), flags = header_byte(s);
+    if (flags == EOF) return cut_short(s);
+    if (method != METHOD_DEFLATE || (flags & RESERVED)) return damaged(err);
+    for (int i = 0; i < 6; i++) { /* time, how it was compressed, and where */
+        if (header_byte(s) == EOF) return cut_short(s);
     }
-    if (flags != EOF && (flags & HAS_NAME)) skip_string(s);
-    if (flags != EOF && (flags & HAS_COMMENT)) skip_string(s);
-    if (flags != EOF && (flags & HAS_CHECKSUM)) skip(s, 2);
+    if (flags & HAS_EXTRA) {
+        const int low = header_byte(s), high = header_byte(s);
+        if (high == EOF) return cut_short(s);
+        for (int left = (high << 8) | low; left; left--) {
+            if (header_byte(s) == EOF) return cut_short(s);
+        }
+    }
+    if ((flags & HAS_NAME) && !skip_string(s)) return cut_short(s);
+    if ((flags & HAS_COMMENT) && !skip_string(s)) return cut_short(s);
+    if (flags & HAS_CHECKSUM) {
+        const int low = next_byte(s), high = next_byte(s);
+        if (high == EOF) return cut_short(s);
+        if ((uint16_t)(high << 8 | low) != (uint16_t)s->checksum) return damaged(err);
+    }
     if (!fill(s)) return cut_short(s);
     s->in_part = true;
     s->checksum = MZ_CRC32_INIT;

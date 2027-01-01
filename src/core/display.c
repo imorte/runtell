@@ -47,6 +47,14 @@ const char *rt_base_name(const char *path) {
     return name;
 }
 
+void rt_show_base_name(rt_text *out, const char *path) {
+    rt_text masked = {0};
+    rt_mask_string(path, &masked);
+    rt_show_string(out, rt_base_name(rt_text_string(&masked)));
+    if (masked.failed) out->failed = true;
+    rt_text_free(&masked);
+}
+
 /* ---- Commands ---- */
 
 /* Cuts what was added after `start` so that it is not longer than `columns`. */

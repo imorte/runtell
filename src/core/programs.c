@@ -230,10 +230,11 @@ static const char *name_of(const rt_event *e) {
 }
 
 /* Hides secrets in the whole path: without what is before it, `user:x` looks harmless. */
-static void show_name(rt_text *out, const rt_event *e, const char *const *argv) {
+void rt_show_program(rt_text *out, const rt_event *e, bool arguments, size_t columns) {
     rt_text masked = {0};
     rt_mask_string(rt_program_path(e), &masked);
-    rt_show_command(out, rt_base_name(rt_text_string(&masked)), argv, MAX_COLUMNS);
+    rt_show_command(out, rt_base_name(rt_text_string(&masked)),
+                    arguments ? rt_program_arguments(e) : NULL, columns);
     if (masked.failed) out->failed = true;
     rt_text_free(&masked);
 }
@@ -262,7 +263,7 @@ static void show_process(rt_text *out, const rt_process *process, bool all) {
         if (!process->first) rt_text_put(out, "(start not recorded)");
     } else {
         const rt_event *first = process->first->event, *last = process->last->event;
-        show_name(out, last, rt_program_arguments(last));
+        rt_show_program(out, last, true, MAX_COLUMNS);
         /*
          * `#!/usr/bin/env node`: that the script came by way of `env` is no news, nor that `make`
          * of macOS looks for the real `make`.
@@ -270,7 +271,7 @@ static void show_process(rt_text *out, const rt_process *process, bool all) {
         if (first != last && !find_script(first->u.process.script, last->u.process.argv) &&
             strcmp(name_of(first), name_of(last)) != 0) {
             rt_text_put(out, "  (via ");
-            show_name(out, first, NULL);
+            rt_show_program(out, first, false, MAX_COLUMNS);
             rt_text_putc(out, ')');
         }
     }
@@ -413,7 +414,7 @@ static void show_groups(rt_text *out, const group *first, leftover *rest) {
                 show_process(out, it->process, false);
             } else {
                 const rt_event *e = it->process->last->event;
-                show_name(out, e, it->identical ? rt_program_arguments(e) : NULL);
+                rt_show_program(out, e, it->identical, MAX_COLUMNS);
                 rt_text_format(out, "  x%zu%s", it->count, it->failed ? "  -> failed" : "");
             }
             rt_text_putc(out, '\n');

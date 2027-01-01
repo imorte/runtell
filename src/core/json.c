@@ -210,9 +210,10 @@ static bool read_number(parser *j, rt_json_value *out) {
         j->p++;
         if (is_digit(j)) return fail(j, "bad number");
     }
+    const uint64_t limit = (uint64_t)INT64_MAX + (negative ? 1u : 0u);
     for (; is_digit(j); j->p++) {
         unsigned digit = (unsigned)(*j->p - '0');
-        if (v > ((uint64_t)INT64_MAX - digit) / 10) useful = false;
+        if (v > (limit - digit) / 10) useful = false;
         else v = v * 10 + digit;
     }
     if (j->p < j->end && *j->p == '.') {
@@ -229,7 +230,8 @@ static bool read_number(parser *j, rt_json_value *out) {
         while (is_digit(j)) j->p++;
     }
     out->kind = useful ? RT_JSON_INT : RT_JSON_OTHER;
-    out->integer = negative ? -(int64_t)v : (int64_t)v;
+    if (v > INT64_MAX) out->integer = INT64_MIN;
+    else out->integer = negative ? -(int64_t)v : (int64_t)v;
     return true;
 }
 

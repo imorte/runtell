@@ -187,7 +187,8 @@ static void show_gaps(rt_comparison *c) {
                 const rt_event *e = &s->record->events[i];
                 if (e->type != RT_EVENT_GAP || e->u.gap.reason == RT_GAP_RUNNING) continue;
                 if (!rt_gap_matters(&s->programs, e)) continue;
-                const char *name = rt_base_name(rt_gap_name(&s->programs, e));
+                const char *path = rt_gap_name(&s->programs, e);
+                const char *name = rt_base_name(path);
                 uint64_t key = rt_hash(0, name, strlen(name));
                 if (!pass) {
                     if (!rt_map_add(&gaps[side], key, 0)) c->out.failed = true;
@@ -199,7 +200,7 @@ static void show_gaps(rt_comparison *c) {
                 if (++count > 3) continue;
                 rt_text_put(&c->out, count > 1 ? ", " : "Incomplete recording in ");
                 if (count == 1) rt_text_put(&c->out, side ? "B: " : "A: ");
-                rt_show_string(&c->out, name);
+                rt_show_base_name(&c->out, path);
             }
             if (count > 3) rt_text_format(&c->out, " and %zu more", count - 3);
             if (count) rt_text_putc(&c->out, '\n');

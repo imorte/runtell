@@ -58,6 +58,9 @@ const char *const *rt_program_arguments(const rt_event *process);
 /* The name the user knows it by: `sh`, even if that is a link to dash. */
 const char *rt_program_path(const rt_event *process);
 
+/* Its last path component, optionally followed by the arguments. */
+void rt_show_program(rt_text *out, const rt_event *e, bool arguments, size_t columns);
+
 /* The program a gap is about. */
 const char *rt_gap_name(const rt_programs *p, const rt_event *gap);
 

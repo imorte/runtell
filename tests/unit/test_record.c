@@ -1,6 +1,6 @@
 #include "runtell/record.h"
 
-#include "gzip.h"
+#include "writer.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -134,6 +134,36 @@ static void test_round_trip(const char *dir, const char *name) {
     rt_record_free(&from_text);
 }
 
+/* The allocation for a long string can fail while the buffer is still nearly empty. */
+static void test_writer_failure(void) {
+    rt_record r;
+    CHECK(rt_record_parse(HEADER END0, sizeof(HEADER END0) - 1, &r, NULL) == RT_OK);
+    for (int compressed = 0; compressed < 2; compressed++) {
+        rt_writer w;
+        rt_content content = {"file", 100, NULL};
+        FILE *f = temporary_file();
+        CHECK(rt_writer_begin(&w, f, compressed != 0, &r.header, NULL) == RT_OK);
+        w.buffer->text.failed = true;
+        CHECK(rt_writer_content(&w, &content, NULL) == RT_ERR_NOMEM);
+        CHECK(rt_writer_close(&w, NULL) == RT_ERR_NOMEM);
+        CHECK(w.buffer == NULL);
+        fclose(f);
+    }
+    rt_record_free(&r);
+}
+
+static void test_exit_codes(void) {
+    rt_record r;
+    CHECK(rt_record_parse(HEADER END0, sizeof(HEADER END0) - 1, &r, NULL) == RT_OK);
+    r.code = INT64_MIN;
+    text t = write_record(&r);
+    rt_record_free(&r);
+    CHECK(read_bytes(t.data, t.length, &r, NULL) == RT_OK);
+    CHECK(r.complete && r.code == INT64_MIN);
+    rt_record_free(&r);
+    free(t.data);
+}
+
 static void test_contents(const char *dir) {
     rt_record r;
     text t = load_fixture(dir, "gaps.rec");
@@ -230,6 +260,10 @@ static void expect(const char *input, rt_status status, size_t line) {
 
 static void test_bad_input(void) {
     expect(HEADER END0, RT_OK, 0);
+#define END_CODE(n) HEADER "{\"type\":\"end\",\"events\":0,\"code\":" n "}\n"
+    expect(END_CODE("9223372036854775807"), RT_OK, 0);
+    expect(END_CODE("9223372036854775808"), RT_ERR_FORMAT, 2);
+    expect(END_CODE("-9223372036854775809"), RT_ERR_FORMAT, 2);
     expect("", RT_ERR_FORMAT, 0);
     expect("hello\n", RT_ERR_FORMAT, 1);
     expect("{}\n", RT_ERR_FORMAT, 1);
@@ -277,6 +311,7 @@ static void test_new_fields(void) {
     expect(HEADER START(",\"env\":[],\"script\":\"/b\""), RT_OK, 0);
     expect(HEADER START(",\"env\":true"), RT_ERR_FORMAT, 2);
     expect(HEADER START(",\"same_env\":1"), RT_ERR_FORMAT, 2);
+    expect(HEADER START(",\"env\":[],\"same_env\":1"), RT_ERR_FORMAT, 2);
     expect("{\"type\":\"header\",\"format\":2,\"tool\":\"t\",\"os\":\"linux\",\"arch\":\"arm64\","
            "\"started\":\"s\",\"cwd\":\"/\",\"argv\":[\"x\"]}\n",
            RT_ERR_FORMAT, 1);
@@ -365,25 +400,31 @@ static void test_long_arguments(void) {
 
 /* One line of 64 MiB is read, one more character is too much. */
 static void test_longest_line(void) {
-    static char spaces[1 << 20];
     static const char rest[] = "{\"type\":\"new\"}";
-    memset(spaces, ' ', sizeof spaces);
-    for (int more = 0; more < 2; more++) {
+    static const char end[] = "\n{\"type\":\"end\",\"events\":1,\"code\":0}\n";
+    const size_t limit = (size_t)64 << 20;
+    const size_t header = sizeof HEADER - 1;
+    char *data = malloc(header + limit + 1 + sizeof end);
+    if (!data) abort();
+    memcpy(data, HEADER, header);
+    for (size_t more = 0; more < 2; more++) {
         rt_record r;
         rt_error err = {RT_OK, 0, ""};
-        FILE *f = temporary_file();
-        fputs(HEADER, f);
-        for (int i = 0; i < 63; i++) fwrite(spaces, 1, sizeof spaces, f);
-        fwrite(spaces, 1, sizeof spaces - (sizeof rest - 1) + (size_t)more, f);
-        fputs(rest, f);
-        fputs("\n{\"type\":\"end\",\"events\":1,\"code\":0}\n", f);
-        if (ferror(f)) abort();
-        rewind(f);
-        CHECK(rt_record_read(f, &r, &err) == (more ? RT_ERR_FORMAT : RT_OK));
-        CHECK(more ? strcmp(err.message, "the line is too long") == 0 : r.skipped == 1 && r.complete);
-        rt_record_free(&r);
-        fclose(f);
+        const size_t at = header + limit + more;
+        memset(data + header, ' ', limit + more);
+        memcpy(data + at - (sizeof rest - 1), rest, sizeof rest - 1);
+        memcpy(data + at, end, sizeof end);
+        for (int file = 0; file < 2; file++) {
+            size_t length = at + sizeof end - 1;
+            rt_status status = file ? read_bytes(data, length, &r, &err)
+                                    : rt_record_parse(data, length, &r, &err);
+            CHECK(status == (more ? RT_ERR_FORMAT : RT_OK));
+            CHECK(more ? err.line == 2 && strcmp(err.message, "the line is too long") == 0
+                       : r.skipped == 1 && r.complete);
+            rt_record_free(&r);
+        }
     }
+    free(data);
 }
 
 static void test_cut_short(const char *dir) {
@@ -473,7 +514,7 @@ static void test_compressed(const char *dir, const char *name) {
 /* Other programs write more into the header, and several parts one after the other. */
 static void test_other_gzip(const char *dir) {
     static const char header[] = "\x1f\x8b\x08\x1f\x01\x02\x03\x04\x02\x03"
-                                 "\x05\x00" "extra" "ok.rec\0" "a comment\0" "\x12\x34";
+                                 "\x05\x00" "extra" "ok.rec\0" "a comment\0" "\x61\xbd";
     text plain = load_fixture(dir, "ok.rec"), all = {malloc(1 << 20), 0};
     if (!all.data) abort();
     /* The parts begin and end anywhere, also in the middle of a line. */
@@ -489,6 +530,20 @@ static void test_other_gzip(const char *dir) {
     }
     rt_record r;
     rt_error err = {RT_OK, 0, ""};
+    /* The optional checksum covers even the comment. */
+    all.data[sizeof header - 5] ^= 1;
+    CHECK(read_bytes(all.data, all.length, &r, &err) == RT_ERR_FORMAT);
+    rt_record_free(&r);
+    all.data[sizeof header - 5] ^= 1;
+    size_t before = all.length;
+    for (size_t n = 1; n < sizeof header; n++) {
+        all.length = before;
+        add(&all, header, n);
+        CHECK(read_bytes(all.data, all.length, &r, &err) == RT_OK);
+        CHECK(!r.complete && r.count > 0);
+        rt_record_free(&r);
+    }
+    all.length = before;
     add(&all, "more", 4);
     CHECK(read_bytes(all.data, all.length, &r, &err) == RT_ERR_FORMAT);
     CHECK(strcmp(err.message, "there is something after the compressed data") == 0);
@@ -586,6 +641,8 @@ int main(int argc, char **argv) {
         test_damaged(argv[1], fixtures[i]);
     }
     test_damaged(argv[1], "newer.rec");
+    test_writer_failure();
+    test_exit_codes();
     test_contents(argv[1]);
     test_format2(argv[1]);
     test_newer(argv[1]);

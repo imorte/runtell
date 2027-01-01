@@ -660,7 +660,11 @@ async function testOneRun() {
     await click('.tools button:last-child');
     check(await read('getComputedStyle(document.body).backgroundColor') !== color, 'there is another theme');
     await call('Emulation.setDeviceMetricsOverride', { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
-    await sleep(150);
+    // The timeline redraws after the resize event. During that delay it still has desktop bars.
+    const redrawn = () => read(`document.querySelector('.row .time svg')?.width.baseVal.value ===
+        document.querySelector('.ruler .time').clientWidth`);
+    for (let i = 0; i < 50 && !(await redrawn()); i++) await sleep(40);
+    check(await redrawn(), 'the timeline was redrawn at the new width');
     const fits = () => read('document.documentElement.scrollWidth <= innerWidth');
     check(await fits(), 'it fits on a small screen');
     await open('diff', record('report/times.a'), record('report/times.b'));

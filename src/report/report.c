@@ -5,7 +5,6 @@
 
 #include "compare.h"
 #include "display.h"
-#include "secrets.h"
 #include "sha256.h"
 #include "summary.h"
 
@@ -216,7 +215,7 @@ static void put_run(report *r, int side, const rt_trace_source *source) {
     rt_text *out = &r->out;
     rt_text name = {0}, command = {0}, os = {0}, arch = {0}, started = {0};
     /* Not the directory: who gets the page has another one. */
-    rt_show_string(&name, rt_base_name(r->options->names[side]));
+    rt_show_base_name(&name, r->options->names[side]);
     rt_show_command(&command, NULL, header->argv, COMMAND_COLUMNS);
     rt_text_escape(&os, header->os, strlen(header->os));
     rt_text_escape(&arch, header->arch, strlen(header->arch));
@@ -282,18 +281,14 @@ static void make_title(const rt_process *process, rt_text *name, rt_text *argume
         return;
     }
     const rt_event *e = process->last->event;
-    rt_text masked = {0}, all = {0};
-    /* Hides secrets in the whole path: without what is before it, `user:x` looks harmless. */
-    rt_mask_string(rt_program_path(e), &masked);
-    const char *base = rt_base_name(rt_text_string(&masked));
-    rt_show_command(name, base, NULL, NAME_COLUMNS);
-    rt_show_command(&all, base, rt_program_arguments(e), COMMAND_COLUMNS);
+    rt_text all = {0};
+    rt_show_program(name, e, false, NAME_COLUMNS);
+    rt_show_program(&all, e, true, COMMAND_COLUMNS);
     const bool cut = strncmp(rt_text_string(&all), rt_text_string(name), name->length) != 0;
     const char *rest = cut ? "" : rt_text_string(&all) + name->length;
     rt_text_put(arguments, rest + strspn(rest, " "));
-    if (all.failed || masked.failed) name->failed = true;
+    if (all.failed) name->failed = true;
     rt_text_free(&all);
-    rt_text_free(&masked);
 }
 
 /* The arguments can be others in the second run, and then it has a title of its own. */

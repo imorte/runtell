@@ -1,9 +1,8 @@
 #include "runtell/record.h"
 
 #include "arena.h"
-#include "gzip.h"
 #include "json.h"
-#include "text.h"
+#include "writer.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -47,12 +46,6 @@ static void put_parts(rt_text *out, const char *key, unsigned parts) {
 /* Lines are written many at a time. */
 #define ENOUGH ((size_t)64 * 1024)
 
-struct rt_writer_buffer {
-    FILE *out;
-    rt_gzip *gzip; /* NULL if the record is not compressed */
-    rt_text text;
-};
-
 static rt_status write_text(rt_writer *w, rt_error *err) {
     struct rt_writer_buffer *b = w->buffer;
     if (b->text.failed) return rt_fail(err, RT_ERR_NOMEM, 0, "%s", rt_json_no_memory);
@@ -64,8 +57,9 @@ static rt_status write_text(rt_writer *w, rt_error *err) {
 }
 
 static rt_status finish_line(rt_writer *w, rt_error *err) {
-    rt_text_put(&w->buffer->text, "}\n");
-    return w->buffer->text.length < ENOUGH ? RT_OK : write_text(w, err);
+    rt_text *text = &w->buffer->text;
+    rt_text_put(text, "}\n");
+    return text->failed || text->length >= ENOUGH ? write_text(w, err) : RT_OK;
 }
 
 rt_status rt_writer_begin(rt_writer *w, FILE *file, bool compressed, const rt_header *h,
@@ -330,7 +324,7 @@ static rt_status read_event(reader *r, const char *type_name) {
         e.u.process.argv = strings_field(r, "argv", false);
         e.u.process.script = string_field(r, "script", false);
         e.u.process.env = strings_field(r, "env", false);
-        e.u.process.same_env = !e.u.process.env && bool_field(r, "same_env", false);
+        e.u.process.same_env = bool_field(r, "same_env", false) && !e.u.process.env;
         break;
     case RT_EVENT_EXIT:
         e.u.exit.code = int_field(r, "code", true, INT64_MIN, INT64_MAX);
@@ -462,11 +456,16 @@ rt_status rt_record_parse(const char *text, size_t length, rt_record *out, rt_er
     reader_begin(&r, out, err);
     while (status == RT_OK && text < end) {
         const char *newline = memchr(text, '\n', (size_t)(end - text));
-        if (!newline) {
-            status = read_last_line(&r, text, (size_t)(end - text));
+        const size_t size = (size_t)((newline ? newline : end) - text);
+        if (size > MAX_LINE) {
+            status = rt_fail(err, RT_ERR_FORMAT, r.line + 1, "the line is too long");
             break;
         }
-        status = read_line(&r, text, (size_t)(newline - text));
+        if (!newline) {
+            status = read_last_line(&r, text, size);
+            break;
+        }
+        status = read_line(&r, text, size);
         text = newline + 1;
     }
     return reader_finish(&r, status);

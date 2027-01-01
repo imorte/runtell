@@ -31,6 +31,9 @@ void rt_show_value(rt_text *out, const char *name, size_t length, const char *va
 /* The last name in a path. */
 const char *rt_base_name(const char *path);
 
+/* Mask the whole path before dropping its directories. */
+void rt_show_base_name(rt_text *out, const char *path);
+
 /*
  * Shows a command as one would type it, cut off after `columns` characters. `name`
  * replaces the first argument if it is not NULL.
