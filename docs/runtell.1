@@ -1,4 +1,4 @@
-.TH RUNTELL 1 2026-12-27
+.TH RUNTELL 1 2027-01-01
 .SH NAME
 runtell \- run a command and tell what it did
 .SH SYNOPSIS
@@ -74,6 +74,17 @@ The command does not exist.
 .B runtell diff
 exits with 0 if there are no differences besides noise, with 1 if there are some, and with 125 if
 the records cannot be compared.
+.SH COMPATIBILITY
+Throughout 1.x, existing commands, options and exit codes keep their meaning.
+All 1.x versions read record format 2.
+Older readers ignore new fields and report how many events they skipped.
+.PP
+Use exit codes and saved records in scripts.
+The text of summaries and comparisons, the HTML page and the rules for filtering
+noise can change.
+Those rules can affect whether
+.B runtell diff
+finds a difference.
 .SH EXAMPLES
 .TP
 See what a command does:
