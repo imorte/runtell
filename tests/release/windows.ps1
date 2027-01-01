@@ -57,11 +57,24 @@ function Try-It {
     # ---- Use ----
 
     Set-Location "$home_\project"
-    Set-Content config.txt one
-    Set-Content log.txt start
-
     Expect 0 'runtell --version'
     Says "^runtell $([regex]::Escape($version))$"
+
+    # The first run and comparison in the README use PowerShell and a cmd built-in.
+    Set-Content config.txt hello
+    Expect 0 'runtell -o good.rec cmd /d /c type config.txt'
+    Complete
+    Says '^hello$'
+    Says '^  \./config\.txt$'
+    Rename-Item config.txt config.bak
+    Expect 1 'runtell -o bad.rec.gz cmd /d /c type config.txt'
+    Complete
+    Expect 1 'runtell diff good.rec bad.rec.gz'
+    Says '^  \./config\.txt  *read in A, not found in B$'
+    Remove-Item config.bak, good.rec, bad.rec.gz
+
+    Set-Content config.txt one
+    Set-Content log.txt start
 
     # Not ">>", because cmd opens the file for reading, too, and then nobody knows if it has changed.
     $work = 'cmd /d /c "type config.txt && echo run>log.txt && echo new>new.txt"'
