@@ -27,7 +27,9 @@ static const rt_process *process_at(const rt_comparison *c, int side, size_t ind
  * Exactly: paths made up by the run and ports become patterns. Loosely: everything that looks as
  * if it was different every time does. The name itself comes from elsewhere.
  */
-typedef enum likeness { LIKE_NAME, LIKE_LOOSELY, LIKE_EXACTLY, LIKE_LITERALLY } likeness;
+typedef enum likeness {
+    LIKE_LOOSELY, LIKE_EXACTLY, LIKE_LITERALLY, LIKE_CHILDREN, LIKE_NAME
+} likeness;
 
 static bool has_process_numbers(const rt_event *e) {
     const char *name = rt_base_name(rt_program_path(e));
@@ -40,13 +42,16 @@ static bool has_process_numbers(const rt_event *e) {
 
 static uint64_t hash_arguments(rt_comparison *c, int side, const rt_event *e, likeness how) {
     const char *const *argv = rt_program_arguments(e);
-    const bool numbers = has_process_numbers(e);
+    const bool numbers = how == LIKE_LOOSELY && has_process_numbers(e);
     uint64_t key = 0;
     rt_text text = {0}, loose = {0};
     for (size_t i = 1; argv && argv[0] && argv[i]; i++) {
+        if (how == LIKE_LITERALLY) {
+            key = rt_hash(key, argv[i], strlen(argv[i]) + 1);
+            continue;
+        }
         rt_text_clear(&text);
-        if (how == LIKE_LITERALLY) rt_text_put(&text, argv[i]);
-        else rt_made_argument(&c->sides[side].made, argv[i], &text);
+        rt_made_argument(&c->sides[side].made, argv[i], &text);
         if (how == LIKE_LOOSELY) {
             rt_text_clear(&loose);
             rt_made_loosely(&c->sides[side].made, rt_text_string(&text), numbers, &loose);
@@ -63,6 +68,8 @@ static uint64_t hash_arguments(rt_comparison *c, int side, const rt_event *e, li
 typedef struct kin {
     uint64_t name;
     uint64_t arguments[LIKE_LITERALLY + 1]; /* by likeness */
+    uint64_t children; /* independent of the order in which the children started */
+    size_t next; /* next candidate for the same key during one pass */
 } kin;
 
 typedef struct pairing {
@@ -119,45 +126,65 @@ static bool is_free(const pairing *p, int side, size_t index, size_t depth) {
  * the parent has no partner.
  */
 static bool key_of(const pairing *p, int side, size_t index, likeness how, uint64_t *key) {
-    size_t parent = process_at(p->c, side, index)->parent;
+    const rt_process *process = process_at(p->c, side, index);
+    size_t parent = process->parent;
     if (parent != RT_NO_PROCESS) {
         size_t partner = p->c->sides[side].partner[parent];
         if (partner == RT_NO_PROCESS) return false;
         if (!side) parent = partner;
     }
-    *key = rt_hash(hash_number(0, parent), &p->kin[side][index].name, sizeof(uint64_t));
-    if (how != LIKE_NAME) *key = hash_number(*key, p->kin[side][index].arguments[how]);
+    const kin *k = &p->kin[side][index];
+    *key = hash_number(hash_number(0, parent), k->name);
+    if (how == LIKE_CHILDREN) {
+        *key = hash_number(hash_number(*key, k->arguments[LIKE_LITERALLY]), k->children);
+        /* A command started directly can also occur as the last command of a shell.
+         * Leave the latter available for a shell that stayed in the other run. */
+        if (process->first != process->last) {
+            const rt_event *first = process->first->event;
+            *key = hash_number(*key, hash_program(first));
+            *key = hash_number(*key, hash_arguments(p->c, side, first, LIKE_LITERALLY));
+        }
+    } else if (how != LIKE_NAME) {
+        *key = hash_number(*key, k->arguments[how]);
+    }
     return true;
 }
 
-/* The first of several equal ones belongs to the first of the others. */
+/* Add in reverse order so the first of several equal candidates is taken first. */
+static bool add_candidate(rt_map *heads, uint64_t key, kin *list, size_t index) {
+    size_t *head = rt_map_add(heads, key, RT_NO_PROCESS);
+    if (!head) return false;
+    list[index].next = *head;
+    *head = index;
+    return true;
+}
+
+static size_t take_candidate(rt_map *heads, uint64_t key, const kin *list) {
+    size_t *head = rt_map_find(heads, key);
+    if (!head || *head == RT_NO_PROCESS) return RT_NO_PROCESS;
+    size_t index = *head;
+    *head = list[index].next;
+    return index;
+}
+
 static bool pair_equal(pairing *p, size_t depth, likeness how) {
-    rt_map seen = {NULL, 0, 0}, count = {NULL, 0, 0};
+    rt_map seen = {NULL, 0, 0};
     rt_side *sides = p->c->sides;
     bool ok = true;
-    for (int side = 0; side < 2 && ok; side++) {
-        rt_map_free(&count);
-        for (size_t i = 0; i < sides[side].programs.count && ok; i++) {
-            uint64_t key;
-            if (!is_free(p, side, i, depth) || !key_of(p, side, i, how, &key)) continue;
-            size_t *times = rt_map_add(&count, key, 0);
-            if (!times) {
-                ok = false;
-                break;
-            }
-            key = hash_number(key, ++*times);
-            if (!side) {
-                ok = rt_map_add(&seen, key, i) != NULL;
-                continue;
-            }
-            const size_t *partner = rt_map_find(&seen, key);
-            if (!partner) continue;
-            sides[1].partner[i] = *partner;
-            sides[0].partner[*partner] = i;
-        }
+    for (size_t i = sides[0].programs.count; i-- > 0 && ok;) {
+        uint64_t key;
+        if (!is_free(p, 0, i, depth) || !key_of(p, 0, i, how, &key)) continue;
+        ok = add_candidate(&seen, key, p->kin[0], i);
+    }
+    for (size_t i = 0; i < sides[1].programs.count && ok && seen.count; i++) {
+        uint64_t key;
+        if (!is_free(p, 1, i, depth) || !key_of(p, 1, i, how, &key)) continue;
+        size_t partner = take_candidate(&seen, key, p->kin[0]);
+        if (partner == RT_NO_PROCESS) continue;
+        sides[1].partner[i] = partner;
+        sides[0].partner[partner] = i;
     }
     rt_map_free(&seen);
-    rt_map_free(&count);
     return ok;
 }
 
@@ -191,8 +218,8 @@ static bool pair_similar(pairing *p, size_t depth) {
     return ok;
 }
 
-static uint64_t key_of_child(size_t parent, uint64_t name, uint64_t arguments) {
-    return hash_number(hash_number(hash_number(1, parent), name), arguments);
+static uint64_t with_child(uint64_t key, const kin *child) {
+    return hash_number(hash_number(key, child->name), child->arguments[LIKE_EXACTLY]);
 }
 
 /*
@@ -202,22 +229,31 @@ static uint64_t key_of_child(size_t parent, uint64_t name, uint64_t arguments) {
  */
 static bool pair_replaced(pairing *p, size_t depth, int side) {
     rt_side *own = &p->c->sides[side], *other = &p->c->sides[!side];
-    rt_map shells = {NULL, 0, 0}, children = {NULL, 0, 0};
-    bool ok = true;
-    for (size_t i = 0; i < other->programs.count && ok; i++) {
-        const rt_process *process = &other->programs.list[i];
-        const kin *k = &p->kin[!side][i];
-        uint64_t key;
-        if (is_free(p, !side, i, depth) && key_of(p, !side, i, LIKE_EXACTLY, &key)) {
-            ok = rt_map_add(&shells, key, i) != NULL;
-        } else if (is_free(p, !side, i, depth + 1) && process->parent != RT_NO_PROCESS) {
-            key = key_of_child(process->parent, k->name, k->arguments[LIKE_EXACTLY]);
-            ok = rt_map_add(&children, key, i) != NULL;
-        }
+    /* Most builds have no unmatched exec at this depth. */
+    size_t start = 0;
+    for (; start < own->programs.count; start++) {
+        const rt_process *process = &own->programs.list[start];
+        if (process->first != process->last && is_free(p, side, start, depth)) break;
     }
-    for (size_t i = 0; i < own->programs.count && ok && shells.count && children.count; i++) {
+    if (start == own->programs.count || !other->programs.count) return true;
+
+    /* Several identical shells can run different commands. Index each shell together
+     * with its child, keeping equal candidates in the order they started. */
+    rt_map children = {NULL, 0, 0};
+    kin *candidates = p->kin[!side];
+    bool ok = true;
+    for (size_t i = other->programs.count; i-- > 0 && ok;) {
+        size_t shell = other->programs.list[i].parent;
+        uint64_t key;
+        if (shell == RT_NO_PROCESS || !is_free(p, !side, i, depth + 1) ||
+            !is_free(p, !side, shell, depth) || !key_of(p, !side, shell, LIKE_EXACTLY, &key)) {
+            continue;
+        }
+        ok = add_candidate(&children, with_child(key, &candidates[i]), candidates, i);
+    }
+    for (size_t i = start; i < own->programs.count && ok && children.count; i++) {
         const rt_process *process = &own->programs.list[i];
-        if (!is_free(p, side, i, depth) || process->first == process->last) continue;
+        if (process->first == process->last || !is_free(p, side, i, depth)) continue;
         const kin last = p->kin[side][i];
         const rt_program *q = process->first;
         for (int way = 0; q != process->last && way < LONGEST_WAY; q = q->next, way++) {
@@ -225,21 +261,24 @@ static bool pair_replaced(pairing *p, size_t depth, int side) {
             p->kin[side][i].name = hash_program(q->event);
             p->kin[side][i].arguments[LIKE_EXACTLY] =
                 hash_arguments(p->c, side, q->event, LIKE_EXACTLY);
-            const bool has_key = key_of(p, side, i, LIKE_EXACTLY, &key);
-            const size_t *shell = has_key ? rt_map_find(&shells, key) : NULL;
-            if (!shell || other->partner[*shell] != RT_NO_PROCESS) continue;
-            key = key_of_child(*shell, last.name, last.arguments[LIKE_EXACTLY]);
-            const size_t *child = rt_map_find(&children, key);
-            if (!child || other->partner[*child] != RT_NO_PROCESS) continue;
-            own->partner[i] = *child;
-            other->partner[*child] = i;
-            other->partner[*shell] = i;
-            p->levels[!side][*child] |= 1;
+            if (!key_of(p, side, i, LIKE_EXACTLY, &key)) continue;
+            key = with_child(key, &last);
+            /* A shell can already be paired through another of its children. */
+            size_t child = take_candidate(&children, key, candidates);
+            while (child != RT_NO_PROCESS &&
+                   other->partner[other->programs.list[child].parent] != RT_NO_PROCESS) {
+                child = take_candidate(&children, key, candidates);
+            }
+            if (child == RT_NO_PROCESS) continue;
+            size_t shell = other->programs.list[child].parent;
+            own->partner[i] = child;
+            other->partner[child] = i;
+            other->partner[shell] = i;
+            p->levels[!side][child] |= 1;
             break;
         }
         p->kin[side][i] = last;
     }
-    rt_map_free(&shells);
     rt_map_free(&children);
     return ok;
 }
@@ -263,6 +302,9 @@ static bool find_pairs(pairing *p) {
                 p->kin[side][i].arguments[how] =
                     hash_arguments(p->c, side, process->last->event, (likeness)how);
             }
+            if (process->parent != RT_NO_PROCESS) {
+                p->kin[side][process->parent].children += with_child(0, &p->kin[side][i]);
+            }
         }
     }
     /* The commands themselves belong together, whatever they are. */
@@ -272,9 +314,12 @@ static bool find_pairs(pairing *p) {
     for (size_t depth = 0; depth <= deepest; depth++) {
         find_levels(p, 0);
         find_levels(p, 1);
-        if (!pair_equal(p, depth, LIKE_LITERALLY) || !pair_equal(p, depth, LIKE_EXACTLY) ||
-            !pair_equal(p, depth, LIKE_LOOSELY) || !pair_replaced(p, depth, 0) ||
-            !pair_replaced(p, depth, 1) || !pair_similar(p, depth)) {
+        /* Prefer matching children, whether the shell stayed or was replaced. Only then
+         * pair identical commands whose children differ. */
+        if (!pair_equal(p, depth, LIKE_CHILDREN) || !pair_replaced(p, depth, 0) ||
+            !pair_replaced(p, depth, 1) || !pair_equal(p, depth, LIKE_LITERALLY) ||
+            !pair_equal(p, depth, LIKE_EXACTLY) || !pair_equal(p, depth, LIKE_LOOSELY) ||
+            !pair_similar(p, depth)) {
             return false;
         }
     }
