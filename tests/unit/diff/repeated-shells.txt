@@ -1,0 +1,4 @@
+A  a.rec: make  -> exit code 0 after 10 ms
+B  b.rec: make  -> exit code 0 after 10 ms
+No differences
+exit code 0
