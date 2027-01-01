@@ -71,6 +71,8 @@ static void announce(rt_tracer *t, rt_process *process) {
         if (!e.u.process.same_env) e.u.process.env = program->env;
     }
     send_event(t, process, &e);
+    /* Keep a lost argument list with the program it belongs to, even after exec. */
+    if (program && !program->argv) send_gap(t, process, RT_GAP_DROPPED, RT_LOST_ARGUMENTS);
     if (!program || !program->env) {
         send_gap(t, process, program ? program->hidden : RT_GAP_DROPPED, RT_LOST_ENV);
     }
@@ -804,7 +806,9 @@ void rt_follow_exec(rt_tracer *t, rt_task *task, bool foreign) {
     if (atomic_load(&t->shared->unfiltered)) {
         rt_follow_gap(t, process, RT_GAP_TRACE, RT_LOST_FILES | RT_LOST_NET);
     }
-    if (lost_privileges(t, process->pid)) rt_follow_gap(t, process, RT_GAP_PROTECTED, RT_LOST_ALL);
+    if (lost_privileges(t, process->pid)) {
+        rt_follow_gap(t, process, RT_GAP_PROTECTED, RT_LOST_ACTIVITY);
+    }
     rt_task_forget_lookup(task);
     rt_task_forget_call(task);
 }
@@ -829,5 +833,5 @@ void rt_follow_exit(rt_tracer *t, rt_process *process, int64_t code, int signal)
 
 void rt_follow_abandon(rt_tracer *t, rt_process *process) {
     announce(t, process);
-    send_gap(t, process, RT_GAP_RUNNING, RT_LOST_ALL);
+    send_gap(t, process, RT_GAP_RUNNING, RT_LOST_ACTIVITY);
 }

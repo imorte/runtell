@@ -21,8 +21,9 @@
 /* The smallest page. A read must not fail because of what follows the string. */
 #define PAGE 4096
 
-/* 4096 times a power of 4. */
 #define TEXT_LIMIT (1u << 20)
+/* Linux allows up to 6 MiB for arguments and environment together. */
+#define ARGUMENT_LIMIT (6u << 20)
 
 ssize_t rt_remote_some(pid_t tid, uint64_t address, void *to, size_t size) {
     size_t in_page = PAGE - (size_t)(address % PAGE);
@@ -144,27 +145,37 @@ char *rt_remote_text(pid_t pid, const char *name, size_t *size) {
         act_as_myself();
     }
     if (fd < 0) return NULL;
+    const bool arguments = strcmp(name, "cmdline") == 0;
+    /* One extra byte distinguishes an exact fit from a cut. */
+    const size_t limit = arguments ? ARGUMENT_LIMIT + 1 : TEXT_LIMIT;
     char *text = NULL;
     size_t used = 0, capacity = 0;
+    bool complete = false;
     for (;;) {
         if (used == capacity) {
-            if (capacity == TEXT_LIMIT) break;
+            if (capacity == limit) break;
             capacity = capacity ? capacity * 4 : 4096;
+            if (capacity > limit) capacity = limit;
             char *bigger = realloc(text, capacity + 1);
             if (!bigger) break;
             text = bigger;
         }
         ssize_t n = read(fd, text + used, capacity - used);
-        if (n <= 0) break;
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            complete = n == 0;
+            break;
+        }
         used += (size_t)n;
     }
     close(fd);
-    if (used == 0) {
+    /* A partial argument can lose the context needed to mask a secret. */
+    if ((arguments && !complete) || (!arguments && !used)) {
         free(text);
         return NULL;
     }
     text[used] = '\0';
-    *size = text[used - 1] ? used + 1 : used;
+    *size = used && text[used - 1] ? used + 1 : used;
     return text;
 }
 

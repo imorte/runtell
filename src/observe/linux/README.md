@@ -63,7 +63,9 @@ program has ended, even if Runtell is killed.
 - Writing to a file that is already open is not reported again. Mounting and the flags that
   `chattr` sets are not reported.
 - A thread can be killed in the middle of a call. What the call has done is still reported.
-- `argv` is cut after 1 MiB.
+- Runtell reads up to 6 MiB of arguments from `/proc/<pid>/cmdline`. If it cannot read the
+  whole list, it leaves out `argv` and reports a `dropped` gap with `lost: ["arguments"]`
+  for that program.
 
 The network:
 
@@ -132,7 +134,7 @@ and returns. They keep running, with the tracer in the background.
 | `protected` | A program with special rights, see below, or one whose memory may not be read |
 | `inject` | No program can load our library, see above |
 | `running` | The process outlived the command |
-| `dropped` | Memory ran out; a path is longer than the system can tell (4096 bytes); a program with its own root or mounts used a file that is not the same one for us; a thread was killed and we cannot know what became of its last call; or a file was changed whose name is no longer known |
+| `dropped` | Memory ran out; the argument list could not be read in full; a path is longer than the system can tell (4096 bytes); a program with its own root or mounts used a file that is not the same one for us; a thread was killed and we cannot know what became of its last call; or a file was changed whose name is no longer known |
 
 ## Limits
 

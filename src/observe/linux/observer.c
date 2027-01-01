@@ -58,7 +58,7 @@ static void report_dropped(run *r, pid_t command) {
     rt_event e = {.type = RT_EVENT_GAP, .proc = (uint64_t)command};
     e.time_us = rt_shared_now(r->shared);
     e.u.gap.reason = RT_GAP_DROPPED;
-    e.u.gap.lost = RT_LOST_ALL;
+    e.u.gap.lost = RT_LOST_ACTIVITY;
     r->sink.event(r->sink.context, &e);
 }
 
@@ -81,7 +81,7 @@ static void report_untraced(run *r, rt_gap_reason reason) {
     memset(&e.u, 0, sizeof e.u);
     e.type = RT_EVENT_GAP;
     e.u.gap.reason = reason;
-    e.u.gap.lost = known ? RT_LOST_ALL & ~RT_LOST_ENV : RT_LOST_ALL;
+    e.u.gap.lost = known ? RT_LOST_ACTIVITY & ~RT_LOST_ENV : RT_LOST_ACTIVITY;
     e.u.gap.what = path;
     r->sink.event(r->sink.context, &e);
     rt_program_release(program);
@@ -252,6 +252,7 @@ static rt_status run_command(const rt_run_options *options, rt_sink sink, rt_run
 }
 
 const rt_observer *rt_observer_native(void) {
-    static const rt_observer observer = {"linux", RT_LOST_ALL, run_command};
+    static const rt_observer observer = {
+        "linux", RT_LOST_ACTIVITY | RT_LOST_ARGUMENTS, run_command};
     return &observer;
 }

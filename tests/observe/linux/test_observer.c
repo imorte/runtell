@@ -483,6 +483,31 @@ static void test_executes(void) {
                      "1 exit 3\n");
 }
 
+/* The old /proc limit cut through an argument and lost the ones after it. */
+static void test_long_arguments(void) {
+    static char argument[100000];
+    memset(argument, 'x', sizeof argument - 1);
+    const char *command[16] = {actor, "exit", scene};
+    const size_t count = sizeof command / sizeof *command - 1;
+    for (size_t i = 3; i < count - 1; i++) command[i] = argument;
+    command[count - 1] = "last";
+    int code = run(NULL, command);
+    if (code != 0) fail("observe returned %d", code);
+    read_record();
+    expect_code(3, 0);
+    const char *const *argv = NULL;
+    for (size_t i = 0; i < record.count; i++) {
+        const rt_event *e = &record.events[i];
+        if (e->type == RT_EVENT_GAP) fail("unexpected gap");
+        if (e->type == RT_EVENT_PROCESS) argv = e->u.process.argv;
+    }
+    if (!argv) fail("no arguments");
+    for (size_t i = 0; i < count; i++) {
+        if (!argv[i] || strcmp(argv[i], command[i]) != 0) fail("wrong argument %zu", i);
+    }
+    if (argv[count]) fail("extra argument");
+}
+
 static void test_signaled(void) {
     play("killed", "1 start actor by 0: actor killed @\n1 exit 0 SIGKILL\n");
     expect_code(0, SIGKILL);
@@ -1132,6 +1157,7 @@ static const test tests[] = {
     {"killed-parents", test_killed_parents},
     {"killed-family", test_killed_family},
     {"executes", test_executes},
+    {"long-arguments", test_long_arguments},
     {"signaled", test_signaled},
     {"ends-busy", test_ends_busy},
     {"ends-unseen", test_ends_unseen},

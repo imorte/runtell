@@ -169,8 +169,8 @@ rt_program *rt_program_new(const char *path, const char *text, size_t size) {
     if (!program) return NULL;
     program->users = 1;
     program->path = strdup(path);
-    if (!program->path ||
-        (text && size > 0 && !copy_strings(text, size, &program->text, &program->argv))) {
+    /* An empty list is known. Only a missing list should cause a gap. */
+    if (!program->path || (text && !copy_strings(text, size, &program->text, &program->argv))) {
         rt_program_release(program);
         return NULL;
     }

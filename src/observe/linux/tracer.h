@@ -17,7 +17,7 @@
 #include <stdatomic.h>
 #include <stdnoreturn.h>
 
-#define RT_LOST_ALL (RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN)
+#define RT_LOST_ACTIVITY (RT_LOST_FILES | RT_LOST_NET | RT_LOST_ENV | RT_LOST_CHILDREN)
 
 /* Memory that Runtell, the tracer and the command share until the command starts. */
 typedef struct rt_shared {
