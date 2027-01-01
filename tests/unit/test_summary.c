@@ -273,6 +273,25 @@ static void test_color(const char *fixtures) {
     rt_text_free(&record);
 }
 
+/* Even a harmless program can be missing its arguments. */
+static void test_lost_arguments(void) {
+    static const char record[] =
+        "{\"type\":\"header\",\"format\":2,\"tool\":\"t\",\"os\":\"linux\",\"arch\":\"arm64\","
+        "\"started\":\"s\",\"cwd\":\"/\",\"argv\":[\"true\"],"
+        "\"watched\":[\"files\",\"arguments\"]}\n"
+        "{\"type\":\"process\",\"proc\":1,\"parent\":0,\"t\":0,\"path\":\"/usr/bin/true\"}\n"
+        "{\"type\":\"gap\",\"proc\":1,\"t\":1,\"reason\":\"dropped\",\"lost\":[\"arguments\"]}\n"
+        "{\"type\":\"end\",\"events\":2,\"code\":0}\n";
+    rt_text got = {0};
+    summarize(record, sizeof record - 1, false, &got);
+    CHECK(strstr(rt_text_string(&got), "Incomplete recording: true") != NULL);
+    CHECK(strstr(rt_text_string(&got), "/usr/bin/true (its arguments)") != NULL);
+    rt_text_clear(&got);
+    summarize(record, sizeof record - 1, true, &got);
+    CHECK(strstr(rt_text_string(&got), "/usr/bin/true: its arguments\n") != NULL);
+    rt_text_free(&got);
+}
+
 int main(int argc, char **argv) {
     static const char *const fixtures[] = {"ok", "fail", "gaps", "newer"};
     static const char *const own[] = {"changes", "opened", "failures", "programs", "hostile",
@@ -287,6 +306,7 @@ int main(int argc, char **argv) {
     update = argc > 3 && strcmp(argv[3], "--update") == 0;
     for (size_t i = 0; i < sizeof fixtures / sizeof *fixtures; i++) test_file(argv[1], fixtures[i]);
     for (size_t i = 0; i < sizeof own / sizeof *own; i++) test_file(argv[2], own[i]);
+    test_lost_arguments();
     test_large();
     test_deep();
     test_many_programs();

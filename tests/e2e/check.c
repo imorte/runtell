@@ -350,7 +350,7 @@ static void put_event(size_t index) {
         break;
     case RT_EVENT_GAP:
         printf("has a gap: %s, lost", rt_gap_reason_name(e->u.gap.reason));
-        for (unsigned bit = 1; bit <= RT_LOST_CHILDREN; bit <<= 1) {
+        for (unsigned bit = 1; bit <= RT_LOST_ARGUMENTS; bit <<= 1) {
             if (e->u.gap.lost & bit) printf(" %s", rt_lost_name((rt_lost)bit));
         }
         if (e->u.gap.what) {

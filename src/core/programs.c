@@ -190,6 +190,8 @@ bool rt_gap_matters(const rt_programs *p, const rt_event *e) {
         "uname",  "uptime",   "vm_stat", "whoami", "yes",
     };
     const char *path = rt_gap_name(p, e);
+    /* Even a program that does nothing can have arguments worth comparing. */
+    if (e->u.gap.lost & RT_LOST_ARGUMENTS) return true;
     if (is_question(p, e)) return false;
     if (rt_classify(path) != RT_CLASS_SYSTEM) return true;
     const char *name = rt_base_name(path);

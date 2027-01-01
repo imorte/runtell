@@ -321,7 +321,7 @@ static bool describe(const rt_event *e, unsigned what, char *out, size_t size) {
     case RT_EVENT_GAP:
         shorten(e->u.gap.what ? e->u.gap.what : "-", path);
         n = (size_t)snprintf(out, size, "%d gap %s ", proc, rt_gap_reason_name(e->u.gap.reason));
-        for (unsigned bit = 1; bit <= RT_LOST_CHILDREN; bit <<= 1) {
+        for (unsigned bit = 1; bit <= RT_LOST_ARGUMENTS; bit <<= 1) {
             if (!(e->u.gap.lost & bit)) continue;
             n += (size_t)snprintf(out + n, size - n, "%s%s", out[n - 1] == ' ' ? "" : ",",
                                   rt_lost_name((rt_lost)bit));

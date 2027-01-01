@@ -501,7 +501,8 @@ static void put_lost(rt_text *out, unsigned lost) {
     } parts[] = {{RT_LOST_FILES, "its files"},
                  {RT_LOST_NET, "its connections"},
                  {RT_LOST_CHILDREN, "programs it started"},
-                 {RT_LOST_ENV, "its variables"}};
+                 {RT_LOST_ENV, "its variables"},
+                 {RT_LOST_ARGUMENTS, "its arguments"}};
     bool first = true;
     for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
         if (!(lost & parts[i].part)) continue;

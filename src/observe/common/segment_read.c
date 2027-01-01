@@ -163,7 +163,7 @@ static bool decode(const item *it, rt_event *ev, lists *l) {
         ev->u.gap.lost = take_u32(&d);
         ev->u.gap.what = take_string(&d, false);
         known = rt_gap_reason_name(ev->u.gap.reason) && ev->u.gap.lost != 0 &&
-                ev->u.gap.lost < 2u * RT_LOST_CHILDREN;
+                ev->u.gap.lost < 2u * RT_LOST_ARGUMENTS;
         break;
     }
     if (d.bad || !known) {

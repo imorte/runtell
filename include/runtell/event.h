@@ -88,7 +88,8 @@ typedef enum rt_lost {
     RT_LOST_FILES = 1 << 0,
     RT_LOST_NET = 1 << 1,
     RT_LOST_ENV = 1 << 2, /* the names a program was started with */
-    RT_LOST_CHILDREN = 1 << 3
+    RT_LOST_CHILDREN = 1 << 3,
+    RT_LOST_ARGUMENTS = 1 << 4 /* the arguments a program was started with */
 } rt_lost;
 
 /*

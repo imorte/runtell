@@ -134,7 +134,8 @@ add_scene_test(test_env)
 
 foreach(name files static descriptors existed every-call no-files addresses deep own-root
         own-view denied library interrupted no-descriptors raw raw-32 forks ignores-children
-        executes signaled ends-busy threads many untraced leaves-behind killed-observer starting
+        executes long-arguments signaled ends-busy threads many untraced leaves-behind
+        killed-observer starting
         signals blocked-signal group-signals ignored-signal alarm stopping low-memory terminal
         traces listener ring forbidden nested other-user unreadable privileges)
   add_test(NAME linux-${name} COMMAND test_observer ${tested_observe} ${actors} ${name})

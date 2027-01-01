@@ -52,8 +52,8 @@ rt_existed rt_remote_existed(pid_t tid, const char *name, const char *path, bool
                              bool below);
 
 /*
- * Reads all of /proc/<pid>/<name>, but not more than 1 MiB. `size` counts the NUL at the end,
- * which is always there. NULL if nothing can be read.
+ * Reads up to 1 MiB of /proc/<pid>/<name>. For cmdline, reads the whole list (up to 6 MiB)
+ * or returns NULL. An empty argument list has size zero. Otherwise `size` includes the final NUL.
  */
 char *rt_remote_text(pid_t pid, const char *name, size_t *size);
 

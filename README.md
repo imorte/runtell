@@ -181,6 +181,8 @@ tell which bytes the program read or wrote.
 
 Linux needs `ptrace` and seccomp. This includes containers. On older kernels or when
 tracing is disabled, the command still runs and Runtell reports “No system call tracing”.
+Runtell reads up to 6 MiB of arguments per Linux process. If it can't read the whole
+list, it omits the arguments for that process and reports **Incomplete recording**.
 
 Tests cover macOS 15, 26 and 27 on Apple Silicon, Debian, Ubuntu and Windows Server 2025.
 Only basic operations have been tested on Fedora, AlmaLinux, Arch Linux, Alpine and

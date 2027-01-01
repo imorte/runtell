@@ -267,7 +267,7 @@ void show(void) {
             break;
         case RT_EVENT_GAP:
             print("%zu gap %s", proc, rt_gap_reason_name(e->u.gap.reason));
-            for (unsigned bit = 1; bit <= RT_LOST_CHILDREN; bit <<= 1) {
+            for (unsigned bit = 1; bit <= RT_LOST_ARGUMENTS; bit <<= 1) {
                 if (e->u.gap.lost & bit) print(" %s", rt_lost_name((rt_lost)bit));
             }
             if (e->u.gap.what) print_path(e->u.gap.what);
