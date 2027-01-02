@@ -152,14 +152,6 @@ static bool make_alias(wchar_t *out, const wchar_t *directory) {
     for (const wchar_t *c = directory; *c; c++) hash = (hash ^ *c) * 1099511628211ull;
     swprintf(out, RT_LIBRARY_MAX, L"%hs%016llx", RT_LIBRARY_ALIAS, (unsigned long long)hash);
     const wchar_t *name = out + 4; /* without \\?\ */
-    /* TEMPORARY, for one run of CI: which spelling does the loader take from an import table? */
-    char how[4] = "A";
-    GetEnvironmentVariableA("RUNTELL_TRY", how, sizeof how);
-    if (how[0] == 'B') out[2] = L'.';
-    if (how[0] == 'C' || how[0] == 'H') {
-        wcscpy(out, how[0] == 'C' ? L"1:" : L"\\\\?\\1:");
-        name = L"1:";
-    }
     if (QueryDosDeviceW(name, target, MAX_PATH) || GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
         return true;
     }
