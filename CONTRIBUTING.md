@@ -53,6 +53,11 @@ harmless EICAR test file, because then its silence would mean nothing. The runne
 keep real-time and cloud protection off, so this doesn't show what a home computer
 does when the program runs.
 
+`tests/release/windows-home.ps1 <archive>` uses the archive in the homes of invented
+users with a space, umlauts and Cyrillic letters in their names. It prints a report
+without names and paths, so that somebody with Windows 10 or 11 can run it and send
+the text. [Runtell on ordinary Windows computers](docs/windows.md) has the whole list.
+
 To make Linux packages on Debian or Ubuntu, install `rpm` for `rpmbuild` and
 `musl-tools` for the static build. Run these commands on each target architecture.
 The checks need Docker.

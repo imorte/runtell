@@ -211,7 +211,8 @@ list, it omits the arguments for that process and reports **Incomplete recording
 
 Tests cover macOS 15, 26 and 27 on Apple Silicon, Debian, Ubuntu and Windows Server 2025.
 Only basic operations have been tested on Fedora, AlmaLinux, Arch Linux, Alpine and
-Windows Server 2022. Windows 10, Windows 11 and WSL are untested.
+Windows Server 2022. Windows 10, Windows 11 and WSL are untested. If you have Windows 10
+or 11, [a 20-minute check](docs/windows.md) tells us how Runtell does there.
 
 ### Slowdown
 
