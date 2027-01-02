@@ -52,7 +52,15 @@ mkdir -p "$HOME/.local" &&
 
 **Windows x64, PowerShell**
 
-The Windows build is unsigned. The command stops if the installation folder already exists.
+The Windows build is unsigned. Each build is scanned with Microsoft Defender before
+it's offered here. To check that your download is intact, compare it with `SHA256SUMS`.
+
+```powershell
+$sum = (Select-String -Path .\SHA256SUMS -Pattern 'windows-x64\.zip$').Line.Split(' ')[0]
+if ((Get-FileHash .\runtell-*-windows-x64.zip).Hash -ne $sum) { throw 'The checksum does not match' }
+```
+
+The install command stops if the installation folder already exists.
 
 ```powershell
 & {

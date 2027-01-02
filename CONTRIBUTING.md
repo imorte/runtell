@@ -45,6 +45,14 @@ systems" does it on machines that have not built it: in containers of several Li
 on macOS, and on Windows with and without Visual Studio. To try a Linux archive
 yourself: `sh tests/release/linux.sh <archive>`. It needs Docker.
 
+Runtell loads a library into other programs, as malware does. So CI also scans the
+Windows archive and the files in it with Microsoft Defender, and "Clean systems" scans
+again what a draft release offers. `tests/release/defender.ps1 <archive>` updates
+Defender first. It fails if Defender names a threat, or if Defender can't find the
+harmless EICAR test file, because then its silence would mean nothing. The runners
+keep real-time and cloud protection off, so this doesn't show what a home computer
+does when the program runs.
+
 To make Linux packages on Debian or Ubuntu, install `rpm` for `rpmbuild` and
 `musl-tools` for the static build. Run these commands on each target architecture.
 The checks need Docker.
