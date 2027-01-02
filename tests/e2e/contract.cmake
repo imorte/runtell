@@ -40,6 +40,10 @@ expect(0 "^$" "." -- ${COMMAND})
 expect(0 "^$" "." --all -- ${COMMAND})
 expect(5 "^$" "." -- ${COMMAND} written.txt 5)
 expect(0 "^$" "written.txt" --all -- ${COMMAND} written.txt 0)
+# The file can be opened but every write fails with ENOSPC.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "/dev/full")
+  expect(23 "^$" "cannot write the record" -o /dev/full -- ${COMMAND} written.txt 23)
+endif()
 file(REMOVE ${ROOT}/work/written.txt)
 
 # Options after the command belong to the command.
