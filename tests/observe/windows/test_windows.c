@@ -1304,28 +1304,99 @@ static const wchar_t *copy_library(const wchar_t *name) {
     return copy;
 }
 
+static bool has_short_name(const wchar_t *directory) {
+    wchar_t brief[MAX_PATH] = L"";
+    GetShortPathNameW(directory, brief, MAX_PATH);
+    bool ascii = brief[0] != L'\0';
+    for (int i = 0; brief[i]; i++) ascii = ascii && brief[i] < 128;
+    return ascii;
+}
+
+/* Leaves the directory as a disk without short names would have made it. */
+static void drop_short_name(const wchar_t *directory) {
+    TOKEN_PRIVILEGES restore = {1, {{{0, 0}, SE_PRIVILEGE_ENABLED}}};
+    HANDLE token = NULL;
+    if (LookupPrivilegeValueW(NULL, L"SeRestorePrivilege", &restore.Privileges[0].Luid) &&
+        OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
+        AdjustTokenPrivileges(token, FALSE, &restore, 0, NULL, NULL);
+        CloseHandle(token);
+    }
+    HANDLE file = CreateFileW(directory, GENERIC_WRITE | DELETE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    SetFileShortNameW(file, L"");
+    CloseHandle(file);
+}
+
+/* The name that Runtell gave to a directory without a short name, or NULL. */
+static const wchar_t *alias_of(const wchar_t *directory) {
+    static wchar_t names[1 << 18];
+    wchar_t target[MAX_PATH * 2];
+    if (!QueryDosDeviceW(NULL, names, COUNT(names))) return NULL;
+    for (const wchar_t *name = names; *name; name += wcslen(name) + 1) {
+        if (wcsncmp(name, L"runtell-", 8) == 0 && QueryDosDeviceW(name, target, COUNT(target)) &&
+            wcscmp(target, join(L"\\??", directory)) == 0) {
+            return name;
+        }
+    }
+    return NULL;
+}
+
+/*
+ * The path of the library is not ASCII. Its short name is, and where the disk gives none,
+ * Runtell makes a name. The 32-bit program gets that from its parent and passes it on.
+ */
+static void test_other_letters(void) {
+    int before = failures;
+    outcome o;
+    library_dir = copy_library(L"\u0431\u0438\u0431\u043b\u0438\u043e\u0442\u0435\u043a\u0438");
+    for (int round = 0; round < 2; round++) {
+        if (round == 1) drop_short_name(library_dir);
+        if (round == 1 && has_short_name(library_dir)) {
+            printf("cannot be tested here: a folder without a short name\n");
+            return;
+        }
+        printf("short name: %s\n", has_short_name(library_dir) ? "yes" : "no");
+        o = RUN(probe64, L"spawn", probe32, L"spawn", probe64, L"create", L"x.txt");
+        CHECK(o.tool_code == 0 && o.record.code == 0 && o.left == 0);
+        check_tree(&o, "probe64.exe spawn probe32.exe spawn probe64.exe create x.txt = 0\n"
+                       "  probe32.exe spawn probe64.exe create x.txt = 0\n"
+                       "    probe64.exe create x.txt = 0\n");
+        check_files(&o, "write ok x.txt\n");
+        if (failures != before) dump(&o, 100);
+        release(&o);
+        before = failures;
+    }
+
+    /* If that name leads elsewhere, none is left. Runtell says what to do and starts nothing. */
+    const wchar_t *alias = alias_of(library_dir);
+    CHECK(alias != NULL);
+    if (!alias) return;
+    CHECK(DefineDosDeviceW(DDD_NO_BROADCAST_SYSTEM, alias, L"C:\\Windows"));
+    o = RUN(probe64, L"create", L"y.txt");
+    CHECK(o.tool_code == 125 && o.left == 0);
+    CHECK(strstr(o.output, "its path has letters outside ASCII and the disk gives it no short "
+                           "name; move Runtell to a folder with plain Latin letters"));
+    CHECK(GetFileAttributesW(in_home(L"y.txt")) == INVALID_FILE_ATTRIBUTES);
+    if (failures != before) dump(&o, 100);
+    release(&o);
+    /* Once for ours and once for Runtell's, so that the computer is as it was. */
+    for (int i = 0; i < 2; i++) {
+        DefineDosDeviceW(DDD_REMOVE_DEFINITION | DDD_NO_BROADCAST_SYSTEM, alias, NULL);
+    }
+}
+
 /*
  * A library that cannot be loaded would keep the program from starting. So whatever is
  * wrong with it, the program must run and the record must say what is missing.
  */
 static void test_library(void) {
     const wchar_t *original = library_dir;
-    int before = failures;
+    int before;
+    outcome o;
 
-    /* A path that is not ASCII works if the disk has short names for it. */
-    library_dir = copy_library(L"\u0431\u0438\u0431\u043b\u0438\u043e\u0442\u0435\u043a\u0438");
-    wchar_t brief[MAX_PATH] = L"";
-    GetShortPathNameW(library_dir, brief, MAX_PATH);
-    bool ascii = brief[0] != L'\0';
-    for (int i = 0; brief[i]; i++) ascii = ascii && brief[i] < 128;
-    outcome o = RUN(probe64, L"create", L"x.txt");
-    CHECK(o.tool_code == 0 && o.record.code == 0 && o.left == 0);
-    printf("short path: %s\n", ascii ? "yes" : "no");
-    check_tree(&o, ascii ? "probe64.exe create x.txt = 0\n"
-                         : "probe64.exe create x.txt = 0\ngap inject 11\n");
-    check_files(&o, ascii ? "write ok x.txt\n" : "");
-    if (failures != before) dump(&o, 100);
-    release(&o);
+    test_other_letters();
 
     /* The child may not read our library. */
     before = failures;
