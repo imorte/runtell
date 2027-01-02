@@ -1387,6 +1387,39 @@ static void test_other_letters(void) {
     }
 }
 
+/* TEMPORARY, for one run of CI: which spelling does the loader take from an import table? */
+static void try_spellings(void) {
+    static const wchar_t *const tries[] = {L"A", L"B", L"C", L"H"};
+    static wchar_t names[1 << 18];
+    wchar_t target[MAX_PATH * 2];
+    const wchar_t *original = library_dir;
+    library_dir = copy_library(L"\u0431\u0438\u0431\u043b\u0438\u043e\u0442\u0435\u043a\u0438");
+    printf("short name: %s\n", has_short_name(library_dir) ? "yes" : "no");
+    for (size_t i = 0; i < COUNT(tries); i++) {
+        SetEnvironmentVariableW(L"RUNTELL_TRY", tries[i]);
+        outcome o = RUN(probe64, L"spawn", probe32, L"spawn", probe64, L"create", L"x.txt");
+        char *seen = tree(&o);
+        printf("try %ls: observe %lu, command %lld, left %d\n%s%s\n", tries[i], o.tool_code,
+               (long long)o.record.code, o.left, seen, o.output);
+        free(seen);
+        release(&o);
+    }
+    SetEnvironmentVariableW(L"RUNTELL_TRY", NULL);
+    DWORD n = QueryDosDeviceW(NULL, names, COUNT(names));
+    printf("all names: %lu units, error %lu\n", n, GetLastError());
+    for (const wchar_t *name = names; n && *name; name += wcslen(name) + 1) {
+        if (wcsncmp(name, L"runtell-", 8) != 0 && wcscmp(name, L"1:") != 0) continue;
+        target[0] = L'\0';
+        DWORD m = QueryDosDeviceW(name, target, COUNT(target));
+        char narrow[RT_UTF8_SIZE(MAX_PATH * 2)];
+        rt_utf8(narrow, target, wcslen(target));
+        printf("name %ls: %lu units, %s\n", name, m, narrow);
+        DefineDosDeviceW(DDD_REMOVE_DEFINITION | DDD_NO_BROADCAST_SYSTEM, name, NULL);
+    }
+    library_dir = original;
+    failures++; /* so that CI shows all this */
+}
+
 /*
  * A library that cannot be loaded would keep the program from starting. So whatever is
  * wrong with it, the program must run and the record must say what is missing.
@@ -1396,6 +1429,8 @@ static void test_library(void) {
     int before;
     outcome o;
 
+    try_spellings();
+    if (failures) return;
     test_other_letters();
 
     /* The child may not read our library. */
