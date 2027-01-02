@@ -6,11 +6,9 @@ Compare a working run with a failing one, even across machines.
 
 ## Install
 
-Sign in to GitHub and open the latest successful
-[build of `main`](https://github.com/imorte/runtell/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush).
-Under **Artifacts**, download **release-files** and unzip it into an empty folder.
-These test builds expire after seven days. If the download has expired, check
-[Releases](https://github.com/imorte/runtell/releases) or [build from source](docs/build.md).
+From the [latest release](https://github.com/imorte/runtell/releases/latest), download
+the file for your system and `SHA256SUMS` into an empty folder. You can also
+[build from source](docs/build.md).
 
 Open a terminal in the folder with the downloads. Choose one installation method.
 The archives install Runtell for your user and set `PATH` for this terminal.
@@ -213,6 +211,7 @@ Tests cover macOS 15, 26 and 27 on Apple Silicon, Debian, Ubuntu and Windows Ser
 Only basic operations have been tested on Fedora, AlmaLinux, Arch Linux, Alpine and
 Windows Server 2022. Windows 10, Windows 11 and WSL are untested. If you have Windows 10
 or 11, [a 20-minute check](docs/windows.md) tells us how Runtell does there.
+The HTML report is tested in Chrome. Other browsers, phones and screen readers are untested.
 
 ### Slowdown
 
