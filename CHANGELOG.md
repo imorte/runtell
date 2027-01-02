@@ -13,3 +13,4 @@
   its events leading up to a failure.
 - Use the same commands on Apple Silicon Macs, Linux x64 and arm64, and Windows x64.
   See [platform limits](README.md#limits) and the [1.x compatibility promise](README.md#compatibility-in-1x).
+- Install and upgrade on Linux x64 and arm64 with a local `.deb` or `.rpm` package.

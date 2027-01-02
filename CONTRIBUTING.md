@@ -35,15 +35,36 @@ Every pull request is tested on Linux, macOS and Windows.
 
 ## Release files
 
-CI makes four archives: Linux x64 and arm64, macOS arm64, Windows x64. It unpacks
-them and runs the tests with what was in them. If everything passes, the run has them with their
-checksums as `release-files`.
+CI tests the contents of the Linux x64 and arm64, macOS arm64 and Windows x64 archives.
+It also builds a DEB and an RPM from each static Linux build. The `release-files`
+artifact contains all eight downloads and their checksums.
 
 `tests/release/` installs an archive like a new user, uses it, removes it as the README says and
 checks that nothing is left. Every run does that where the archive was made. After a merge, "Clean
 systems" does it on machines that have not built it: in containers of several Linux distributions,
 on macOS, and on Windows with and without Visual Studio. To try a Linux archive
 yourself: `sh tests/release/linux.sh <archive>`. It needs Docker.
+
+To make Linux packages on Debian or Ubuntu, install `rpm` for `rpmbuild` and
+`musl-tools` for the static build. Run these commands on each target architecture.
+The checks need Docker.
+
+```sh
+cmake -B build-static -DRUNTELL_STATIC=ON -DCMAKE_C_COMPILER=musl-gcc
+cmake --build build-static
+cmake --install build-static --strip --prefix installed
+case $(uname -m) in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; esac
+python3 .github/pack.py installed "linux-$arch" packages
+cpack --config build-static/CPackConfig.cmake -B packages
+cpack --config build-static/CPackConfig.cmake -B previous -D CPACK_PACKAGE_VERSION=0.0.0
+sh tests/release/lint-packages.sh packages
+sh tests/release/packages.sh packages/*.tar.gz previous
+```
+
+The test upgrades a copy numbered `0.0.0`, compares the installed program and
+observer with the archive, records a command and checks removal. Omit `previous`
+to try a fresh install. Both linters allow the static executable. `rpmlint` also
+allows an unsigned RPM because the release workflow attests each file on GitHub.
 
 For a release, the tag, CMake version and first entry in the [changelog](CHANGELOG.md)
 must agree. See [how to release](docs/releasing.md) for the checks, the draft and

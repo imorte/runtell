@@ -190,6 +190,7 @@ if(RUNTELL_STATIC)
   if(RUNTELL_MUSL_LICENSE)
     install(FILES ${RUNTELL_MUSL_LICENSE} DESTINATION share/doc/runtell RENAME LICENSE.musl)
   endif()
+  include(cmake/linux-packages.cmake)
 endif()
 
 include(CTest)

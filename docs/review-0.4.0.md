@@ -25,10 +25,10 @@ including processes that appear in only one run.
 
 To repeat the archive check, run the **Write the checksums** block from
 [ci.yml](../.github/workflows/ci.yml) with `bash -eo pipefail` in a temporary directory.
-Use empty files named `runtell-1.0.0-` followed by each of `linux-x64.tar.gz`,
-`linux-arm64.tar.gz`, `macos-arm64.tar.gz` and `windows-x64.zip`. Only the full set should pass.
-Try removing the zip, adding a fifth file called `runtell-other`, and replacing the zip
-with that file or with a second Linux x64 archive. Each should fail.
+Create empty files with the [eight release filenames](releasing.md#3-check-the-draft).
+Only the full set should pass. Try removing the zip or either DEB, adding an extra
+file called `runtell-other`, and replacing the zip with that file or with a second
+Linux x64 archive. Each should fail.
 
 The macOS arm64 archive was packed twice from the same installation. It was byte-identical.
 The five files had the expected modes. The unpacked program recorded a successful file read

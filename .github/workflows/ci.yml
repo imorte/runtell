@@ -30,7 +30,7 @@ jobs:
           - { name: Linux x64, os: ubuntu-latest, flags: -DRUNTELL_BROWSER=/usr/bin/google-chrome }
           - { name: Linux arm64, os: ubuntu-24.04-arm }
           - { name: Linux x64 sanitizers, os: ubuntu-latest, flags: -DRUNTELL_SANITIZE=ON -DCMAKE_C_COMPILER=clang }
-          # These make the archives of a release, and test what is in them.
+          # These make the files of a release, and test what is in them.
           - name: Linux x64 static
             os: ubuntu-latest
             archive: linux-x64
@@ -111,7 +111,17 @@ jobs:
             macOS) sh tests/release/unix.sh archive/runtell-* ;;
             Windows) powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/windows.ps1 archive/runtell-* ;;
           esac
-      - name: Keep the archive
+      - name: Make and test the Linux packages
+        if: endsWith(matrix.name, 'static')
+        run: |
+          sudo apt-get install --yes rpm
+          cpack --config build-release/CPackConfig.cmake -B packages
+          cp packages/*.deb packages/*.rpm archive/
+          # Only the version differs. This pair stays out of the release.
+          cpack --config build-release/CPackConfig.cmake -B previous -D CPACK_PACKAGE_VERSION=0.0.0
+          sh tests/release/packages.sh archive/*.tar.gz previous
+          sh tests/release/lint-packages.sh archive
+      - name: Keep the tested files
         if: matrix.archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -160,20 +170,22 @@ jobs:
       - name: Write the checksums
         shell: bash
         run: |
-          # The draft uploads every runtell-* file. Each must have exactly one checksum.
-          set -- runtell-*
-          if [ "$#" -ne 4 ]; then
-            echo "Expected four release archives, found $#"
+          # Each file in the draft must have exactly one checksum.
+          set -- runtell-* runtell_*.deb
+          if [ "$#" -ne 8 ]; then
+            echo "Expected eight release files, found $#"
             exit 1
           fi
           sha256sum runtell-*-linux-x64.tar.gz runtell-*-linux-arm64.tar.gz runtell-*-macos-arm64.tar.gz \
-            runtell-*-windows-x64.zip > SHA256SUMS
+            runtell-*-windows-x64.zip runtell_*_amd64.deb runtell_*_arm64.deb \
+            runtell-*.x86_64.rpm runtell-*.aarch64.rpm > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
           path: |
             runtell-*
+            runtell_*.deb
             SHA256SUMS
           retention-days: 7
 

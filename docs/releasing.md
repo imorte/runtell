@@ -54,18 +54,22 @@ git tag -a "$tag" "$commit" -m "Runtell ${tag#v}" &&
 ## 3. Check the draft
 
 Open **Actions → Release** for the tag. The workflow checks the three versions,
-runs CI and attests the four archives. It creates the draft, downloads the assets
+runs CI and attests the archives and Linux packages. It creates the draft, downloads the assets
 again, verifies their checksums and runs **Clean systems** on those downloads.
 A draft can appear while tests are still running. Wait for every job to pass.
 
 In **Releases**, open the draft for the tag. Check the target commit, title and
 generated notes. Use the changelog entry to explain the changes to users. Expect
-`SHA256SUMS` and exactly these four archives, with the chosen version in each name.
+`SHA256SUMS` and exactly these eight files, with the chosen version in each name.
 
 - `runtell-1.0.0-linux-x64.tar.gz`
 - `runtell-1.0.0-linux-arm64.tar.gz`
 - `runtell-1.0.0-macos-arm64.tar.gz`
 - `runtell-1.0.0-windows-x64.zip`
+- `runtell_1.0.0-1_amd64.deb`
+- `runtell_1.0.0-1_arm64.deb`
+- `runtell-1.0.0-1.x86_64.rpm`
+- `runtell-1.0.0-1.aarch64.rpm`
 
 Download the draft into a fresh directory. On Linux, run the following check.
 On macOS, use `shasum -a 256 -c SHA256SUMS` in place of `sha256sum --check --strict SHA256SUMS`.
@@ -77,21 +81,21 @@ On macOS, use `shasum -a 256 -c SHA256SUMS` in place of `sha256sum --check --str
     gh release download "$tag" --repo imorte/runtell --dir "$files"
     cd "$files"
     sha256sum --check --strict SHA256SUMS
-    for archive in runtell-*; do
-        gh attestation verify "$archive" --repo imorte/runtell \
+    for file in runtell-* runtell_*.deb; do
+        gh attestation verify "$file" --repo imorte/runtell \
             --signer-workflow imorte/runtell/.github/workflows/release.yml \
             --source-ref "refs/tags/$tag" --source-digest "$commit"
     done
 )
 ```
 
-Check that all four archives pass both checks. The attestation must match the
+Check that all eight files pass both checks. The attestation must match the
 release workflow, tag and tested commit. Stop on any discrepancy.
 
 ## 4. Publish and update packages
 
 1. The owner opens the checked draft and selects **Publish release**. Verify that
-   the public page offers the same five files. Try the [install and first run](../README.md#install)
+   the public page offers the same nine files. Try the [install and first run](../README.md#install)
    from the public download. Check that `runtell --version` prints the expected version.
 2. For each maintained package, update its version, public archive URL and checksum
    from the published release. Test a clean install, an upgrade and removal. Get
