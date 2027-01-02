@@ -1335,7 +1335,8 @@ static const wchar_t *alias_of(const wchar_t *directory) {
     wchar_t target[MAX_PATH * 2];
     if (!QueryDosDeviceW(NULL, names, COUNT(names))) return NULL;
     for (const wchar_t *name = names; *name; name += wcslen(name) + 1) {
-        if (wcsncmp(name, L"runtell-", 8) == 0 && QueryDosDeviceW(name, target, COUNT(target)) &&
+        /* Windows keeps such names in upper case. */
+        if (_wcsnicmp(name, L"runtell-", 8) == 0 && QueryDosDeviceW(name, target, COUNT(target)) &&
             wcscmp(target, join(L"\\??", directory)) == 0) {
             return name;
         }
