@@ -70,6 +70,34 @@ For a release, the tag, CMake version and first entry in the [changelog](CHANGEL
 must agree. See [how to release](docs/releasing.md) for the checks, the draft and
 what to do if a release goes wrong.
 
+## Arch Linux package
+
+The [PKGBUILD](packaging/arch/PKGBUILD) builds the x86_64 package from a pinned
+source archive. On Arch Linux, install `base-devel` and `namcap`, then build as
+an ordinary user. `makepkg` checks the archive's SHA-256, builds the program and
+runs the local test suite. The tests that exercise optional development tools
+run separately in CI.
+
+```sh
+arch_build=$(mktemp -d)
+cp packaging/arch/PKGBUILD "$arch_build/"
+cd "$arch_build"
+namcap PKGBUILD
+makepkg -si
+namcap runtell-[0-9]*-x86_64.pkg.tar.zst
+runtell --version
+sudo pacman -R runtell
+```
+
+If `makepkg` also installed `runtell-debug`, remove it with
+`sudo pacman -R runtell-debug`.
+
+For the first tagged release, point the recipe at its source archive, update
+`pkgver`, reset `pkgrel` to 1 and use the directory name in that archive in
+`build()`. Run `updpkgsums` from `pacman-contrib` and repeat the checks above.
+Generate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO` for the AUR
+submission after the owner approves it.
+
 ## Where things are
 
 | Directory | What is there |
@@ -87,6 +115,7 @@ what to do if a release goes wrong.
 | `tests/probes/`, `tests/e2e/` | Programs with known behaviour, and tests of the whole |
 | `tests/release/` | Trying the archives of a release |
 | `tests/tools/observe.c` | Runs an observer on its own and saves the raw events |
+| `packaging/arch/` | The recipe of the Arch Linux package |
 
 Observers only report events. The summary and the comparison only read records. Neither side knows about the other, so they can be worked on separately.
 Changes in `include/runtell/` affect everyone: make them in a pull request of their own.
