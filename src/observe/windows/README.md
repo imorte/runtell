@@ -106,7 +106,7 @@ were, with any secrets in them; only the user can read them.
 
 | Reason | When |
 | --- | --- |
-| `protected` | The program lets in only libraries signed by Microsoft, as parts of browsers do; it may not read our library; it refuses libraries from other computers or with a low integrity level, and ours is one; or Windows does not let us into it |
+| `protected` | The program lets in only libraries signed by Microsoft, as parts of browsers do; it may not read our library, or cannot find it, see [below](#where-the-library-is); it refuses libraries from other computers or with a low integrity level, and ours is one; or Windows does not let us into it |
 | `protected`, only children lost | The program asked somebody else to start something, see below |
 | `protected`, only variables lost | The variables of a new process could not be read, or it is a program of a Cygwin version that we do not know |
 | `arch` | There is no library for this processor |
@@ -149,12 +149,29 @@ These are not seen, and **no gap says so**:
 - A 32-bit Runtell cannot look into 64-bit programs. If the parent of one ends just when it
   creates it, the new process stays suspended.
 
-These lead to a gap that could be avoided:
+This leads to a gap that could be avoided:
 
-- The path of our library must be ASCII. If it is not, its short name is used, but some
-  disks have none. Then nothing is seen.
 - The other architecture (32-bit programs for a 64-bit Runtell) needs a build with Visual
   Studio.
+
+## Where the library is
+
+Windows takes the path of our library from a table in the program that has room only for
+ASCII. Runtell can be in a folder with other letters, such as `C:\Users\Jörg\runtell`:
+
+- Then the short name of the folder is used, like `C:\Users\JRG~1\runtell`.
+- Many disks give folders no short names. There Runtell makes a name for the folder of the
+  library: `runtell-` and 16 digits that follow from its path. It is a link among the names
+  of devices, as `subst` makes one for a drive letter, and the path of the library becomes
+  `\\?\runtell-…\runtell64.dll`. Nothing is written to a disk. Runtell does not remove the link,
+  because a program that is about to start may need it; it is gone when the user logs off.
+  Only programs of the same logon session know it. A program that the command starts for
+  another user gets a `protected` gap instead of the library.
+- If the link cannot be made, or Windows does not load the library through it, Runtell does
+  not start the command. It says that its folder has letters outside ASCII and no short name,
+  and that Runtell has to move to a folder with plain Latin letters.
+
+A folder in ASCII or with a short name never gets a link.
 
 ## What is different for the command
 
