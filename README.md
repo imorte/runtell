@@ -208,6 +208,9 @@ Windows. On Linux, opening each file cost about 0.05 ms. A command that does lit
 except open thousands of files can take five to eight times as long.
 See [the measurement script](tests/e2e/measure.py).
 
+See [time, memory and temporary space](docs/large-records.md) for measurements
+from a CPython build and runs with up to 10 million events.
+
 ## Keep Runtell on your PATH
 
 On macOS or Linux, add this line to `~/.zshrc` or `~/.bashrc` if needed.

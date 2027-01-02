@@ -246,6 +246,47 @@ static void test_lists(void) {
     free(huge);
 }
 
+/* Interleave segments at every byte of the timestamp, with two events at each time. */
+enum { SEGMENTS = 65 }; /* enough events to grow the array while reading */
+
+static uint64_t stamp(size_t n) {
+    if (!n) return 0;
+    return n == 8 ? UINT64_MAX : UINT64_C(1) << (8 * (n - 1));
+}
+
+static void check_order(void *context, const rt_event *e) {
+    size_t *count = context;
+    size_t group = *count / (2 * SEGMENTS);
+    CHECK(e->type == RT_EVENT_FILE);
+    CHECK(group <= 8 && e->time_us == stamp(group));
+    CHECK(e->proc == 1 + *count % 2);
+    (*count)++;
+}
+
+static void test_many_segments(void) {
+    char name[32];
+    void *s = new_segment();
+    for (int i = 8; i >= 0; i--) {
+        rt_event e = file_event(stamp((size_t)i), "/file");
+        for (e.proc = 1; e.proc <= 2; e.proc++) CHECK(rt_segment_append(s, &e));
+    }
+    uint32_t used;
+    memcpy(&used, s, sizeof used);
+    for (int i = 0; i < SEGMENTS; i++) {
+        snprintf(name, sizeof name, "many-%d.ev", i);
+        save(name, s, used);
+    }
+    size_t count = 0;
+    rt_sink sink = {check_order, &count};
+    CHECK(rt_segments_replay(dir, 0, 7, sink, NULL) == RT_OK);
+    CHECK(count == 9 * 2 * SEGMENTS);
+    for (int i = 0; i < SEGMENTS; i++) {
+        snprintf(name, sizeof name, "many-%d.ev", i);
+        discard(name);
+    }
+    free(s);
+}
+
 static void test_full(void) {
     void *s = new_segment();
     rt_event e = file_event(1000, "/some/file");
@@ -430,6 +471,7 @@ int main(int argc, char **argv) {
     discard("1.ev"); /* a run that waited for ever has left it */
     test_all_types();
     test_lists();
+    test_many_segments();
     test_full();
     test_reserved();
     test_damage();

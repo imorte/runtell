@@ -23,7 +23,7 @@
 
 typedef struct item {
     uint64_t time_us;
-    size_t order; /* keeps events with the same time in the order they were read */
+    struct item *next; /* linked after the last realloc */
     const char *payload;
     size_t size;
 } item;
@@ -33,7 +33,7 @@ typedef struct replay {
     size_t count;
     size_t capacity;
     char **buffers;
-    size_t buffer_count;
+    size_t buffer_count, buffer_capacity;
     bool lost;
 } replay;
 
@@ -182,14 +182,14 @@ static bool add_item(replay *r, const char *payload, size_t size) {
     }
     if (r->count == r->capacity) {
         size_t bigger = r->capacity ? r->capacity * 2 : 1024;
+        if (bigger > SIZE_MAX / sizeof *r->items) return false;
         item *items = realloc(r->items, bigger * sizeof *items);
         if (!items) return false;
         r->items = items;
         r->capacity = bigger;
     }
-    item *it = &r->items[r->count];
+    item *it = &r->items[r->count++];
     memcpy(&it->time_us, payload + sizeof(uint32_t) + sizeof(uint64_t), sizeof it->time_us);
-    it->order = r->count++;
     it->payload = payload;
     it->size = size;
     return true;
@@ -226,9 +226,15 @@ static bool read_segment(replay *r, FILE *f) {
         r->lost = true;
         return true;
     }
-    char **buffers = realloc(r->buffers, (r->buffer_count + 1) * sizeof *buffers);
-    if (buffers) r->buffers = buffers;
-    char *data = buffers ? malloc(used) : NULL;
+    if (r->buffer_count == r->buffer_capacity) {
+        size_t bigger = r->buffer_capacity ? r->buffer_capacity * 2 : 16;
+        if (bigger > SIZE_MAX / sizeof *r->buffers) return false;
+        char **buffers = realloc(r->buffers, bigger * sizeof *buffers);
+        if (!buffers) return false;
+        r->buffers = buffers;
+        r->buffer_capacity = bigger;
+    }
+    char *data = malloc(used);
     if (!data) return false;
     r->buffers[r->buffer_count++] = data;
     rewind(f);
@@ -339,10 +345,45 @@ static bool read_directory(replay *r, const char *dir) {
     return ok;
 }
 
-static int by_time(const void *a, const void *b) {
-    const item *x = a, *y = b;
-    if (x->time_us != y->time_us) return x->time_us < y->time_us ? -1 : 1;
-    return x->order < y->order ? -1 : x->order > y->order;
+/*
+ * Put a nonempty list in time order before 'after'. Segments often arrive out of order
+ * but most of the events inside one are already sorted. Split on the highest byte that
+ * differs, at most eight times. Appending to each bucket keeps ties in read order and
+ * needs no second array of events, even when memory ran out while reading.
+ */
+static item *by_time(item *first, item *after) {
+    uint64_t different = 0;
+    bool ordered = true;
+    item *last = first;
+    while (last->next) {
+        if (last->time_us > last->next->time_us) ordered = false;
+        different |= last->time_us ^ last->next->time_us;
+        last = last->next;
+    }
+    if (ordered) {
+        last->next = after;
+        return first;
+    }
+
+    unsigned shift = 0;
+    while (different > 255) {
+        different >>= 8;
+        shift += 8;
+    }
+    item *heads[256] = {0}, *tails[256];
+    while (first) {
+        unsigned bucket = (unsigned)(first->time_us >> shift) & 255;
+        if (heads[bucket]) tails[bucket]->next = first;
+        else heads[bucket] = first;
+        tails[bucket] = first;
+        first = first->next;
+    }
+    for (int i = 255; i >= 0; i--) {
+        if (!heads[i]) continue;
+        tails[i]->next = NULL;
+        after = by_time(heads[i], after);
+    }
+    return after;
 }
 
 rt_status rt_segments_replay(const char *session_dir, uint64_t start_us, uint64_t root_proc,
@@ -352,11 +393,16 @@ rt_status rt_segments_replay(const char *session_dir, uint64_t start_us, uint64_
     memset(&r, 0, sizeof r);
     bool ok = read_directory(&r, session_dir);
     if (!ok) r.lost = true;
-    if (r.count) qsort(r.items, r.count, sizeof *r.items, by_time);
-    for (size_t i = 0; i < r.count; i++) {
+    item *first = NULL;
+    for (size_t i = r.count; i-- > 0;) {
+        r.items[i].next = first;
+        first = &r.items[i];
+    }
+    if (first) first = by_time(first, NULL);
+    for (item *it = first; it; it = it->next) {
         rt_event ev;
         lists strings;
-        if (!decode(&r.items[i], &ev, &strings)) {
+        if (!decode(it, &ev, &strings)) {
             r.lost = true;
             continue;
         }
