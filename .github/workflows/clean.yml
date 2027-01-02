@@ -58,6 +58,12 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/defender.ps1 \
             files/runtell-*-${{ matrix.archive }} | tee -a result.txt
+      # Folders as home computers have them: names with a space and with letters of other languages.
+      - name: Windows like at home
+        if: runner.os == 'Windows' && !cancelled()
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/windows-home.ps1 \
+            files/runtell-*-${{ matrix.archive }} | tee -a result.txt
       # The machine has Visual Studio with all its libraries, the container has only Windows. The
       # second user is not an administrator. Not for 2025, whose image takes five minutes to load.
       - name: Windows without anything else
