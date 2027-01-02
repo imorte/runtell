@@ -114,7 +114,8 @@ static bool session_name(wchar_t *out, const wchar_t *session) {
 
 /*
  * The path of a library goes into the import table of programs, which has no room for
- * Unicode. A path that is not ASCII is replaced with its short form if it has one.
+ * Unicode. A path that is not ASCII is replaced with its short form if it has one, and
+ * else with a name that is made for it, see make_alias.
  */
 static bool plain_path(char *out, const wchar_t *directory, const char *name) {
     size_t length = wcslen(directory), total = length + 1 + strlen(name);
@@ -138,9 +139,51 @@ static void library_path(char *out, const wchar_t *directory, const char *name) 
     if (n && n < RT_LIBRARY_MAX && !plain_path(out, brief, name)) out[0] = '\0';
 }
 
-static void load_library(run *r, const char *directory) {
+/*
+ * A disk may give its folders no short names. Then the directory gets a name in ASCII
+ * for as long as the user is logged on: a link among the names of devices, like the
+ * drive letter that `subst` makes. Nothing is written to a disk. The name follows from
+ * the path, so every run finds the link of the run before. Nobody removes it: a program
+ * that is about to start may need it to find our library.
+ */
+static bool make_alias(wchar_t *out, const wchar_t *directory) {
+    wchar_t target[MAX_PATH];
+    uint64_t hash = 14695981039346656037ull; /* FNV-1a */
+    for (const wchar_t *c = directory; *c; c++) hash = (hash ^ *c) * 1099511628211ull;
+    swprintf(out, RT_LIBRARY_MAX, L"%hs%016llx", RT_LIBRARY_ALIAS, (unsigned long long)hash);
+    const wchar_t *name = out + 4; /* without \\?\ */
+    if (QueryDosDeviceW(name, target, MAX_PATH) || GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+        return true;
+    }
+    return DefineDosDeviceW(DDD_NO_BROADCAST_SYSTEM, name, directory) != 0;
+}
+
+/* Whether the loader finds a library under this name, as it has to in every program. */
+static bool loads(const char *library) {
+    HMODULE module = LoadLibraryA(library);
+    if (module) FreeLibrary(module);
+    return module != NULL;
+}
+
+/* Our library is there, but no program could be told where. */
+static rt_status no_name(const char *directory, const wchar_t *wide, rt_error *err) {
+    const char *why = "is too long", *where = "with a shorter path";
+    while (*wide && *wide < 128) wide++;
+    if (*wide) {
+        why = "has letters outside ASCII and the disk gives it no short name";
+        where = "with plain Latin letters";
+    }
+    return rt_fail(err, RT_ERR_IO, 0,
+                   "cannot use Runtell's own folder: its path %s; move Runtell to a folder %s "
+                   "(it is in %s)",
+                   why, where, directory);
+}
+
+static rt_status load_library(run *r, const char *directory, rt_error *err) {
     wchar_t *wide = absolute(directory), *path = wide ? join(wide, OUR_LIBRARY) : NULL;
+    wchar_t alias[RT_LIBRARY_MAX];
     const char *ours = r->payload.library32;
+    bool linked = false;
     if (wide) {
         library_path(r->payload.library32, wide, RT_LIBRARY_32);
         library_path(r->payload.library64, wide, RT_LIBRARY_64);
@@ -148,13 +191,25 @@ static void load_library(run *r, const char *directory) {
 #ifdef _WIN64
     ours = r->payload.library64;
 #endif
+    const bool there = path && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+    if (there && !ours[0] && make_alias(alias, wide)) {
+        plain_path(r->payload.library32, alias, RT_LIBRARY_32);
+        plain_path(r->payload.library64, alias, RT_LIBRARY_64);
+        linked = true;
+    }
     if (path && ours[0]) r->library = LoadLibraryW(path);
+    /* A program whose loader does not follow the link would not start at all. */
+    if (linked && r->library && !loads(ours)) {
+        r->payload.library32[0] = r->payload.library64[0] = '\0';
+    }
     if (r->library) {
         FARPROC f = GetProcAddress(r->library, (const char *)(uintptr_t)RT_INJECT_ORDINAL);
         CopyMemory(&r->inject, &f, sizeof f);
     }
+    rt_status status = there && !ours[0] ? no_name(directory, wide, err) : RT_OK;
     free(path);
     free(wide);
+    return status;
 }
 
 static rt_status prepare(run *r, const rt_run_options *options, rt_error *err) {
@@ -168,6 +223,8 @@ static rt_status prepare(run *r, const rt_run_options *options, rt_error *err) {
     if (!session_name(r->payload.session, r->session)) {
         return rt_fail(err, RT_ERR_IO, 0, "%s: the path is too long", options->session_dir);
     }
+    rt_status status = load_library(r, options->library_dir, err);
+    if (status != RT_OK) return status;
     wchar_t *live = join(r->session, RT_LIVE_FILE);
     r->live = INVALID_HANDLE_VALUE;
     if (live) {
@@ -184,7 +241,6 @@ static rt_status prepare(run *r, const rt_run_options *options, rt_error *err) {
     if (!section || !rt_log_start(r->payload.session, section)) {
         return rt_fail(err, RT_ERR_IO, 0, "cannot write to %s", options->session_dir);
     }
-    load_library(r, options->library_dir);
     return RT_OK;
 }
 

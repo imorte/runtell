@@ -23,6 +23,7 @@ const GUID RT_PAYLOAD_GUID = {
 static struct {
     BOOL(WINAPI *open_process_token)(HANDLE, DWORD, HANDLE *);
     BOOL(WINAPI *duplicate_token)(HANDLE, SECURITY_IMPERSONATION_LEVEL, HANDLE *);
+    BOOL(WINAPI *get_token_information)(HANDLE, TOKEN_INFORMATION_CLASS, void *, DWORD, DWORD *);
     BOOL(WINAPI *get_file_security)
     (const wchar_t *, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, DWORD, DWORD *);
     BOOL(WINAPI *access_check)
@@ -41,6 +42,7 @@ void rt_inject_load(void) {
     if (!base) return;
     find(base, "OpenProcessToken", &security.open_process_token);
     find(base, "DuplicateToken", &security.duplicate_token);
+    find(base, "GetTokenInformation", &security.get_token_information);
     find(base, "GetFileSecurityW", &security.get_file_security);
     find(base, "AccessCheck", &security.access_check);
 }
@@ -104,6 +106,33 @@ static bool can_read(HANDLE process, const char *library) {
     return allowed != FALSE;
 }
 
+static bool logon_of(HANDLE process, LUID *logon) {
+    HANDLE token;
+    TOKEN_STATISTICS numbers;
+    DWORD size;
+    if (!security.open_process_token || !security.get_token_information ||
+        !security.open_process_token(process, TOKEN_QUERY, &token)) {
+        return false;
+    }
+    BOOL ok = security.get_token_information(token, TokenStatistics, &numbers, sizeof numbers,
+                                             &size);
+    CloseHandle(token);
+    if (ok) *logon = numbers.AuthenticationId;
+    return ok != FALSE;
+}
+
+/*
+ * A directory without a name in ASCII has one that exists only where the user of Runtell
+ * is logged on, see observer.c. A process that was logged on apart from that, as another
+ * user for example, would look for our library in vain and not start.
+ */
+static bool knows_name(HANDLE process, const char *library) {
+    LUID ours, theirs;
+    if (strncmp(library, RT_LIBRARY_ALIAS, sizeof RT_LIBRARY_ALIAS - 1) != 0) return true;
+    return logon_of(GetCurrentProcess(), &ours) && logon_of(process, &theirs) &&
+           ours.LowPart == theirs.LowPart && ours.HighPart == theirs.HighPart;
+}
+
 /* Some programs, browsers for example, let in only libraries signed by Microsoft. */
 static bool only_signed(HANDLE process) {
     PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY policy;
@@ -159,7 +188,8 @@ int rt_inject(HANDLE process, DWORD pid, const rt_payload *payload) {
         return RT_GAP_ARCH;
     }
     if (!library[0]) return RT_GAP_ARCH;
-    if (only_signed(process) || !can_read(process, library) || refuses_place(process, library)) {
+    if (only_signed(process) || !knows_name(process, library) || !can_read(process, library) ||
+        refuses_place(process, library)) {
         return RT_GAP_PROTECTED;
     }
 
