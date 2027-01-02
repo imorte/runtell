@@ -121,7 +121,12 @@ jobs:
       - name: Use the archive in folders as home computers have them
         if: matrix.archive && runner.os == 'Windows'
         shell: bash
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/windows-home.ps1 archive/runtell-*
+        # The runner has no OneDrive. An ordinary folder in its place at least tries that part
+        # of the script.
+        run: |
+          mkdir "$RUNNER_TEMP/OneDrive"
+          OneDrive=$(cygpath -w "$RUNNER_TEMP/OneDrive") powershell -NoProfile -ExecutionPolicy Bypass \
+            -File tests/release/windows-home.ps1 archive/runtell-*
       - name: Make and test the Linux packages
         if: endsWith(matrix.name, 'static')
         run: |

@@ -144,7 +144,7 @@ function Try-Place([string]$kind, [string]$place, [string]$project) {
     }
     Check 'a batch file' {
         Set-Content task.cmd '@echo off', 'type config.txt >copy.txt', 'echo done %~1 and %~2'
-        Expect 0 'runtell task.cmd one "two words"'
+        Expect 0 'runtell .\task.cmd one "two words"'
         Complete
         Says '^done one and two words$'
         Says '^  wrote  *\./copy\.txt$'

@@ -50,7 +50,7 @@ end it removes all of them. It changes no settings and needs no administrator.
 | The first run of the README | `runtell -o good.rec cmd /d /c type config.txt` |
 | `diff` finds the missing file | the same without the file, then `runtell diff` |
 | `--html` makes a whole page | `runtell diff good.rec bad.rec.gz --html report.html` |
-| A batch file | `runtell task.cmd one "two words"` |
+| A batch file | `runtell .\task.cmd one "two words"` |
 | PowerShell | `runtell powershell -NoProfile -Command "…"` |
 | A 32-bit program | `runtell C:\Windows\SysWOW64\cmd.exe /d /c "…"` |
 | A file name with letters of other languages | `runtell cmd /d /c copy config.txt "café да.txt"` |
