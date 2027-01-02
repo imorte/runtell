@@ -151,18 +151,52 @@ static bool make_alias(wchar_t *out, const wchar_t *directory) {
     uint64_t hash = 14695981039346656037ull; /* FNV-1a */
     for (const wchar_t *c = directory; *c; c++) hash = (hash ^ *c) * 1099511628211ull;
     swprintf(out, RT_LIBRARY_MAX, L"%hs%016llx", RT_LIBRARY_ALIAS, (unsigned long long)hash);
-    const wchar_t *name = out + 4; /* without \\?\ */
+    const wchar_t *name = out + 4; /* without \\.\ */
     if (QueryDosDeviceW(name, target, MAX_PATH) || GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
         return true;
     }
     return DefineDosDeviceW(DDD_NO_BROADCAST_SYSTEM, name, directory) != 0;
 }
 
-/* Whether the loader finds a library under this name, as it has to in every program. */
-static bool loads(const char *library) {
-    HMODULE module = LoadLibraryA(library);
-    if (module) FreeLibrary(module);
-    return module != NULL;
+/*
+ * Whether a program starts that gets our library through the link. Windows ends one that
+ * cannot load a library before it runs, and LoadLibrary is no proof: it takes spellings
+ * that the import table of a program does not. So this starts a program that does nothing,
+ * Runtell itself asked for its version, with nobody to hear it. The library does nothing
+ * there either, because the payload has no size.
+ */
+static bool starts(const run *r) {
+    static wchar_t self[32768];
+    wchar_t line[] = L"runtell --version";
+    SECURITY_ATTRIBUTES inherit = {sizeof inherit, NULL, TRUE};
+    STARTUPINFOW startup;
+    PROCESS_INFORMATION info;
+    rt_payload payload = r->payload;
+    DWORD code = 0, n = GetModuleFileNameW(NULL, self, sizeof self / sizeof *self);
+    if (!n || n >= sizeof self / sizeof *self) return false;
+    HANDLE nothing = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0,
+                                 NULL);
+    if (nothing == INVALID_HANDLE_VALUE) return false;
+    memset(&startup, 0, sizeof startup);
+    startup.cb = sizeof startup;
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = startup.hStdOutput = startup.hStdError = nothing;
+    payload.size = 0;
+    bool ok = CreateProcessW(self, line, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &startup,
+                             &info) != 0;
+    CloseHandle(nothing);
+    if (!ok) return false;
+    ok = r->inject(info.hProcess, info.dwProcessId, &payload) == RT_LOADED;
+    if (!ok) TerminateProcess(info.hProcess, 0);
+    ResumeThread(info.hThread);
+    /* What Windows ends a program with that it could not start is an error status. */
+    ok = ok && WaitForSingleObject(info.hProcess, 10000) == WAIT_OBJECT_0 &&
+         GetExitCodeProcess(info.hProcess, &code) && code < 0xC0000000u;
+    TerminateProcess(info.hProcess, 0); /* if it is still there */
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    return ok;
 }
 
 /* Our library is there, but no program could be told where. */
@@ -198,13 +232,12 @@ static rt_status load_library(run *r, const char *directory, rt_error *err) {
         linked = true;
     }
     if (path && ours[0]) r->library = LoadLibraryW(path);
-    /* A program whose loader does not follow the link would not start at all. */
-    if (linked && r->library && !loads(ours)) {
-        r->payload.library32[0] = r->payload.library64[0] = '\0';
-    }
     if (r->library) {
         FARPROC f = GetProcAddress(r->library, (const char *)(uintptr_t)RT_INJECT_ORDINAL);
         CopyMemory(&r->inject, &f, sizeof f);
+    }
+    if (linked && r->inject && !starts(r)) {
+        r->payload.library32[0] = r->payload.library64[0] = '\0';
     }
     rt_status status = there && !ours[0] ? no_name(directory, wide, err) : RT_OK;
     free(path);

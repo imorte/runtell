@@ -163,15 +163,19 @@ ASCII. Runtell can be in a folder with other letters, such as `C:\Users\Jörg\ru
 - Many disks give folders no short names. There Runtell makes a name for the folder of the
   library: `runtell-` and 16 digits that follow from its path. It is a link among the names
   of devices, as `subst` makes one for a drive letter, and the path of the library becomes
-  `\\?\runtell-…\runtell64.dll`. Nothing is written to a disk. Runtell does not remove the link,
-  because a program that is about to start may need it; it is gone when the user logs off.
-  Only programs of the same logon session know it. A program that the command starts for
-  another user gets a `protected` gap instead of the library.
-- If the link cannot be made, or Windows does not load the library through it, Runtell does
-  not start the command. It says that its folder has letters outside ASCII and no short name,
-  and that Runtell has to move to a folder with plain Latin letters.
+  `\\.\runtell-…\runtell64.dll`. Nothing is written to a disk. Runtell does not remove the
+  link, because a program that is about to start may need it; it is gone when the user logs
+  off. Only programs of the same logon session know it. A program that the command starts
+  for another user gets a `protected` gap instead of the library.
+- A program that cannot load a library does not start. So before Runtell relies on the link,
+  it starts itself once with the library loaded through it, which takes some milliseconds
+  in every run. If that fails, or the link cannot be made, Runtell does not start the
+  command. It says that its folder has letters outside ASCII and no short name, and that
+  Runtell has to move to a folder with plain Latin letters.
 
-A folder in ASCII or with a short name never gets a link.
+A folder in ASCII or with a short name never gets a link. With `\\?\` in place of `\\.\` the
+library can be opened and even loaded with `LoadLibrary`, but a program that has this path
+in its table ends with the status `0xC000000D` before it runs.
 
 ## What is different for the command
 

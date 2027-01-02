@@ -14,7 +14,7 @@
  * How the path of a library starts if its directory has no name in ASCII and got one from
  * Runtell, see observer.c. Only the logon session of Runtell knows that name.
  */
-#define RT_LIBRARY_ALIAS "\\\\?\\runtell-"
+#define RT_LIBRARY_ALIAS "\\\\.\\runtell-"
 
 /*
  * What our library finds in the process it was loaded into. The same for 32-bit
