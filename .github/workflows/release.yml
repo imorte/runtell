@@ -1,6 +1,6 @@
 name: Release
 
-# A tag like v1.0.0 runs all tests. If they pass, the archives that were tested are put into a
+# A tag like v1.0.0 runs all tests. If they pass, the files that were tested are put into a
 # draft of a release. Then the files of the draft are tried on clean systems. Nobody else sees the
 # draft until the owner publishes it by hand, which should wait until everything here is green.
 on:
@@ -46,9 +46,11 @@ jobs:
       # Tells which commit and which run made the files: gh attestation verify <file> --repo <this one>
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: runtell-*
+          subject-path: |
+            runtell-*
+            runtell_*.deb
       - run: |
-          gh release create "$GITHUB_REF_NAME" runtell-* SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+          gh release create "$GITHUB_REF_NAME" runtell-* runtell_*.deb SHA256SUMS --repo "$GITHUB_REPOSITORY" \
             --draft --verify-tag --title "Runtell ${GITHUB_REF_NAME#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

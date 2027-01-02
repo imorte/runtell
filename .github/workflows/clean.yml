@@ -6,7 +6,7 @@ on:
   workflow_call: # by ci.yml with the files that it has made, by release.yml with those of a draft
     inputs:
       files:
-        description: The artifact with the archives
+        description: The artifact with the release files
         type: string
         required: true
 
@@ -41,7 +41,9 @@ jobs:
           path: files
       - name: Linux distributions
         if: runner.os == 'Linux'
-        run: sh tests/release/linux.sh files/runtell-*-${{ matrix.archive }} | tee result.txt
+        run: |
+          sh tests/release/linux.sh files/runtell-*-${{ matrix.archive }} | tee result.txt
+          sh tests/release/packages.sh files/runtell-*-${{ matrix.archive }} | tee -a result.txt
       - name: macOS
         if: runner.os == 'macOS'
         run: sh tests/release/unix.sh files/runtell-*-${{ matrix.archive }} | tee result.txt

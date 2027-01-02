@@ -12,8 +12,8 @@ Under **Artifacts**, download **release-files** and unzip it into an empty folde
 These test builds expire after seven days. If the download has expired, check
 [Releases](https://github.com/imorte/runtell/releases) or [build from source](docs/build.md).
 
-Open a terminal in the folder with the archives. Run the command for your system.
-It installs Runtell for your user and sets `PATH` for this terminal.
+Open a terminal in the folder with the downloads. Choose one installation method.
+The archives install Runtell for your user and set `PATH` for this terminal.
 [Make the PATH change permanent](#keep-runtell-on-your-path) if you like.
 
 **macOS 11 or later, Apple Silicon**
@@ -29,7 +29,20 @@ The Mac build isn't notarized. If macOS blocks the download,
 
 **Linux 5.3 or later, x64 or arm64**
 
-Use `linux-arm64` in place of `linux-x64` if `uname -m` prints `aarch64`.
+To install or upgrade for all users on Debian or Ubuntu, run
+
+```sh
+sudo apt install ./runtell_*_"$(dpkg --print-architecture)".deb
+```
+
+On Fedora or AlmaLinux, run
+
+```sh
+sudo dnf install ./runtell-*."$(uname -m)".rpm
+```
+
+For a single user on any distribution, unpack the archive. Use `linux-arm64`
+in place of `linux-x64` if `uname -m` prints `aarch64`.
 
 ```sh
 mkdir -p "$HOME/.local" &&
@@ -213,7 +226,7 @@ from a CPython build and runs with up to 10 million events.
 
 ## Keep Runtell on your PATH
 
-On macOS or Linux, add this line to `~/.zshrc` or `~/.bashrc` if needed.
+For a macOS or Linux archive, add this line to `~/.zshrc` or `~/.bashrc` if needed.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -224,8 +237,10 @@ On Windows, add `%USERPROFILE%\runtell\bin` to your user's `Path` in
 
 ## Remove Runtell
 
-Stop any commands running under Runtell first. On macOS and Linux, remove only the
-installed files.
+Stop any commands running under Runtell first. For a Linux package, use
+`sudo apt remove runtell` or `sudo dnf remove runtell`.
+
+For a macOS or Linux archive, remove only the installed files.
 
 ```sh
 cd "$HOME/.local" && rm -r bin/runtell lib/runtell share/doc/runtell share/man/man1/runtell.1
