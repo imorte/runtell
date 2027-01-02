@@ -640,6 +640,7 @@ const noteOn = f => /^content differs/.test(f.what || '') ? 'content differs'
     : f.what && !f.word && !ranOnce(f) ? named(f.what) : '';
 
 const LONG = 300; /* a name, before the end of it is left out */
+const SHORT = 12; /* a value that is not broken into lines */
 const FIRST = 10, OMITTED = 'omitted (report size limit)';
 const headsOf = () => runs.map((_, i) => el('th', null, key(i), canSay ? ' ' + called[i] : ''));
 
@@ -683,7 +684,12 @@ function differenceRow(f, previous, isTimed) {
                          : el('span', {class: 'code', title: whole}, name),
            f.times ? ` \u00d7${f.times}` : '',
            note ? el('span', {class: 'dim'}, ' ' + note) : null),
-        [0, 1].map(i => el('td', {class: isBadAt(i) ? 'bad' : null}, value(half(f, i, words)))),
+        [0, 1].map(i => {
+            const text = half(f, i, words);
+            /* A short word such as "connected" stays whole, however long the name beside it is. */
+            const marks = [isBadAt(i) && 'bad', text.length <= SHORT && 'short'].filter(Boolean);
+            return el('td', {class: marks.join(' ') || null}, value(text));
+        }),
         el('td', {class: 'code dim'}, place ? cut(title(place.p), 40) : ''),
         isTimed ? el('td', {class: 'num dim'}, time) : null);
 }

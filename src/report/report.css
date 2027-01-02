@@ -77,7 +77,7 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .list th:first-child, .list td:first-child { width: 28px; padding-right: 10px; text-align: right; }
 .list th.num, .list td.num { text-align: right; white-space: nowrap; }
 .list th.num, .list td.num:last-child { padding-right: 0; }
-.list .type { white-space: nowrap; }
+.list .type, .list .short { white-space: nowrap; }
 .list .go { cursor: pointer; }
 .list .chosen { outline: 1px solid var(--b-calm); outline-offset: -1px; }
 .list .go:hover { background: var(--hover); }
