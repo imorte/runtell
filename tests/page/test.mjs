@@ -624,6 +624,15 @@ async function testLetters() {
     await read(`document.querySelector('.title').focus()`);
     const outline = await read(`(() => { const style = getComputedStyle(document.activeElement); return style.outlineStyle + style.outlineWidth; })()`);
     check(outline === 'solid2px', 'the focus can be seen: ' + outline);
+
+    /* A long command takes all the room it can get, and the short names of these records do not
+       keep their columns wide. */
+    const fetch_ = ['curl', '-fsS', '--max-time', '5', '-o', 'build/current.json', 'http://registry.internal:5000/releases/staging/current.json'];
+    const once = (name, result, code) => write(name, fetch_, [start_(1, 0, 0, ...fetch_),
+        { type: 'file', proc: 1, t: 5000, op: 'read', result, path: '$PROJECT/deploy.conf' }, { type: 'exit', proc: 1, t: 9000, code }], code);
+    await open('diff', once('p', 'ok', 0), once('q', 'missing', 1));
+    const lines = await read(`[...document.querySelectorAll('.list td.short > *')].map(e => e.getClientRects().length + ' ' + e.textContent).join()`);
+    check(lines === '1 read,1 not found,1 exit 0,1 exit 1', 'a short value beside a long command stays on one line: ' + lines);
 }
 
 async function testOneRun() {

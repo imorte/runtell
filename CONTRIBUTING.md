@@ -122,6 +122,7 @@ submission after the owner approves it.
 | `tests/observe/<system>/` | Tests of one observer |
 | `tests/probes/`, `tests/e2e/` | Programs with known behaviour, and tests of the whole |
 | `tests/release/` | Trying the archives of a release |
+| `tests/study/` | Three reports with a known cause and a [guide](tests/study/README.md) for watching somebody new use Runtell |
 | `tests/tools/observe.c` | Runs an observer on its own and saves the raw events |
 | `packaging/arch/` | The recipe of the Arch Linux package |
 
