@@ -190,7 +190,7 @@ static bool starts(const run *r) {
     ok = r->inject(info.hProcess, info.dwProcessId, &payload) == RT_LOADED;
     if (!ok) TerminateProcess(info.hProcess, 0);
     ResumeThread(info.hThread);
-    /* What Windows ends a program with that it could not start is an error status. */
+    /* Windows ends a program that it could not start with an error status as its code. */
     ok = ok && WaitForSingleObject(info.hProcess, 10000) == WAIT_OBJECT_0 &&
          GetExitCodeProcess(info.hProcess, &code) && code < 0xC0000000u;
     TerminateProcess(info.hProcess, 0); /* if it is still there */
