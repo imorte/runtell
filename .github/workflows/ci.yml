@@ -127,6 +127,17 @@ jobs:
           mkdir "$RUNNER_TEMP/OneDrive"
           OneDrive=$(cygpath -w "$RUNNER_TEMP/OneDrive") powershell -NoProfile -ExecutionPolicy Bypass \
             -File tests/release/windows-home.ps1 archive/runtell-*
+      # Disks that were formatted after the installation of Windows give folders no short names,
+      # and so do many tuned systems. Then a folder with other letters has no spelling in ASCII.
+      - name: The same where folders have no short names
+        if: matrix.archive && runner.os == 'Windows'
+        shell: bash
+        env:
+          MSYS_NO_PATHCONV: 1
+        run: |
+          fsutil 8dot3name set C: 1
+          fsutil 8dot3name set D: 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/windows-home.ps1 archive/runtell-*
       - name: Make and test the Linux packages
         if: endsWith(matrix.name, 'static')
         run: |
