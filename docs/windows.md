@@ -77,6 +77,7 @@ where you had to guess, and how long the installation of Visual Studio took.
 | Windows 11 | | | | not tried yet |
 | Windows Server 2025 | 10.0.26100.34034 | 0.4.0 | 2027-01-02 | The script passed all 52 checks on a runner of GitHub. Real-time protection was off, and there was no OneDrive. |
 | Windows Server 2022 | 10.0.20348.6019 | 0.4.0 | 2027-01-02 | The same. |
+| Windows 11 Pro with parts removed, in Russian | 10.0.26200.9974 | 0.4.0 | 2027-01-02 | 34 of 52 checks passed. Nothing was recorded where the folder of Runtell had letters outside ASCII: the disk gave folders no short names. Since then Runtell names such a folder itself. Defender was not there, and the archive did not come through a browser. |
 
 The runners repeat the script with every build, and once more after they have told
 their disks to give new folders no short names. The rows for Windows 10 and 11 need a

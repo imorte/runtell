@@ -64,6 +64,17 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/windows-home.ps1 \
             files/runtell-*-${{ matrix.archive }} | tee -a result.txt
+      # Once more where new folders get no short names. Then Runtell has to name the folder of its
+      # library in another way, and each version of Windows must accept that name.
+      - name: Windows like at home, without short names
+        if: runner.os == 'Windows' && !cancelled()
+        env:
+          MSYS_NO_PATHCONV: 1
+        run: |
+          fsutil 8dot3name set C: 1
+          fsutil 8dot3name set D: 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/windows-home.ps1 \
+            files/runtell-*-${{ matrix.archive }} | tee -a result.txt
       # The machine has Visual Studio with all its libraries, the container has only Windows. The
       # second user is not an administrator. Not for 2025, whose image takes five minutes to load.
       - name: Windows without anything else
