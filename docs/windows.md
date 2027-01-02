@@ -78,5 +78,6 @@ where you had to guess, and how long the installation of Visual Studio took.
 | Windows Server 2025 | 10.0.26100.34034 | 0.4.0 | 2027-01-02 | The script passed all 52 checks on a runner of GitHub. Real-time protection was off, and there was no OneDrive. |
 | Windows Server 2022 | 10.0.20348.6019 | 0.4.0 | 2027-01-02 | The same. |
 
-The runners repeat the script with every build. The rows for Windows 10 and 11 need a
+The runners repeat the script with every build, and once more after they have told
+their disks to give new folders no short names. The rows for Windows 10 and 11 need a
 person.
