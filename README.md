@@ -147,6 +147,10 @@ Saved records omit file contents and network traffic. They can include file size
 values — `NODE_ENV`, `CI`, `LANG` and `TZ`.
 Runtell creates records and reports with access restricted to your user.
 
+If you find a secret in the output or suspect another security problem,
+[report it privately](SECURITY.md). For other problems,
+[choose an issue form](https://github.com/imorte/runtell/issues/new/choose).
+
 ## Exit codes
 
 Runtell returns the command's exit code, even when it can't save the record.
