@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.20)
 if(NOT CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
   set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Oldest macOS that can run the result" FORCE)
 endif()
-project(runtell VERSION 0.4.0 LANGUAGES C)
+project(runtell VERSION 1.0.0 LANGUAGES C)
 
 if(DEFINED RUNTELL_RELEASE_TAG)
   include(cmake/release.cmake)
