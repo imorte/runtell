@@ -1,0 +1,32 @@
+# Maintainer: Kirill <16168528+imorte@users.noreply.github.com>
+pkgname=runtell
+pkgver=0.4.0
+pkgrel=1
+pkgdesc='Trace a command and compare recorded runs'
+arch=('x86_64')
+url='https://github.com/imorte/runtell'
+license=('MIT')
+depends=('glibc')
+makedepends=('cmake' 'ninja')
+
+# Use the tested snapshot until the first release has a version tag.
+_commit=2aaf4e90de847b21c3c7c5924002841da4f65d17
+source=("$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz")
+sha256sums=('5b610f35186ead16083793f0ef70908d006d87203c244be7dc9b705dca9d5f66')
+
+build() {
+    cmake -S "$pkgname-$_commit" -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build build
+}
+
+check() {
+    ctest --test-dir build --output-on-failure -LE real
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+    install -d "$pkgdir/usr/share/licenses/$pkgname"
+    mv "$pkgdir/usr/share/doc/$pkgname/"LICENSE{,.miniz} "$pkgdir/usr/share/licenses/$pkgname/"
+    rmdir "$pkgdir/usr/share/doc/$pkgname" "$pkgdir/usr/share/doc"
+}
