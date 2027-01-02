@@ -19,7 +19,9 @@ function Fail([string]$why) {
 # The newest Defender is in ProgramData. The one in Program Files came with Windows.
 function Find-Defender {
     $platform = "$env:ProgramData\Microsoft\Windows Defender\Platform"
+    # Next to the folders with versions there can be others, such as a link to the current one.
     $found = @(Get-ChildItem "$platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Directory.Name -match '^\d+(\.\d+){1,3}(-|$)' } |
         Sort-Object { [version]($_.Directory.Name -replace '-.*$', '') } -Descending)
     if ($found) { return $found[0].FullName }
     $first = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
