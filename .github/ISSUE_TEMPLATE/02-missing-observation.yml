@@ -1,0 +1,52 @@
+name: Missing observation
+description: Report file, network, environment or child process activity that Runtell missed.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Before pasting output or attaching a record or HTML report,
+        check it for secrets, private paths, hostnames and arguments. Use invented values.
+        If Runtell exposed a secret or you suspect a vulnerability,
+        [report it privately](https://github.com/imorte/runtell/security/policy) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Runtell version
+      description: Paste the output of `runtell --version`. For source builds, add the commit.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and CPU architecture
+      description: Include the OS version and mention containers or WSL if relevant.
+      placeholder: Ubuntu 24.04 on x86_64 in Docker
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and setup
+      description: Include a small example and say which program performed the missing action.
+    validations:
+      required: true
+  - type: textarea
+    id: missing
+    attributes:
+      label: What did Runtell miss?
+      description: What did you expect to see, and how did you confirm it happened?
+      placeholder: The command created example.txt in an empty directory, but Changed was empty.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output
+      description: |
+        Include any "Incomplete recording" or "Not recorded" lines. If you saved a record,
+        check `runtell show run.rec --all` and say whether the action appears there.
+        Paste only sanitized excerpts. Say if there was no output.
+      render: text
+    validations:
+      required: true

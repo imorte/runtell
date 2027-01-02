@@ -1,0 +1,50 @@
+name: Incorrect noise filtering
+description: Report a hidden detail that matters or a distracting entry in a summary or comparison.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Before pasting output or attaching a record or HTML report,
+        check it for secrets, private paths, hostnames and arguments. Use invented values.
+        If Runtell exposed a secret or you suspect a vulnerability,
+        [report it privately](https://github.com/imorte/runtell/security/policy) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Runtell version
+      description: Paste the output of `runtell --version`. For source builds, add the commit.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and CPU architecture
+      description: Include the OS version and mention containers or WSL if relevant.
+      placeholder: Ubuntu 24.04 on x86_64 in Docker
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and setup
+      description: How did you create the run or the two records you compared?
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output with and without --all
+      description: |
+        Compare `runtell show run.rec` or `runtell diff a.rec b.rec` with the same command
+        followed by `--all`. Paste only the relevant sanitized lines and mark any missing entry.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should the default output show or hide?
+      description: Explain how this entry helps diagnose the problem or why it is noise.
+    validations:
+      required: true

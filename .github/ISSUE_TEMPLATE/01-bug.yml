@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a crash, incorrect result or unexpected change to the command you ran.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Before pasting output or attaching a record or HTML report,
+        check it for secrets, private paths, hostnames and arguments. Use invented values.
+        If Runtell exposed a secret or you suspect a vulnerability,
+        [report it privately](https://github.com/imorte/runtell/security/policy) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Runtell version
+      description: Paste the output of `runtell --version`. For source builds, add the commit.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and CPU architecture
+      description: Include the OS version and mention containers or WSL if relevant.
+      placeholder: Ubuntu 24.04 on x86_64 in Docker
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Give the smallest example you can, including the command and any setup.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+      description: What went wrong? Did the command behave differently without Runtell?
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output
+      description: Paste a short, sanitized excerpt and the exit code. Say if there was no output.
+      render: text
+    validations:
+      required: true
