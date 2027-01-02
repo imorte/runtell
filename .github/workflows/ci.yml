@@ -111,6 +111,12 @@ jobs:
             macOS) sh tests/release/unix.sh archive/runtell-* ;;
             Windows) powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/windows.ps1 archive/runtell-* ;;
           esac
+      # Malware loads libraries into other programs too, so a virus scanner may object to ours.
+      # clean.yml asks again about the files of a draft.
+      - name: Ask Microsoft Defender about the archive
+        if: matrix.archive && runner.os == 'Windows'
+        shell: bash
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/defender.ps1 archive/runtell-*
       - name: Make and test the Linux packages
         if: endsWith(matrix.name, 'static')
         run: |

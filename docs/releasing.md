@@ -56,6 +56,7 @@ git tag -a "$tag" "$commit" -m "Runtell ${tag#v}" &&
 Open **Actions → Release** for the tag. The workflow checks the three versions,
 runs CI and attests the archives and Linux packages. It creates the draft, downloads the assets
 again, verifies their checksums and runs **Clean systems** on those downloads.
+Both CI and **Clean systems** scan the Windows archive with Microsoft Defender.
 A draft can appear while tests are still running. Wait for every job to pass.
 
 In **Releases**, open the draft for the tag. Check the target commit, title and
@@ -113,6 +114,12 @@ release workflow, tag and tested commit. Stop on any discrepancy.
   check it before retrying a job that creates it. If files or code need changes,
   discard the bad draft, fix the problem in a pull request and use a fresh version
   and tag. Never move a pushed tag.
+- **If Microsoft Defender objects** to the Windows archive, don't publish. The job
+  prints the name of the detection. Report the file to Microsoft as a
+  [false positive](https://www.microsoft.com/wdsi/filesubmission) with the owner's
+  approval, and wait for the answer. Don't upload unpublished files to other
+  scanners without asking the owner. Retry the job after Defender's next
+  update, or change the code and use a fresh version and tag.
 - **After publication**, pause package updates. Put a warning and the last working
   version in the release notes. Tell users how to reinstall it, or how to remove
   Runtell if there is no earlier release. For a security problem, coordinate the

@@ -52,6 +52,12 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/windows.ps1 \
             files/runtell-*-${{ matrix.archive }} | tee result.txt
+      # A release must not be published if the scanner of Windows takes its files for malware.
+      - name: Microsoft Defender
+        if: runner.os == 'Windows' && !cancelled()
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/defender.ps1 \
+            files/runtell-*-${{ matrix.archive }} | tee -a result.txt
       # The machine has Visual Studio with all its libraries, the container has only Windows. The
       # second user is not an administrator. Not for 2025, whose image takes five minutes to load.
       - name: Windows without anything else
